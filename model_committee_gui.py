@@ -1,0 +1,2179 @@
+from __future__ import annotations
+
+import datetime as _dt
+import math
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import Any, Callable, Dict, Iterable, List, Optional
+
+try:
+    from PIL import Image, ImageDraw, ImageTk
+except Exception:  # pragma: no cover - optional visual enhancement.
+    Image = None  # type: ignore[assignment]
+    ImageDraw = None  # type: ignore[assignment]
+    ImageTk = None  # type: ignore[assignment]
+
+try:
+    from .model_committee import (
+        CommitteeRunner,
+        MODES,
+        TEXT_CONTEXT_EXTENSIONS,
+        collect_context_paths,
+        default_config_path,
+        load_config,
+        save_config,
+    )
+except ImportError:  # pragma: no cover - supports running this file directly.
+    from model_committee import (
+        CommitteeRunner,
+        MODES,
+        TEXT_CONTEXT_EXTENSIONS,
+        collect_context_paths,
+        default_config_path,
+        load_config,
+        save_config,
+    )
+
+
+class CommitteeApp(tk.Tk):
+    def __init__(self) -> None:
+        super().__init__()
+        self.title("Model Committee Command Center")
+        self.geometry("1280x820")
+        self.minsize(1120, 720)
+
+        self.config_path = default_config_path()
+        self.config_data = load_config(self.config_path)
+        self.config_mtime = self._config_file_mtime(self.config_path)
+        self.runtime_api_keys: Dict[str, str] = {}
+        self.provider_model_cache: Dict[str, List[str]] = {}
+        self.latest_report_path: Optional[Path] = None
+        self.chat_attachments: List[str] = []
+        self._ambient_tick = 0
+        self._tab_animation_token = 0
+        self._tab_meta: Dict[str, Dict[str, str]] = {}
+        self.nav_buttons: Dict[int, tk.Button] = {}
+        self._image_cache: Dict[str, Any] = {}
+        self.insight_range = "Last 7 days"
+        self.insight_tab_widgets: Dict[str, tk.Label] = {}
+        self.insight_chart_canvases: List[tk.Canvas] = []
+
+        self.colors = {
+            "bg": "#F4F7FE",
+            "surface": "#F7FAFF",
+            "surface_2": "#EEF3FB",
+            "panel": "#FFFFFF",
+            "panel_2": "#F1F5FC",
+            "line": "#E3EAF5",
+            "text": "#2C3342",
+            "muted": "#8A94A8",
+            "accent": "#2563EB",
+            "accent_2": "#16C7B7",
+            "nav": "#050A34",
+            "nav_2": "#08145D",
+            "nav_active": "#102B8C",
+            "nav_muted": "#8D98BF",
+            "warn": "#FFD166",
+            "danger": "#FF5C7A",
+            "ok": "#16C784",
+        }
+        self._configure_theme()
+
+        self._build_layout()
+        self._refresh_all()
+        self._log(f"Config: {self.config_path}")
+
+    def _configure_theme(self) -> None:
+        self.configure(bg=self.colors["bg"])
+        style = ttk.Style(self)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+
+        style.configure(".", font=("Segoe UI", 10))
+        style.configure("TFrame", background=self.colors["surface"])
+        style.configure("Root.TFrame", background=self.colors["bg"])
+        style.configure("Surface.TFrame", background=self.colors["surface"])
+        style.configure("Panel.TFrame", background=self.colors["panel"])
+        style.configure("Panel2.TFrame", background=self.colors["panel_2"])
+        style.configure("TLabel", background=self.colors["panel"], foreground=self.colors["text"])
+        style.configure("Title.TLabel", background=self.colors["bg"], foreground=self.colors["text"], font=("Segoe UI Semibold", 24))
+        style.configure("Kicker.TLabel", background=self.colors["bg"], foreground=self.colors["accent"], font=("Segoe UI Semibold", 9))
+        style.configure("Subtitle.TLabel", background=self.colors["bg"], foreground=self.colors["muted"], font=("Segoe UI", 10))
+        style.configure("SurfaceTitle.TLabel", background=self.colors["surface"], foreground=self.colors["text"], font=("Segoe UI Semibold", 20))
+        style.configure("SurfaceMuted.TLabel", background=self.colors["surface"], foreground=self.colors["muted"], font=("Segoe UI", 10))
+        style.configure("Section.TLabel", background=self.colors["panel"], foreground=self.colors["text"], font=("Segoe UI Semibold", 14))
+        style.configure("CardTitle.TLabel", background=self.colors["panel"], foreground=self.colors["muted"], font=("Segoe UI Semibold", 9))
+        style.configure("CardValue.TLabel", background=self.colors["panel"], foreground=self.colors["text"], font=("Segoe UI Semibold", 18))
+        style.configure("CardDetail.TLabel", background=self.colors["panel"], foreground=self.colors["muted"], font=("Segoe UI", 9))
+        style.configure("Ok.TLabel", background=self.colors["panel"], foreground=self.colors["ok"], font=("Segoe UI Semibold", 18))
+        style.configure("Warn.TLabel", background=self.colors["panel"], foreground=self.colors["warn"], font=("Segoe UI Semibold", 18))
+        style.configure("Danger.TLabel", background=self.colors["panel"], foreground=self.colors["danger"], font=("Segoe UI Semibold", 18))
+        style.configure("Muted.TLabel", background=self.colors["panel"], foreground=self.colors["muted"])
+        style.configure("HeaderDetail.TLabel", background=self.colors["bg"], foreground=self.colors["muted"], font=("Segoe UI", 9))
+        style.configure("Success.TLabel", background=self.colors["panel"], foreground=self.colors["ok"], font=("Segoe UI Semibold", 10))
+        style.configure("TButton", background=self.colors["panel_2"], foreground=self.colors["text"], borderwidth=0, focusthickness=0, padding=(12, 7))
+        style.map("TButton", background=[("active", self.colors["line"])], foreground=[("active", self.colors["text"])])
+        style.configure("Accent.TButton", background=self.colors["accent"], foreground="#FFFFFF", font=("Segoe UI Semibold", 10))
+        style.map("Accent.TButton", background=[("active", "#3B82F6")], foreground=[("active", "#FFFFFF")])
+        style.configure("TCheckbutton", background=self.colors["panel"], foreground=self.colors["text"])
+        style.map("TCheckbutton", background=[("active", self.colors["panel"])], foreground=[("active", self.colors["text"])])
+        style.configure("TEntry", fieldbackground=self.colors["panel"], foreground=self.colors["text"], bordercolor=self.colors["line"], lightcolor=self.colors["line"], darkcolor=self.colors["line"])
+        style.configure("TCombobox", fieldbackground=self.colors["panel"], foreground=self.colors["text"], bordercolor=self.colors["line"], arrowcolor=self.colors["accent"])
+        style.map("TCombobox", fieldbackground=[("readonly", self.colors["panel"])], foreground=[("readonly", self.colors["text"])])
+        style.configure("TNotebook", background=self.colors["bg"], borderwidth=0)
+        style.configure("Hidden.TNotebook", background=self.colors["bg"], borderwidth=0)
+        try:
+            style.layout("Hidden.TNotebook.Tab", [])
+        except tk.TclError:
+            pass
+        style.configure("TNotebook.Tab", background=self.colors["surface"], foreground=self.colors["muted"], padding=(14, 9), borderwidth=0, font=("Segoe UI Semibold", 10))
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", self.colors["panel"])],
+            foreground=[("selected", self.colors["text"])],
+            padding=[("selected", (22, 12))],
+        )
+
+    def _build_layout(self) -> None:
+        root = ttk.Frame(self, padding=0, style="Root.TFrame")
+        root.pack(fill=tk.BOTH, expand=True)
+
+        shell = ttk.Frame(root, style="Root.TFrame")
+        shell.pack(fill=tk.BOTH, expand=True)
+
+        self.sidebar = tk.Frame(shell, bg=self.colors["nav"], width=230)
+        self.sidebar.pack(side=tk.LEFT, fill=tk.Y)
+        self.sidebar.pack_propagate(False)
+        self._build_sidebar_shell()
+
+        main = ttk.Frame(shell, padding=(24, 20, 24, 20), style="Root.TFrame")
+        main.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        top = ttk.Frame(main, style="Root.TFrame")
+        top.pack(fill=tk.X)
+        brand = ttk.Frame(top, style="Root.TFrame")
+        brand.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Label(brand, text="Today", style="Title.TLabel").pack(anchor=tk.W)
+        ttk.Label(brand, text="Multi-model operations, safety, and feedback in one surface.", style="Subtitle.TLabel").pack(anchor=tk.W, pady=(3, 0))
+
+        ops = ttk.Frame(top, style="Root.TFrame")
+        ops.pack(side=tk.RIGHT, fill=tk.X)
+        self.header_status_var = tk.StringVar(value="SAFE")
+        self.header_status_label = ttk.Label(ops, textvariable=self.header_status_var, style="Ok.TLabel")
+        self.header_status_label.pack(anchor=tk.E)
+        self.header_status_detail_var = tk.StringVar(value="No configuration issues.")
+        ttk.Label(
+            ops,
+            textvariable=self.header_status_detail_var,
+            style="HeaderDetail.TLabel",
+            wraplength=380,
+            justify=tk.RIGHT,
+        ).pack(anchor=tk.E, pady=(2, 0))
+        self.header_time_var = tk.StringVar(value="")
+        ttk.Label(ops, textvariable=self.header_time_var, style="Subtitle.TLabel").pack(anchor=tk.E, pady=(2, 8))
+
+        config_bar = ttk.Frame(main, style="Surface.TFrame", padding=(12, 10))
+        config_bar.pack(fill=tk.X, pady=(14, 0))
+        ttk.Label(config_bar, text="Config", style="Muted.TLabel").pack(side=tk.LEFT)
+        self.config_path_var = tk.StringVar(value=str(self.config_path))
+        ttk.Entry(config_bar, textvariable=self.config_path_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8)
+        ttk.Button(config_bar, text="Open", command=self._open_config).pack(side=tk.LEFT)
+        ttk.Button(config_bar, text="Reload", command=self._reload_config).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(config_bar, text="Save", command=self._save_config).pack(side=tk.LEFT, padx=(6, 0))
+
+        self.tab_focus_canvas = tk.Canvas(
+            main,
+            height=54,
+            bg=self.colors["bg"],
+            bd=0,
+            highlightthickness=0,
+        )
+        self.tab_focus_canvas.pack(fill=tk.X, pady=(12, 0))
+
+        self.tabs = ttk.Notebook(main, style="Hidden.TNotebook")
+        self.tabs.pack(fill=tk.BOTH, expand=True, pady=(10, 0))
+        self.tabs.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+
+        self._build_command_tab()
+        self._build_chat_tab()
+        self._build_actions_tab()
+        self._build_trace_tab()
+        self._build_lab_tab()
+        self._build_providers_tab()
+        self._build_models_tab()
+        self._build_roles_tab()
+        self._build_task_tab()
+        self._build_settings_tab()
+        self._build_log_tab()
+        self._populate_sidebar_nav()
+        self.after(80, self._on_tab_changed)
+        self.after(120, self._animate_ambient)
+
+    def _build_sidebar_shell(self) -> None:
+        brand = tk.Frame(self.sidebar, bg=self.colors["nav"])
+        brand.pack(fill=tk.X, padx=22, pady=(26, 18))
+        logo = tk.Label(
+            brand,
+            text="MC",
+            bg=self.colors["accent"],
+            fg="#FFFFFF",
+            font=("Segoe UI Semibold", 11),
+            width=4,
+            height=2,
+        )
+        logo.pack(side=tk.LEFT)
+        tk.Label(
+            brand,
+            text="Model\nCommittee",
+            bg=self.colors["nav"],
+            fg="#FFFFFF",
+            justify=tk.LEFT,
+            font=("Segoe UI Semibold", 11),
+        ).pack(side=tk.LEFT, padx=(10, 0))
+
+        self.sidebar_nav_frame = tk.Frame(self.sidebar, bg=self.colors["nav"])
+        self.sidebar_nav_frame.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+
+        self.sidebar_orbit = tk.Canvas(
+            self.sidebar,
+            height=150,
+            bg=self.colors["nav"],
+            bd=0,
+            highlightthickness=0,
+        )
+        self.sidebar_orbit.pack(fill=tk.X)
+        self._draw_sidebar_orbit()
+
+        bottom = tk.Frame(self.sidebar, bg=self.colors["nav"])
+        bottom.pack(fill=tk.X, padx=22, pady=(12, 22))
+        tk.Label(
+            bottom,
+            text="Safe mode",
+            bg="#17245E",
+            fg="#CFD7FF",
+            padx=12,
+            pady=5,
+            font=("Segoe UI", 9),
+        ).pack(anchor=tk.W)
+
+    def _draw_sidebar_orbit(self) -> None:
+        c = self.sidebar_orbit
+        c.delete("all")
+        c.create_arc(-110, 20, 300, 260, start=20, extent=130, outline="#142B9D", width=2, style=tk.ARC)
+        c.create_arc(-90, 38, 280, 235, start=18, extent=128, outline="#203DCE", width=1, style=tk.ARC)
+        c.create_arc(-65, 55, 260, 218, start=18, extent=132, outline="#334FE9", width=1, style=tk.ARC)
+        c.create_oval(152, 74, 158, 80, fill="#6B7DFF", outline="")
+
+    def _populate_sidebar_nav(self) -> None:
+        labels = [
+            ("Home", 0),
+            ("Command Chat", 1),
+            ("Actions", 2),
+            ("Evidence", 3),
+            ("Optimize", 4),
+            ("Providers", 5),
+            ("Models", 6),
+            ("Roles", 7),
+            ("Run Task", 8),
+            ("Settings", 9),
+            ("Log", 10),
+        ]
+        self.nav_buttons.clear()
+        for child in self.sidebar_nav_frame.winfo_children():
+            child.destroy()
+        for label, index in labels:
+            btn = tk.Button(
+                self.sidebar_nav_frame,
+                text=f"  {label}",
+                anchor=tk.W,
+                command=lambda idx=index: self.tabs.select(idx),
+                bg=self.colors["nav"],
+                fg=self.colors["nav_muted"],
+                activebackground=self.colors["nav_active"],
+                activeforeground="#FFFFFF",
+                bd=0,
+                relief=tk.FLAT,
+                padx=22,
+                pady=12,
+                font=("Segoe UI Semibold", 10),
+            )
+            btn.pack(fill=tk.X, pady=1)
+            self.nav_buttons[index] = btn
+
+    def _set_sidebar_active(self, active_index: int) -> None:
+        for index, btn in self.nav_buttons.items():
+            if index == active_index:
+                btn.configure(bg=self.colors["nav_active"], fg="#FFFFFF")
+            else:
+                btn.configure(bg=self.colors["nav"], fg=self.colors["nav_muted"])
+
+    def _remember_tab(self, widget: ttk.Frame, title: str, detail: str) -> None:
+        self._tab_meta[str(widget)] = {"title": title, "detail": detail}
+
+    def _on_tab_changed(self, _event: Optional[tk.Event] = None) -> None:
+        if not hasattr(self, "tab_focus_canvas"):
+            return
+        selected = self.tabs.select()
+        if not selected:
+            return
+        try:
+            self._set_sidebar_active(self.tabs.index(selected))
+        except tk.TclError:
+            pass
+        meta = self._tab_meta.get(selected)
+        if meta is None:
+            meta = {
+                "title": self.tabs.tab(selected, "text"),
+                "detail": "Focused command surface.",
+            }
+        self._tab_animation_token += 1
+        self._animate_tab_focus(self._tab_animation_token, meta, 0)
+
+    def _animate_tab_focus(self, token: int, meta: Dict[str, str], frame: int) -> None:
+        if token != self._tab_animation_token or not hasattr(self, "tab_focus_canvas"):
+            return
+        frames = 12
+        progress = min(frame / frames, 1.0)
+        eased = 1 - (1 - progress) ** 3
+        self._draw_tab_focus(meta, eased)
+        if frame < frames:
+            self.after(18, lambda: self._animate_tab_focus(token, meta, frame + 1))
+
+    def _draw_tab_focus(self, meta: Dict[str, str], progress: float) -> None:
+        canvas = self.tab_focus_canvas
+        width = max(canvas.winfo_width(), 900)
+        height = 54
+        canvas.delete("all")
+        canvas.create_rectangle(0, 0, width, height, fill=self.colors["bg"], outline="")
+        canvas.create_rectangle(0, 4, width, height - 2, fill=self.colors["surface"], outline=self.colors["line"])
+        line_width = int((width - 32) * progress)
+        canvas.create_rectangle(16, height - 5, 16 + line_width, height - 2, fill=self.colors["accent"], outline="")
+        canvas.create_text(
+            18,
+            16,
+            anchor=tk.W,
+            text="ACTIVE VIEW",
+            fill=self.colors["accent_2"],
+            font=("Segoe UI Semibold", 8),
+        )
+        title_size = 11 + int(5 * progress)
+        canvas.create_text(
+            18,
+            34,
+            anchor=tk.W,
+            text=meta["title"],
+            fill=self.colors["text"],
+            font=("Segoe UI Semibold", title_size),
+        )
+        detail_x = 220 + int(18 * progress)
+        canvas.create_text(
+            detail_x,
+            34,
+            anchor=tk.W,
+            text=meta["detail"],
+            fill=self.colors["muted"],
+            font=("Segoe UI", 10),
+        )
+
+    def _build_command_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="01 Safety")
+        self._remember_tab(tab, "Safety", "System health, model wiring, task state, and high-risk execution gates.")
+
+        self.provider_health_value_var = tk.StringVar()
+        self.provider_health_detail_var = tk.StringVar()
+        self.model_health_value_var = tk.StringVar()
+        self.model_health_detail_var = tk.StringVar()
+        self.task_state_value_var = tk.StringVar()
+        self.task_state_detail_var = tk.StringVar()
+        self.risk_state_value_var = tk.StringVar()
+        self.risk_state_detail_var = tk.StringVar()
+
+        metrics = ttk.Frame(tab, style="Surface.TFrame")
+        metrics.pack(fill=tk.X, pady=(0, 14))
+        cards = [
+            ("PROVIDER HEALTH", self.provider_health_value_var, self.provider_health_detail_var, "#2563EB"),
+            ("MODEL COVERAGE", self.model_health_value_var, self.model_health_detail_var, "#1D4ED8"),
+            ("TASK STATE", self.task_state_value_var, self.task_state_detail_var, "#16C784"),
+            ("RISK GUARD", self.risk_state_value_var, self.risk_state_detail_var, "#F59E0B"),
+        ]
+        for idx, (title, value, detail, accent) in enumerate(cards):
+            card = self._metric_card(metrics, title, value, detail, accent)
+            card.grid(row=0, column=idx, sticky=tk.NSEW, padx=(0 if idx == 0 else 12, 0))
+            metrics.columnconfigure(idx, weight=1)
+
+        self.ambient_canvas = tk.Canvas(
+            tab,
+            height=180,
+            bg=self.colors["surface"],
+            bd=0,
+            highlightthickness=0,
+        )
+        self.ambient_canvas.pack(fill=tk.X, pady=(0, 14))
+
+        ttk.Label(tab, text="Quick insights", style="SurfaceTitle.TLabel").pack(anchor=tk.W, pady=(0, 2))
+        ttk.Label(tab, text="Track committee activity and model reliability over time.", style="SurfaceMuted.TLabel").pack(anchor=tk.W, pady=(0, 8))
+        insight_tabs = ttk.Frame(tab, style="Surface.TFrame")
+        insight_tabs.pack(fill=tk.X)
+        self._build_insight_tabs(insight_tabs)
+
+        charts = ttk.Frame(tab, style="Surface.TFrame")
+        charts.pack(fill=tk.BOTH, expand=True, pady=(10, 14))
+        self.insight_chart_canvases = []
+        self._chart_card(charts, "calls", "bar").grid(row=0, column=0, sticky=tk.NSEW, padx=(0, 12))
+        self._chart_card(charts, "success", "line").grid(row=0, column=1, sticky=tk.NSEW)
+        charts.columnconfigure(0, weight=1)
+        charts.columnconfigure(1, weight=1)
+        charts.rowconfigure(0, weight=1)
+
+        hero = ttk.Frame(tab, padding=18, style="Panel.TFrame")
+        hero.pack(fill=tk.X)
+        left = ttk.Frame(hero, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ttk.Label(left, text="COMMAND STATUS", style="CardTitle.TLabel").pack(anchor=tk.W)
+        self.safety_value_var = tk.StringVar(value="SAFE")
+        self.safety_detail_var = tk.StringVar(value="No high-risk action is armed.")
+        self.safety_value_label = ttk.Label(left, textvariable=self.safety_value_var, style="Ok.TLabel")
+        self.safety_value_label.pack(anchor=tk.W, pady=(8, 0))
+        ttk.Label(left, textvariable=self.safety_detail_var, style="CardDetail.TLabel").pack(anchor=tk.W, pady=(4, 0))
+
+        right = ttk.Frame(hero, style="Panel.TFrame")
+        right.pack(side=tk.RIGHT, fill=tk.Y, padx=(18, 0))
+        self.flow_canvas = tk.Canvas(
+            right,
+            width=430,
+            height=122,
+            bg=self.colors["panel"],
+            bd=0,
+            highlightthickness=0,
+        )
+        self.flow_canvas.pack(fill=tk.BOTH, expand=True)
+        self._draw_flow_canvas()
+
+        self.watch_text = tk.Text(tab, height=1, wrap=tk.WORD)
+        self.watch_text.pack_forget()
+
+        quick = ttk.Frame(tab, padding=(0, 8, 0, 0), style="Surface.TFrame")
+        quick.pack(fill=tk.X)
+        ttk.Button(quick, text="Run Dry Review", command=self._quick_dry_review, style="Accent.TButton").pack(side=tk.LEFT)
+        ttk.Button(quick, text="Load Latest Report", command=self._load_latest_report).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(quick, text="Refresh Dashboard", command=self._update_dashboard_state).pack(side=tk.LEFT, padx=(8, 0))
+
+    def _build_chat_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="Command Chat")
+        self._remember_tab(tab, "Command Chat", "Type a task, attach context files, choose models, and request committee feedback.")
+
+        shell = ttk.Frame(tab, style="Surface.TFrame")
+        shell.pack(fill=tk.BOTH, expand=True)
+
+        left = ttk.Frame(shell, padding=16, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ttk.Label(left, text="Conversation", style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Label(left, text="日常入口：输入任务，添加文件，先 dry-run，再按需真实调用模型。", style="Muted.TLabel").pack(anchor=tk.W, pady=(2, 10))
+
+        self.chat_transcript = tk.Text(left, height=18, wrap=tk.WORD)
+        self.chat_transcript.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+        self._style_text(self.chat_transcript)
+        self._replace_text(
+            self.chat_transcript,
+            "Ready.\n\nThis panel will show committee reports, dry-run prompts, and the latest feedback after you send a task.",
+        )
+
+        composer = ttk.Frame(left, padding=(0, 6, 0, 0), style="Panel.TFrame")
+        composer.pack(side=tk.BOTTOM, fill=tk.X)
+        ttk.Label(composer, text="Task").pack(anchor=tk.W)
+        self.chat_prompt_resize_handle = tk.Frame(
+            composer,
+            height=8,
+            bg=self.colors["line"],
+            cursor="sb_v_double_arrow",
+        )
+        self.chat_prompt_resize_handle.pack(fill=tk.X, pady=(6, 0))
+        self.chat_prompt_resize_handle.bind("<ButtonPress-1>", self._start_chat_prompt_resize)
+        self.chat_prompt_resize_handle.bind("<B1-Motion>", self._drag_chat_prompt_resize)
+        self.chat_prompt_resize_handle.bind("<ButtonRelease-1>", self._finish_chat_prompt_resize)
+        self.chat_prompt_text = tk.Text(composer, height=7, wrap=tk.WORD)
+        self.chat_prompt_text.pack(fill=tk.X, pady=(0, 8))
+        self._style_text(self.chat_prompt_text)
+        self.chat_prompt_text.insert("1.0", self._default_chat_template())
+
+        attachment_panel = ttk.Frame(composer, style="Panel.TFrame")
+        attachment_panel.pack(fill=tk.X, pady=(0, 8))
+        self.chat_attachment_count_var = tk.StringVar(value="Attached files (0)")
+        ttk.Label(attachment_panel, textvariable=self.chat_attachment_count_var).pack(anchor=tk.W)
+        self.chat_attachment_inline_list = tk.Listbox(
+            attachment_panel,
+            height=4,
+            exportselection=False,
+        )
+        self.chat_attachment_inline_list.pack(fill=tk.X, pady=(4, 0))
+        self._style_listbox(self.chat_attachment_inline_list)
+
+        composer_buttons = ttk.Frame(composer, style="Panel.TFrame")
+        composer_buttons.pack(fill=tk.X)
+        ttk.Button(composer_buttons, text="Attach Files", command=self._chat_attach_files).pack(side=tk.LEFT)
+        ttk.Button(composer_buttons, text="Attach Folder", command=self._chat_attach_folder).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(composer_buttons, text="Template", command=self._chat_insert_template).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(composer_buttons, text="Clear", command=self._chat_clear).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(composer_buttons, text="Send To Committee", command=self._run_chat_committee, style="Accent.TButton").pack(side=tk.RIGHT)
+
+        right = ttk.Frame(shell, padding=16, style="Panel.TFrame")
+        right.pack(side=tk.LEFT, fill=tk.BOTH, padx=(14, 0))
+        ttk.Label(right, text="Run Controls", style="Section.TLabel").pack(anchor=tk.W)
+
+        self.chat_mode_var = tk.StringVar(value="review")
+        self.chat_dry_run_var = tk.BooleanVar(value=True)
+        ttk.Label(right, text="Mode").pack(anchor=tk.W, pady=(12, 2))
+        ttk.Combobox(right, textvariable=self.chat_mode_var, values=MODES, state="readonly").pack(fill=tk.X)
+        ttk.Checkbutton(
+            right,
+            text="Dry run first",
+            variable=self.chat_dry_run_var,
+            command=self._update_dashboard_state,
+        ).pack(anchor=tk.W, pady=(10, 10))
+
+        ttk.Label(right, text="Models").pack(anchor=tk.W)
+        self.chat_models_list = tk.Listbox(right, width=34, height=8, selectmode=tk.MULTIPLE, exportselection=False)
+        self.chat_models_list.pack(fill=tk.X, pady=(6, 12))
+        self._style_listbox(self.chat_models_list)
+        self.chat_models_list.bind("<<ListboxSelect>>", lambda _event: self._update_dashboard_state())
+
+        self.chat_attachment_side_title_var = tk.StringVar(value="Attachments (0)")
+        ttk.Label(right, textvariable=self.chat_attachment_side_title_var).pack(anchor=tk.W)
+        self.chat_attachment_list = tk.Listbox(right, width=34, height=8, exportselection=False)
+        self.chat_attachment_list.pack(fill=tk.BOTH, expand=True, pady=(6, 8))
+        self._style_listbox(self.chat_attachment_list)
+        ttk.Button(right, text="Remove Selected", command=self._chat_remove_attachment).pack(fill=tk.X)
+
+    def _build_actions_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="02 Actions")
+        self._remember_tab(tab, "Action Queue", "Approvals, failed tasks, model conflicts, and human confirmations.")
+
+        left = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ttk.Label(left, text="Action Queue", style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Label(left, text="只显示需要你处理、批准或复核的事项。", style="Muted.TLabel").pack(anchor=tk.W, pady=(2, 10))
+        self.action_list = tk.Listbox(left, height=18, exportselection=False)
+        self.action_list.pack(fill=tk.BOTH, expand=True)
+        self._style_listbox(self.action_list)
+        self.action_list.bind("<<ListboxSelect>>", lambda _event: self._show_selected_action())
+
+        right = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(14, 0))
+        ttk.Label(right, text="Selected Item", style="Section.TLabel").pack(anchor=tk.W)
+        self.action_detail_text = tk.Text(right, wrap=tk.WORD)
+        self.action_detail_text.pack(fill=tk.BOTH, expand=True, pady=(10, 0))
+        self._style_text(self.action_detail_text)
+
+    def _build_trace_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="03 Evidence")
+        self._remember_tab(tab, "Evidence Trace", "Model comparisons, raw prompts, outputs, reports, and source records.")
+
+        left = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.Y)
+        ttk.Label(left, text="Trace Sources", style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Button(left, text="Load Latest Report", command=self._load_latest_report, style="Accent.TButton").pack(fill=tk.X, pady=(12, 6))
+        ttk.Button(left, text="Browse Report", command=self._browse_report).pack(fill=tk.X, pady=6)
+        ttk.Label(left, text="Raw outputs", style="Muted.TLabel").pack(anchor=tk.W, pady=(16, 6))
+        self.trace_raw_list = tk.Listbox(left, width=34, height=18, exportselection=False)
+        self.trace_raw_list.pack(fill=tk.BOTH, expand=True)
+        self._style_listbox(self.trace_raw_list)
+        self.trace_raw_list.bind("<<ListboxSelect>>", lambda _event: self._load_selected_raw_trace())
+
+        right = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(14, 0))
+        ttk.Label(right, text="Evidence, Report, And Agent Trace", style="Section.TLabel").pack(anchor=tk.W)
+        self.trace_text = tk.Text(right, wrap=tk.WORD)
+        self.trace_text.pack(fill=tk.BOTH, expand=True, pady=(10, 0))
+        self._style_text(self.trace_text)
+
+    def _build_lab_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="04 Optimize")
+        self._remember_tab(tab, "Optimization Lab", "Evaluation sets, failure samples, prompt versions, and routing strategy.")
+
+        left = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ttk.Label(left, text="Optimization Lab", style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Label(left, text="下一版会把失败样本、评测集、prompt 版本和路由策略沉淀到这里。", style="Muted.TLabel").pack(anchor=tk.W, pady=(2, 10))
+        self.lab_text = tk.Text(left, wrap=tk.WORD)
+        self.lab_text.pack(fill=tk.BOTH, expand=True)
+        self._style_text(self.lab_text)
+
+        right = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(14, 0))
+        ttk.Label(right, text="Routing Strategy Snapshot", style="Section.TLabel").pack(anchor=tk.W)
+        self.routing_text = tk.Text(right, wrap=tk.WORD)
+        self.routing_text.pack(fill=tk.BOTH, expand=True, pady=(10, 0))
+        self._style_text(self.routing_text)
+        ttk.Button(right, text="Refresh Snapshot", command=self._refresh_lab_snapshot, style="Accent.TButton").pack(anchor=tk.E, pady=(10, 0))
+
+    def _round_rect(self, canvas: tk.Canvas, x1: int, y1: int, x2: int, y2: int, radius: int, **kwargs: Any) -> int:
+        points = [
+            x1 + radius,
+            y1,
+            x2 - radius,
+            y1,
+            x2,
+            y1,
+            x2,
+            y1 + radius,
+            x2,
+            y2 - radius,
+            x2,
+            y2,
+            x2 - radius,
+            y2,
+            x1 + radius,
+            y2,
+            x1,
+            y2,
+            x1,
+            y2 - radius,
+            x1,
+            y1 + radius,
+            x1,
+            y1,
+        ]
+        return canvas.create_polygon(points, smooth=True, splinesteps=24, **kwargs)
+
+    def _metric_card(
+        self,
+        parent: ttk.Frame,
+        title: str,
+        value_var: tk.StringVar,
+        detail_var: tk.StringVar,
+        accent: str,
+    ) -> tk.Canvas:
+        canvas = tk.Canvas(parent, height=118, bg=self.colors["surface"], bd=0, highlightthickness=0)
+
+        def draw(*_args: Any) -> None:
+            width = max(canvas.winfo_width(), 180)
+            height = 118
+            canvas.delete("all")
+            self._round_rect(canvas, 8, 12, width - 2, height - 2, 16, fill="#E7ECF6", outline="")
+            self._round_rect(canvas, 2, 4, width - 8, height - 10, 16, fill="#FFFFFF", outline="#EDF2FA")
+            canvas.create_text(24, 32, anchor=tk.W, text=title, fill=self.colors["muted"], font=("Segoe UI Semibold", 9))
+            canvas.create_text(24, 68, anchor=tk.W, text=value_var.get(), fill=self.colors["text"], font=("Segoe UI Semibold", 22))
+            canvas.create_text(24, 96, anchor=tk.W, text=detail_var.get(), fill=self.colors["muted"], font=("Segoe UI", 9))
+            dot = self._dot_image(16, accent)
+            if dot is not None:
+                canvas.create_image(width - 32, 35, image=dot)
+            else:
+                canvas.create_oval(width - 40, 27, width - 24, 43, fill=accent, outline="")
+
+        canvas.bind("<Configure>", draw)
+        value_var.trace_add("write", draw)
+        detail_var.trace_add("write", draw)
+        return canvas
+
+    def _build_insight_tabs(self, parent: ttk.Frame) -> None:
+        self.insight_tab_widgets.clear()
+        for label in ("Last 3 days", "Last 7 days", "Last 1 month", "Last 3 months"):
+            item = tk.Label(
+                parent,
+                text=label,
+                bg=self.colors["surface"],
+                fg=self.colors["text"],
+                font=("Segoe UI Semibold", 10),
+                padx=0,
+                pady=4,
+                cursor="hand2",
+            )
+            item.pack(side=tk.LEFT, padx=(0, 28))
+            item.bind("<Button-1>", lambda _event, value=label: self._select_insight_range(value))
+            self.insight_tab_widgets[label] = item
+        self._sync_insight_tabs()
+
+    def _select_insight_range(self, value: str) -> None:
+        self.insight_range = value
+        self._sync_insight_tabs()
+        for canvas in self.insight_chart_canvases:
+            self._draw_chart_canvas(canvas)
+
+    def _sync_insight_tabs(self) -> None:
+        for label, widget in self.insight_tab_widgets.items():
+            active = label == self.insight_range
+            widget.configure(
+                fg=self.colors["accent"] if active else self.colors["text"],
+                font=("Segoe UI Semibold", 10, "underline") if active else ("Segoe UI Semibold", 10),
+            )
+
+    def _insight_data(self, metric: str) -> Dict[str, Any]:
+        ranges = {
+            "Last 3 days": {
+                "calls": ("Committee calls by count", "18,642", "+ 2.4%", [0.42, 0.62, 0.76], ("06-17", "06-19")),
+                "success": ("Model success rate", "91.6%", "+ 0.8%", [0.50, 0.58, 0.70], ("06-17", "06-19")),
+            },
+            "Last 7 days": {
+                "calls": ("Committee calls by count", "127,273", "+ 6.23%", [0.46, 0.46, 0.58, 0.40, 0.34, 0.54, 0.72], ("06-13", "06-19")),
+                "success": ("Model success rate", "92.28%", "+ 2.1%", [0.47, 0.32, 0.56, 0.46, 0.62, 0.53, 0.78], ("06-13", "06-19")),
+            },
+            "Last 1 month": {
+                "calls": ("Committee calls by count", "518,904", "+ 11.7%", [0.24, 0.36, 0.31, 0.48, 0.52, 0.46, 0.64, 0.58, 0.72, 0.69, 0.76, 0.82], ("05-20", "06-19")),
+                "success": ("Model success rate", "93.04%", "+ 3.4%", [0.35, 0.42, 0.39, 0.47, 0.55, 0.52, 0.60, 0.58, 0.65, 0.69, 0.72, 0.80], ("05-20", "06-19")),
+            },
+            "Last 3 months": {
+                "calls": ("Committee calls by count", "1.42M", "+ 18.2%", [0.20, 0.28, 0.34, 0.31, 0.42, 0.50, 0.47, 0.62, 0.58, 0.71, 0.76, 0.88], ("03-19", "06-19")),
+                "success": ("Model success rate", "94.12%", "+ 4.9%", [0.30, 0.33, 0.44, 0.40, 0.51, 0.57, 0.55, 0.63, 0.67, 0.71, 0.78, 0.84], ("03-19", "06-19")),
+            },
+        }
+        title, value, badge, series, dates = ranges.get(self.insight_range, ranges["Last 7 days"])[metric]
+        return {"title": title, "value": value, "badge": badge, "series": series, "dates": dates}
+
+    def _chart_card(self, parent: ttk.Frame, metric: str, kind: str) -> tk.Canvas:
+        canvas = tk.Canvas(parent, height=235, bg=self.colors["surface"], bd=0, highlightthickness=0)
+        canvas.metric = metric  # type: ignore[attr-defined]
+        canvas.kind = kind  # type: ignore[attr-defined]
+        self.insight_chart_canvases.append(canvas)
+
+        canvas.bind("<Configure>", lambda _event: self._draw_chart_canvas(canvas))
+        return canvas
+
+    def _draw_chart_canvas(self, canvas: tk.Canvas) -> None:
+        width = max(canvas.winfo_width(), 360)
+        height = 235
+        data = self._insight_data(canvas.metric)  # type: ignore[attr-defined]
+        kind = canvas.kind  # type: ignore[attr-defined]
+        canvas.delete("all")
+        self._round_rect(canvas, 8, 12, width - 2, height - 2, 18, fill="#E7ECF6", outline="")
+        self._round_rect(canvas, 2, 4, width - 8, height - 10, 18, fill="#FFFFFF", outline="#EDF2FA")
+        canvas.create_text(28, 44, anchor=tk.W, text=data["title"], fill=self.colors["text"], font=("Segoe UI Semibold", 12))
+        canvas.create_text(28, 78, anchor=tk.W, text=data["value"], fill=self.colors["text"], font=("Segoe UI Semibold", 19))
+        self._round_rect(canvas, 126, 60, 184, 82, 8, fill="#E7FFF4", outline="#C6F6DF")
+        canvas.create_text(155, 71, text=data["badge"], fill="#13A36B", font=("Segoe UI Semibold", 9))
+        left = 28
+        right = width - 34
+        base = height - 54
+        top = 108
+        canvas.create_line(left, base, right, base, fill="#D8DEE9", width=1)
+        start_label, end_label = data["dates"]
+        canvas.create_text(left, base + 18, anchor=tk.W, text=start_label, fill="#B0B8C8", font=("Segoe UI", 9))
+        canvas.create_text(right, base + 18, anchor=tk.E, text=end_label, fill="#B0B8C8", font=("Segoe UI", 9))
+        values = data["series"]
+        if kind == "bar":
+            gap = (right - left) / len(values)
+            bar_w = min(26, gap * 0.42)
+            for idx, item in enumerate(values):
+                x = left + gap * idx + gap * 0.5
+                y = base - (base - top) * item
+                canvas.create_rectangle(x - bar_w / 2, y, x + bar_w / 2, base, fill="#0D2FA8", outline="")
+        else:
+            points: List[float] = []
+            for idx, item in enumerate(values):
+                x = left + (right - left) * idx / max(len(values) - 1, 1)
+                y = base - (base - top) * item
+                points.extend([x, y])
+            canvas.create_line(*points, fill="#36D28F", width=2.5, smooth=True)
+        canvas.create_text(28, height - 24, anchor=tk.W, text="View more", fill=self.colors["accent"], font=("Segoe UI Semibold", 9))
+
+    def _stat_card(self, parent: ttk.Frame, title: str, value_var: tk.StringVar, detail_var: tk.StringVar) -> ttk.Frame:
+        frame = ttk.Frame(parent, padding=14, style="Panel.TFrame")
+        ttk.Label(frame, text=title.upper(), style="CardTitle.TLabel").pack(anchor=tk.W)
+        ttk.Label(frame, textvariable=value_var, style="CardValue.TLabel").pack(anchor=tk.W, pady=(8, 0))
+        ttk.Label(frame, textvariable=detail_var, style="CardDetail.TLabel").pack(anchor=tk.W, pady=(6, 0))
+        return frame
+
+    def _draw_flow_canvas(self) -> None:
+        c = self.flow_canvas
+        c.delete("all")
+        nodes = [
+            (58, "Task"),
+            (162, "Roles"),
+            (274, "Models"),
+            (386, "Report"),
+        ]
+        y = 62
+        for idx, (x, label) in enumerate(nodes):
+            if idx:
+                prev_x = nodes[idx - 1][0]
+                c.create_line(prev_x + 30, y, x - 30, y, fill=self.colors["accent"], width=2)
+            image = self._circle_image(62)
+            if image is not None:
+                c.create_image(x, y, image=image)
+            else:
+                c.create_oval(x - 30, y - 30, x + 30, y + 30, fill="#FFFFFF", outline=self.colors["accent"], width=3)
+            c.create_text(x, y, text=label, fill=self.colors["text"], font=("Segoe UI Semibold", 9))
+        c.create_text(216, 20, text="controlled context -> role dispatch -> traceable synthesis", fill=self.colors["muted"], font=("Segoe UI", 9))
+
+    def _circle_image(self, diameter: int) -> Optional[Any]:
+        if Image is None or ImageDraw is None or ImageTk is None:
+            return None
+        key = f"circle_{diameter}_{self.colors['accent']}"
+        if key in self._image_cache:
+            return self._image_cache[key]
+        scale = 4
+        size = diameter * scale
+        image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        inset = 4 * scale
+        draw.ellipse(
+            (inset, inset, size - inset, size - inset),
+            fill=(255, 255, 255, 255),
+            outline=self.colors["accent"],
+            width=3 * scale,
+        )
+        resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+        image = image.resize((diameter, diameter), resample)
+        photo = ImageTk.PhotoImage(image)
+        self._image_cache[key] = photo
+        return photo
+
+    def _dot_image(self, diameter: int, color: str) -> Optional[Any]:
+        if Image is None or ImageDraw is None or ImageTk is None:
+            return None
+        key = f"dot_{diameter}_{color}"
+        if key in self._image_cache:
+            return self._image_cache[key]
+        scale = 4
+        size = diameter * scale
+        image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        inset = 1 * scale
+        draw.ellipse((inset, inset, size - inset, size - inset), fill=color, outline=color)
+        resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+        image = image.resize((diameter, diameter), resample)
+        photo = ImageTk.PhotoImage(image)
+        self._image_cache[key] = photo
+        return photo
+
+    def _animate_ambient(self) -> None:
+        if hasattr(self, "ambient_canvas"):
+            self._ambient_tick += 1
+            self._draw_ambient_canvas(self._ambient_tick)
+        self.after(90, self._animate_ambient)
+
+    def _draw_ambient_canvas(self, tick: int) -> None:
+        canvas = self.ambient_canvas
+        width = max(canvas.winfo_width(), 900)
+        height = 180
+        canvas.delete("all")
+        canvas.create_rectangle(0, 0, width, height, fill=self.colors["surface"], outline="")
+        canvas.create_oval(-120, -90, 420, 300, fill="#EAF5FF", outline="")
+        canvas.create_oval(width - 560, -140, width + 120, 330, fill="#EEF2FF", outline="")
+
+        center_x = width - 250
+        center_y = 88
+        t = tick * 0.035
+        points: List[tuple[float, float, float]] = []
+        count = 260
+        for i in range(count):
+            seed = i * 2.399963
+            band = math.sin(i * 0.17 + t * 1.5)
+            radius = 42 + (i % 47) * 1.45 + 12 * math.sin(i * 0.07 + t)
+            x = center_x + math.cos(seed + t) * radius * (1.15 + 0.12 * band)
+            y = center_y + math.sin(seed * 1.37 - t * 0.8) * radius * 0.52 + 12 * math.cos(seed * 0.43 + t)
+            depth = 0.5 + 0.5 * math.sin(seed + t * 1.7)
+            points.append((x, y, depth))
+
+        for i in range(0, count, 13):
+            x1, y1, depth1 = points[i]
+            for jump in (17, 31):
+                x2, y2, depth2 = points[(i + jump) % count]
+                if abs(x1 - x2) < 115 and abs(y1 - y2) < 65:
+                    color = "#D7DEFF" if (depth1 + depth2) > 1.1 else "#E6EAFF"
+                    canvas.create_line(x1, y1, x2, y2, fill=color, width=1)
+
+        for x, y, depth in points:
+            color = "#7C8CFF" if depth > 0.72 else "#A9B5FF" if depth > 0.42 else "#D0D7FF"
+            size = 1.0 + depth * 1.7
+            canvas.create_oval(x - size, y - size, x + size, y + size, fill=color, outline="")
+
+        orbit = 76 + 4 * math.sin(tick / 8)
+        canvas.create_oval(center_x - orbit * 1.35, center_y - orbit * 0.76, center_x + orbit * 1.35, center_y + orbit * 0.76, outline="#DDE5FF", width=1)
+        canvas.create_oval(center_x - orbit * 0.92, center_y - orbit * 0.50, center_x + orbit * 0.92, center_y + orbit * 0.50, outline="#E6ECFF", width=1)
+
+        canvas.create_text(28, 34, anchor=tk.W, text="MODEL OPERATIONS FIELD", fill=self.colors["accent"], font=("Segoe UI Semibold", 9))
+        canvas.create_text(
+            28,
+            74,
+            anchor=tk.W,
+            text="Local providers, online APIs, roles, context packs, and reports move through one controlled surface.",
+            fill=self.colors["text"],
+            font=("Segoe UI Semibold", 15),
+        )
+        canvas.create_text(
+            28,
+            112,
+            anchor=tk.W,
+            text="Fast path: type task -> attach files -> dry-run first -> inspect evidence -> go live only when needed.",
+            fill=self.colors["muted"],
+            font=("Segoe UI", 10),
+        )
+
+    def _build_providers_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="Providers")
+        self._remember_tab(tab, "Providers", "Register model endpoints, runtime keys, connection tests, and local/remote status.")
+
+        left = ttk.Frame(tab, padding=14, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.Y)
+        ttk.Label(left, text="Provider IDs", style="Section.TLabel").pack(anchor=tk.W)
+        self.provider_list = tk.Listbox(left, width=28, exportselection=False)
+        self.provider_list.pack(fill=tk.Y, expand=True)
+        self._style_listbox(self.provider_list)
+        self.provider_list.bind("<<ListboxSelect>>", lambda _event: self._load_selected_provider())
+        ttk.Button(left, text="New", command=self._new_provider).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(left, text="Delete", command=self._delete_provider).pack(fill=tk.X, pady=(4, 0))
+
+        form = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        form.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(16, 0))
+
+        self.provider_id_var = tk.StringVar()
+        self.provider_type_var = tk.StringVar(value="openai_compatible")
+        self.provider_base_url_var = tk.StringVar()
+        self.provider_api_key_env_var = tk.StringVar()
+        self.provider_api_key_var = tk.StringVar()
+        self.provider_timeout_var = tk.StringVar(value="120")
+        self.provider_local_var = tk.BooleanVar(value=True)
+        self.provider_save_key_var = tk.BooleanVar(value=False)
+
+        self._row_entry(form, "Provider ID", self.provider_id_var, 0)
+        self._row_entry(form, "Type", self.provider_type_var, 1)
+        self._row_entry(form, "Base URL", self.provider_base_url_var, 2)
+        self._row_entry(form, "API key env var", self.provider_api_key_env_var, 3)
+        self._row_entry(form, "API key", self.provider_api_key_var, 4, show="*")
+        self._row_entry(form, "Timeout seconds", self.provider_timeout_var, 5)
+        ttk.Checkbutton(form, text="Local provider", variable=self.provider_local_var).grid(row=6, column=1, sticky=tk.W, pady=4)
+        ttk.Checkbutton(
+            form,
+            text="Save API key into config file",
+            variable=self.provider_save_key_var,
+        ).grid(row=7, column=1, sticky=tk.W, pady=4)
+
+        buttons = ttk.Frame(form)
+        buttons.grid(row=8, column=1, sticky=tk.W, pady=(10, 0))
+        ttk.Button(buttons, text="Save Provider", command=self._save_provider).pack(side=tk.LEFT)
+        ttk.Button(buttons, text="Test / List Models", command=self._test_provider).pack(side=tk.LEFT, padx=(8, 0))
+
+        form.columnconfigure(1, weight=1)
+
+    def _build_models_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="Models")
+        self._remember_tab(tab, "Models", "Create aliases, discover provider models, and assign committee roles.")
+
+        left = ttk.Frame(tab, padding=14, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.Y)
+        ttk.Label(left, text="Model aliases", style="Section.TLabel").pack(anchor=tk.W)
+        self.model_list = tk.Listbox(left, width=28, exportselection=False)
+        self.model_list.pack(fill=tk.Y, expand=True)
+        self._style_listbox(self.model_list)
+        self.model_list.bind("<<ListboxSelect>>", lambda _event: self._load_selected_model())
+        ttk.Button(left, text="New", command=self._new_model).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(left, text="Delete", command=self._delete_model).pack(fill=tk.X, pady=(4, 0))
+
+        form = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        form.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(16, 0))
+
+        self.model_alias_var = tk.StringVar()
+        self.model_provider_var = tk.StringVar()
+        self.model_name_var = tk.StringVar()
+        self.model_temperature_var = tk.StringVar(value="0.2")
+        self.model_max_tokens_var = tk.StringVar(value="2048")
+
+        self._row_entry(form, "Model alias", self.model_alias_var, 0)
+        ttk.Label(form, text="Provider").grid(row=1, column=0, sticky=tk.W, pady=4)
+        self.model_provider_combo = ttk.Combobox(form, textvariable=self.model_provider_var, state="readonly")
+        self.model_provider_combo.grid(row=1, column=1, sticky=tk.EW, pady=4)
+        self.model_provider_combo.bind("<<ComboboxSelected>>", lambda _event: self._apply_model_name_values(self.model_provider_var.get()))
+        ttk.Label(form, text="Model name").grid(row=2, column=0, sticky=tk.W, pady=4)
+        self.model_name_combo = ttk.Combobox(form, textvariable=self.model_name_var, state="normal")
+        self.model_name_combo.grid(row=2, column=1, sticky=tk.EW, pady=4)
+        self._row_entry(form, "Temperature", self.model_temperature_var, 3)
+        self._row_entry(form, "Max tokens", self.model_max_tokens_var, 4)
+
+        ttk.Label(form, text="Assigned roles").grid(row=5, column=0, sticky=tk.NW, pady=(8, 4))
+        self.model_roles_list = tk.Listbox(form, height=8, selectmode=tk.MULTIPLE, exportselection=False)
+        self.model_roles_list.grid(row=5, column=1, sticky=tk.NSEW, pady=(8, 4))
+        self._style_listbox(self.model_roles_list)
+
+        ttk.Label(form, text="Focus tags").grid(row=6, column=0, sticky=tk.NW, pady=(8, 4))
+        self.model_tags_list = tk.Listbox(form, height=7, selectmode=tk.MULTIPLE, exportselection=False)
+        self.model_tags_list.grid(row=6, column=1, sticky=tk.NSEW, pady=(8, 4))
+        self._style_listbox(self.model_tags_list)
+
+        ttk.Label(form, text="Model guidance").grid(row=7, column=0, sticky=tk.NW, pady=(8, 4))
+        self.model_instructions_text = tk.Text(form, height=5, wrap=tk.WORD)
+        self.model_instructions_text.grid(row=7, column=1, sticky=tk.NSEW, pady=(8, 4))
+        self._style_text(self.model_instructions_text)
+
+        buttons = ttk.Frame(form)
+        buttons.grid(row=8, column=1, sticky=tk.W, pady=(10, 0))
+        ttk.Button(buttons, text="Save Model", command=self._save_model).pack(side=tk.LEFT)
+        ttk.Button(buttons, text="Test Model", command=self._test_model).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(buttons, text="Discover Models", command=self._discover_models_for_model_provider).pack(side=tk.LEFT, padx=(8, 0))
+
+        form.columnconfigure(1, weight=1)
+        form.rowconfigure(5, weight=1)
+        form.rowconfigure(6, weight=1)
+        form.rowconfigure(7, weight=1)
+
+    def _build_roles_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="Roles")
+        self._remember_tab(tab, "Roles", "Define the operating doctrine for planners, reviewers, debuggers, and specialists.")
+
+        left = ttk.Frame(tab, padding=14, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.Y)
+        ttk.Label(left, text="Role IDs", style="Section.TLabel").pack(anchor=tk.W)
+        self.role_list = tk.Listbox(left, width=28, exportselection=False)
+        self.role_list.pack(fill=tk.Y, expand=True)
+        self._style_listbox(self.role_list)
+        self.role_list.bind("<<ListboxSelect>>", lambda _event: self._load_selected_role())
+        ttk.Button(left, text="New", command=self._new_role).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(left, text="Delete", command=self._delete_role).pack(fill=tk.X, pady=(4, 0))
+
+        form = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        form.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(16, 0))
+        self.role_id_var = tk.StringVar()
+        self.role_name_var = tk.StringVar()
+        self._row_entry(form, "Role ID", self.role_id_var, 0)
+        self._row_entry(form, "Display name", self.role_name_var, 1)
+        ttk.Label(form, text="Prompt").grid(row=2, column=0, sticky=tk.NW, pady=(8, 4))
+        self.role_prompt_text = tk.Text(form, height=18, wrap=tk.WORD)
+        self.role_prompt_text.grid(row=2, column=1, sticky=tk.NSEW, pady=(8, 4))
+        self._style_text(self.role_prompt_text)
+        ttk.Button(form, text="Save Role", command=self._save_role).grid(row=3, column=1, sticky=tk.W, pady=(10, 0))
+        form.columnconfigure(1, weight=1)
+        form.rowconfigure(2, weight=1)
+
+    def _build_task_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="Run Task")
+        self._remember_tab(tab, "Run Task", "Launch dry-runs or live committee calls with selected models and context files.")
+
+        left = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        right = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(16, 0))
+
+        self.task_mode_var = tk.StringVar(value="review")
+        self.task_files_var = tk.StringVar()
+        self.task_out_var = tk.StringVar()
+        self.task_dry_run_var = tk.BooleanVar(value=True)
+
+        ttk.Label(left, text="Mode").pack(anchor=tk.W)
+        ttk.Combobox(left, textvariable=self.task_mode_var, values=MODES, state="readonly").pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(left, text="Models to run").pack(anchor=tk.W)
+        self.task_models_list = tk.Listbox(left, height=8, selectmode=tk.MULTIPLE, exportselection=False)
+        self.task_models_list.pack(fill=tk.X, pady=(0, 8))
+        self._style_listbox(self.task_models_list)
+        self.task_models_list.bind("<<ListboxSelect>>", lambda _event: self._update_dashboard_state())
+        ttk.Label(left, text="Context files").pack(anchor=tk.W)
+        files_row = ttk.Frame(left)
+        files_row.pack(fill=tk.X, pady=(0, 8))
+        ttk.Entry(files_row, textvariable=self.task_files_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(files_row, text="Browse", command=self._browse_files).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(files_row, text="Folder", command=self._browse_folder_files).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Label(left, text="Output directory").pack(anchor=tk.W)
+        out_row = ttk.Frame(left)
+        out_row.pack(fill=tk.X, pady=(0, 8))
+        ttk.Entry(out_row, textvariable=self.task_out_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(out_row, text="Browse", command=self._browse_output_dir).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Checkbutton(
+            left,
+            text="Dry run only",
+            variable=self.task_dry_run_var,
+            command=self._update_dashboard_state,
+        ).pack(anchor=tk.W)
+        ttk.Button(left, text="Run Committee", command=self._run_committee, style="Accent.TButton").pack(anchor=tk.W, pady=(10, 0))
+
+        ttk.Label(right, text="Task").pack(anchor=tk.W)
+        self.task_text = tk.Text(right, height=9, wrap=tk.WORD)
+        self.task_text.pack(fill=tk.X, pady=(0, 8))
+        self._style_text(self.task_text)
+        self.task_text.insert("1.0", "审查这个策略或脚本，找出主要风险、改进建议和下一步验证方式。")
+        ttk.Label(right, text="Latest report").pack(anchor=tk.W)
+        self.report_text = tk.Text(right, wrap=tk.WORD)
+        self.report_text.pack(fill=tk.BOTH, expand=True)
+        self._style_text(self.report_text)
+
+    def _build_settings_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="Settings")
+        self._remember_tab(tab, "Settings", "Context budget, concurrency, timeout, and default routing controls.")
+
+        shell = ttk.Frame(tab, padding=16, style="Panel.TFrame")
+        shell.pack(fill=tk.BOTH, expand=True)
+
+        form = ttk.Frame(shell, style="Panel.TFrame")
+        form.pack(fill=tk.X)
+        ttk.Label(form, text="Context Budget", style="Section.TLabel").grid(row=0, column=0, columnspan=3, sticky=tk.W, pady=(0, 12))
+
+        self.setting_max_file_chars_var = tk.StringVar()
+        self.setting_max_total_context_chars_var = tk.StringVar()
+        self.setting_max_context_files_var = tk.StringVar()
+        self.setting_timeout_seconds_var = tk.StringVar()
+        self.setting_max_workers_var = tk.StringVar()
+
+        self._settings_row(form, "Single file context chars", self.setting_max_file_chars_var, "Maximum characters read from each attached file.", 1)
+        self._settings_row(form, "Total task context chars", self.setting_max_total_context_chars_var, "Total character budget shared by all attached files.", 2)
+        self._settings_row(form, "Folder file limit", self.setting_max_context_files_var, "Maximum text/code files collected from one folder attachment.", 3)
+        self._settings_row(form, "Timeout seconds", self.setting_timeout_seconds_var, "Per-provider call timeout used by committee runs.", 4)
+        self._settings_row(form, "Max workers", self.setting_max_workers_var, "Parallel model calls. Keep 1 for large local models.", 5)
+
+        buttons = ttk.Frame(form, style="Panel.TFrame")
+        buttons.grid(row=6, column=1, sticky=tk.W, pady=(14, 0))
+        ttk.Button(buttons, text="Save Settings", command=self._save_settings).pack(side=tk.LEFT)
+        ttk.Button(buttons, text="Reload Values", command=lambda: self._load_settings_fields(True)).pack(side=tk.LEFT, padx=(8, 0))
+        self.setting_save_status_var = tk.StringVar(value="")
+        ttk.Label(buttons, textvariable=self.setting_save_status_var, style="Success.TLabel").pack(side=tk.LEFT, padx=(12, 0))
+        form.columnconfigure(1, weight=1)
+
+        note = tk.Text(shell, height=8, wrap=tk.WORD)
+        note.pack(fill=tk.BOTH, expand=True, pady=(18, 0))
+        self._style_text(note)
+        self._replace_text(
+            note,
+            "Recommended starting point:\n"
+            "- Single file context chars: 200000\n"
+            "- Total task context chars: 300000\n"
+            "- Folder file limit: 80\n\n"
+            "For one large script, raise the single-file limit first. For a folder review, raise total task context gradually. "
+            "Very large values can make local models slow or fail when their real context window is smaller than the requested pack.",
+        )
+
+    def _settings_row(self, parent: ttk.Frame, label: str, var: tk.StringVar, help_text: str, row: int) -> None:
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky=tk.W, pady=5)
+        ttk.Entry(parent, textvariable=var).grid(row=row, column=1, sticky=tk.EW, pady=5, padx=(8, 8))
+        ttk.Label(parent, text=help_text, style="Muted.TLabel").grid(row=row, column=2, sticky=tk.W, pady=5)
+
+    def _build_log_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="Log")
+        self._remember_tab(tab, "System Log", "Background actions, connection tests, report loading, and run status.")
+        self.log_text = tk.Text(tab, wrap=tk.WORD)
+        self.log_text.pack(fill=tk.BOTH, expand=True)
+        self._style_text(self.log_text)
+
+    def _row_entry(self, parent: ttk.Frame, label: str, var: tk.StringVar, row: int, show: str = "") -> None:
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(parent, textvariable=var, show=show).grid(row=row, column=1, sticky=tk.EW, pady=4)
+
+    def _style_listbox(self, widget: tk.Listbox) -> None:
+        widget.configure(
+            bg=self.colors["panel"],
+            fg=self.colors["text"],
+            selectbackground=self.colors["accent"],
+            selectforeground="#FFFFFF",
+            highlightthickness=1,
+            highlightbackground=self.colors["line"],
+            highlightcolor=self.colors["accent"],
+            relief=tk.FLAT,
+            activestyle="none",
+        )
+
+    def _style_text(self, widget: tk.Text) -> None:
+        widget.configure(
+            bg=self.colors["panel"],
+            fg=self.colors["text"],
+            insertbackground=self.colors["accent"],
+            selectbackground=self.colors["accent"],
+            selectforeground="#FFFFFF",
+            highlightthickness=1,
+            highlightbackground=self.colors["line"],
+            highlightcolor=self.colors["accent"],
+            relief=tk.FLAT,
+            padx=10,
+            pady=10,
+        )
+
+    def _refresh_all(self) -> None:
+        self._refresh_providers()
+        self._refresh_roles()
+        self._refresh_tags()
+        self._refresh_models()
+        self._refresh_task_models()
+        self._refresh_chat_models()
+        self._load_settings_fields()
+        self._update_dashboard_state()
+        self._refresh_action_queue()
+        self._refresh_lab_snapshot()
+
+    def _refresh_providers(self) -> None:
+        self.provider_list.delete(0, tk.END)
+        for name in sorted(self.config_data.get("providers", {})):
+            self.provider_list.insert(tk.END, name)
+        values = sorted(self.config_data.get("providers", {}))
+        self.model_provider_combo["values"] = values
+        if self.model_provider_var.get() in self.provider_model_cache:
+            self._apply_model_name_values(self.model_provider_var.get())
+
+    def _refresh_roles(self) -> None:
+        self.role_list.delete(0, tk.END)
+        self.model_roles_list.delete(0, tk.END)
+        for name in sorted(self.config_data.get("roles", {})):
+            self.role_list.insert(tk.END, name)
+            self.model_roles_list.insert(tk.END, name)
+
+    def _refresh_tags(self) -> None:
+        if not hasattr(self, "model_tags_list"):
+            return
+        self.model_tags_list.delete(0, tk.END)
+        tags = self.config_data.get("tags", {})
+        for tag_id in sorted(tags):
+            name = tags.get(tag_id, {}).get("name", tag_id)
+            self.model_tags_list.insert(tk.END, f"{tag_id} | {name}")
+
+    def _refresh_models(self) -> None:
+        self.model_list.delete(0, tk.END)
+        for name in sorted(self.config_data.get("models", {})):
+            self.model_list.insert(tk.END, name)
+
+    def _refresh_task_models(self) -> None:
+        self.task_models_list.delete(0, tk.END)
+        default_models = set(self.config_data.get("settings", {}).get("default_chat_models") or [])
+        for name in sorted(self.config_data.get("models", {})):
+            self.task_models_list.insert(tk.END, name)
+        for idx in range(self.task_models_list.size()):
+            if not default_models or self.task_models_list.get(idx) in default_models:
+                self.task_models_list.selection_set(idx)
+
+    def _refresh_chat_models(self) -> None:
+        if not hasattr(self, "chat_models_list"):
+            return
+        self.chat_models_list.delete(0, tk.END)
+        default_models = set(self.config_data.get("settings", {}).get("default_chat_models") or [])
+        for name in sorted(self.config_data.get("models", {})):
+            self.chat_models_list.insert(tk.END, name)
+        for idx in range(self.chat_models_list.size()):
+            if not default_models or self.chat_models_list.get(idx) in default_models:
+                self.chat_models_list.selection_set(idx)
+
+    def _update_dashboard_state(self) -> None:
+        if not hasattr(self, "provider_health_value_var"):
+            return
+        providers = self.config_data.get("providers", {})
+        models = self.config_data.get("models", {})
+        roles = self.config_data.get("roles", {})
+        missing_provider_urls = [
+            name for name, item in providers.items() if not str(item.get("base_url") or "").strip()
+        ]
+        broken_models = [
+            name
+            for name, item in models.items()
+            if not item.get("provider") or item.get("provider") not in providers or not item.get("model")
+        ]
+        roleless_models = [name for name, item in models.items() if not item.get("roles")]
+        remote_plain_keys = [
+            name
+            for name, item in providers.items()
+            if not item.get("local") and str(item.get("api_key") or "").strip()
+        ]
+        live_remote_aliases: List[str] = []
+        live_local_aliases: List[str] = []
+        if hasattr(self, "chat_models_list") and hasattr(self, "chat_dry_run_var") and not self.chat_dry_run_var.get():
+            chat_aliases = self._selected_values(self.chat_models_list)
+            live_remote_aliases.extend(self._remote_aliases(chat_aliases))
+            live_local_aliases.extend(alias for alias in chat_aliases if alias not in live_remote_aliases)
+        if hasattr(self, "task_models_list") and hasattr(self, "task_dry_run_var") and not self.task_dry_run_var.get():
+            task_aliases = self._selected_values(self.task_models_list)
+            task_remote = self._remote_aliases(task_aliases)
+            live_remote_aliases.extend(task_remote)
+            live_local_aliases.extend(alias for alias in task_aliases if alias not in task_remote)
+
+        status_reasons: List[str] = []
+        if missing_provider_urls:
+            status_reasons.append(f"Missing provider URL: {', '.join(missing_provider_urls)}")
+        if broken_models:
+            status_reasons.append(f"Broken model wiring: {', '.join(broken_models)}")
+        if remote_plain_keys:
+            status_reasons.append(f"Plaintext API key saved in config: {', '.join(remote_plain_keys)}")
+        if live_remote_aliases:
+            status_reasons.append(f"Remote API live call selected: {', '.join(sorted(set(live_remote_aliases)))}")
+        if live_local_aliases:
+            status_reasons.append(f"Local live call selected: {', '.join(sorted(set(live_local_aliases)))}")
+
+        issue_count = len(missing_provider_urls) + len(broken_models)
+        if issue_count:
+            safety = "WARNING"
+            detail = "; ".join(status_reasons[:2])
+            style_name = "Warn.TLabel"
+        else:
+            safety = "SAFE"
+            detail = "No high-risk action is armed. Dry-run remains the default."
+            style_name = "Ok.TLabel"
+        if remote_plain_keys:
+            safety = "WARNING"
+            detail = f"Plaintext API key saved in config: {', '.join(remote_plain_keys)}. Prefer env var or runtime-only key."
+            style_name = "Warn.TLabel"
+        if live_local_aliases:
+            safety = "LIVE CALLS"
+            detail = "Live local model calls are enabled; no remote API cost for local providers."
+            style_name = "Warn.TLabel"
+        if live_remote_aliases:
+            safety = "API LIVE"
+            detail = f"Remote paid API calls can run: {', '.join(sorted(set(live_remote_aliases)))}."
+            style_name = "Warn.TLabel"
+        if status_reasons:
+            detail = "; ".join(status_reasons)
+
+        self.safety_value_var.set(safety)
+        self.safety_detail_var.set(detail)
+        self.header_status_var.set(safety)
+        if hasattr(self, "header_status_detail_var"):
+            self.header_status_detail_var.set(detail)
+        self.safety_value_label.configure(style=style_name)
+        self.header_status_label.configure(style=style_name)
+        self.header_time_var.set(_dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+
+        self.provider_health_value_var.set(f"{len(providers)} provider(s)")
+        self.provider_health_detail_var.set("URLs ready" if not missing_provider_urls else f"Missing URL: {', '.join(missing_provider_urls)}")
+        self.model_health_value_var.set(f"{len(models)} model(s)")
+        self.model_health_detail_var.set("All models wired" if not broken_models else f"Broken: {', '.join(broken_models)}")
+        dry_label = "DRY RUN" if not (live_local_aliases or live_remote_aliases) else "LIVE CALLS"
+        self.task_state_value_var.set(dry_label)
+        if live_remote_aliases:
+            self.task_state_detail_var.set("Remote API selected; usage may be billed")
+        elif live_local_aliases:
+            self.task_state_detail_var.set("Local models will be called")
+        else:
+            self.task_state_detail_var.set("Safe rehearsal mode")
+        self.risk_state_value_var.set("LOCKED")
+        self.risk_state_detail_var.set("No file writes")
+
+        watch_lines = [
+            "Layer 1 - Safety: provider reachability, model wiring, API-key exposure, and high-risk execution gates.",
+            "Layer 2 - Action: failed tasks, missing configuration, role gaps, and model conflicts.",
+            "Layer 3 - Evidence: committee report, raw model outputs, prompts, and trace files.",
+            "Layer 4 - Optimization: failed samples, prompt versions, routing rules, and evaluation sets.",
+            "",
+            f"Configured roles: {len(roles)}. Roleless models: {len(roleless_models)}.",
+        ]
+        self._replace_text(self.watch_text, "\n".join(watch_lines))
+
+    def _refresh_action_queue(self) -> None:
+        if not hasattr(self, "action_list"):
+            return
+        providers = self.config_data.get("providers", {})
+        models = self.config_data.get("models", {})
+        roles = self.config_data.get("roles", {})
+        self.action_items: List[Dict[str, str]] = []
+
+        for name, item in providers.items():
+            if not str(item.get("base_url") or "").strip():
+                self.action_items.append(
+                    {
+                        "title": f"Provider `{name}` has no base URL",
+                        "detail": "Fill the provider endpoint before assigning models to it.",
+                    }
+                )
+            if not item.get("local") and item.get("api_key"):
+                self.action_items.append(
+                    {
+                        "title": f"Provider `{name}` stores a plaintext API key",
+                        "detail": "Recommended policy: use an environment variable or runtime-only key entry instead of saving secrets in config.",
+                    }
+                )
+        for alias, item in models.items():
+            if item.get("provider") not in providers:
+                self.action_items.append(
+                    {
+                        "title": f"Model `{alias}` points to an unknown provider",
+                        "detail": "Pick an existing provider or create the provider first.",
+                    }
+                )
+            if not item.get("model"):
+                self.action_items.append(
+                    {
+                        "title": f"Model `{alias}` has no model name",
+                        "detail": "Use Discover Models or type the exact remote/local model identifier.",
+                    }
+                )
+            missing_roles = [role for role in item.get("roles", []) if role not in roles]
+            if missing_roles:
+                self.action_items.append(
+                    {
+                        "title": f"Model `{alias}` references missing role(s)",
+                        "detail": ", ".join(missing_roles),
+                    }
+                )
+            if not item.get("roles"):
+                self.action_items.append(
+                    {
+                        "title": f"Model `{alias}` has no assigned role",
+                        "detail": "A committee member needs at least one role, such as planner, reviewer, debugger, or quant_reviewer.",
+                    }
+                )
+        if not self.action_items:
+            self.action_items.append(
+                {
+                    "title": "No urgent action",
+                    "detail": "The console found no blocking configuration issue. You can run a dry review or test providers.",
+                }
+            )
+
+        self.action_list.delete(0, tk.END)
+        for item in self.action_items:
+            self.action_list.insert(tk.END, item["title"])
+        self.action_list.selection_clear(0, tk.END)
+        self.action_list.selection_set(0)
+        self._show_selected_action()
+
+    def _show_selected_action(self) -> None:
+        if not hasattr(self, "action_detail_text"):
+            return
+        sel = self.action_list.curselection()
+        if not sel:
+            return
+        item = self.action_items[sel[0]]
+        detail = f"# {item['title']}\n\n{item['detail']}\n\nRecommended next step: open the relevant configuration tab, fix it, then refresh the dashboard."
+        self._replace_text(self.action_detail_text, detail)
+
+    def _refresh_lab_snapshot(self) -> None:
+        if not hasattr(self, "lab_text"):
+            return
+        roles = self.config_data.get("roles", {})
+        models = self.config_data.get("models", {})
+        settings = self.config_data.get("settings", {})
+        prompt_lines = ["# Prompt And Evaluation Backlog", ""]
+        prompt_lines.extend(
+            [
+                "- Add failure samples from real runs.",
+                "- Version role prompts before major changes.",
+                "- Build a small eval set for strategy review, code review, and debugging.",
+                "- Track disagreements between local and online models.",
+            ]
+        )
+        prompt_lines.extend(["", f"Current role prompts: {len(roles)}", f"Current committee members: {len(models)}"])
+        self._replace_text(self.lab_text, "\n".join(prompt_lines))
+
+        routing_lines = [
+            "# Routing Strategy Snapshot",
+            "",
+            f"Orchestrator model: `{settings.get('orchestrator_model') or 'auto planner role'}`",
+            f"Synthesizer model: `{settings.get('synthesizer_model') or 'rule-based report'}`",
+            "",
+            "## Model role map",
+            "",
+        ]
+        for alias, item in sorted(models.items()):
+            routing_lines.append(f"- `{alias}` -> `{item.get('provider')}` / `{item.get('model')}` / roles: {', '.join(item.get('roles') or []) or 'none'}")
+        self._replace_text(self.routing_text, "\n".join(routing_lines))
+
+    def _replace_text(self, widget: tk.Text, value: str) -> None:
+        widget.delete("1.0", tk.END)
+        widget.insert("1.0", value)
+
+    def _append_text(self, widget: tk.Text, value: str) -> None:
+        widget.insert(tk.END, value)
+        widget.see(tk.END)
+
+    def _selected_from(self, listbox: tk.Listbox) -> str:
+        sel = listbox.curselection()
+        return listbox.get(sel[0]) if sel else ""
+
+    def _selected_values(self, listbox: tk.Listbox) -> List[str]:
+        return [listbox.get(i) for i in listbox.curselection()]
+
+    def _remote_aliases(self, aliases: List[str]) -> List[str]:
+        providers = self.config_data.get("providers", {})
+        models = self.config_data.get("models", {})
+        remote: List[str] = []
+        for alias in aliases:
+            provider_id = models.get(alias, {}).get("provider")
+            if provider_id and not providers.get(provider_id, {}).get("local", False):
+                remote.append(alias)
+        return remote
+
+    def _config_file_mtime(self, path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def _open_config(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Open committee config",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        self.config_path = Path(path)
+        self.config_path_var.set(str(self.config_path))
+        self.config_data = load_config(self.config_path)
+        self.config_mtime = self._config_file_mtime(self.config_path)
+        self._refresh_all()
+        self._log(f"Opened config: {self.config_path}")
+
+    def _reload_config(self) -> None:
+        self.config_path = Path(self.config_path_var.get()).expanduser()
+        self.config_data = load_config(self.config_path)
+        self.config_mtime = self._config_file_mtime(self.config_path)
+        self._refresh_all()
+        self._log(f"Reloaded config: {self.config_path}")
+
+    def _reload_config_if_changed(self) -> bool:
+        path = Path(self.config_path_var.get()).expanduser()
+        current_mtime = self._config_file_mtime(path)
+        if current_mtime and current_mtime > self.config_mtime + 0.001:
+            self.config_path = path
+            self.config_data = load_config(self.config_path)
+            self.config_mtime = current_mtime
+            self._refresh_all()
+            self._log(f"Config changed on disk; reloaded: {self.config_path}")
+            return True
+        return False
+
+    def _save_config(self) -> None:
+        self.config_path = Path(self.config_path_var.get()).expanduser()
+        save_config(self.config_data, self.config_path)
+        self.config_mtime = self._config_file_mtime(self.config_path)
+        self._log(f"Saved config: {self.config_path}")
+
+    def _load_settings_fields(self, announce: bool = False) -> None:
+        if not hasattr(self, "setting_max_file_chars_var"):
+            return
+        settings = self.config_data.setdefault("settings", {})
+        self.setting_max_file_chars_var.set(str(settings.get("max_file_chars", 200000)))
+        self.setting_max_total_context_chars_var.set(str(settings.get("max_total_context_chars", 300000)))
+        self.setting_max_context_files_var.set(str(settings.get("max_context_files", 80)))
+        self.setting_timeout_seconds_var.set(str(settings.get("timeout_seconds", 240)))
+        self.setting_max_workers_var.set(str(settings.get("max_workers", 1)))
+        if announce and hasattr(self, "setting_save_status_var"):
+            stamp = _dt.datetime.now().strftime("%H:%M:%S")
+            self.setting_save_status_var.set(f"Reloaded from config at {stamp}")
+
+    def _positive_int_from_setting(self, var: tk.StringVar, label: str) -> int:
+        raw = var.get().strip()
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ValueError(f"{label} must be a whole number.") from exc
+        if value <= 0:
+            raise ValueError(f"{label} must be greater than 0.")
+        return value
+
+    def _save_settings(self) -> None:
+        try:
+            max_file_chars = self._positive_int_from_setting(self.setting_max_file_chars_var, "Single file context chars")
+            max_total_context_chars = self._positive_int_from_setting(self.setting_max_total_context_chars_var, "Total task context chars")
+            max_context_files = self._positive_int_from_setting(self.setting_max_context_files_var, "Folder file limit")
+            timeout_seconds = self._positive_int_from_setting(self.setting_timeout_seconds_var, "Timeout seconds")
+            max_workers = self._positive_int_from_setting(self.setting_max_workers_var, "Max workers")
+        except ValueError as exc:
+            messagebox.showerror("Invalid settings", str(exc))
+            return
+        if max_total_context_chars < max_file_chars:
+            if not messagebox.askyesno(
+                "Context budget check",
+                "Total task context chars is smaller than single file context chars. A large single file may still be truncated by the total budget.\n\nSave anyway?",
+            ):
+                return
+        settings = self.config_data.setdefault("settings", {})
+        settings["max_file_chars"] = max_file_chars
+        settings["max_total_context_chars"] = max_total_context_chars
+        settings["max_context_files"] = max_context_files
+        settings["timeout_seconds"] = timeout_seconds
+        settings["max_workers"] = max_workers
+        self._save_config()
+        self._update_dashboard_state()
+        self._refresh_lab_snapshot()
+        stamp = _dt.datetime.now().strftime("%H:%M:%S")
+        if hasattr(self, "setting_save_status_var"):
+            self.setting_save_status_var.set(
+                f"Saved at {stamp}: file {max_file_chars}, total {max_total_context_chars}, folder {max_context_files}"
+            )
+        self._log(
+            "Saved settings: "
+            f"max_file_chars={max_file_chars}, "
+            f"max_total_context_chars={max_total_context_chars}, "
+            f"max_context_files={max_context_files}, "
+            f"timeout_seconds={timeout_seconds}, "
+            f"max_workers={max_workers}"
+        )
+
+    def _new_provider(self) -> None:
+        self.provider_id_var.set("new_provider")
+        self.provider_type_var.set("openai_compatible")
+        self.provider_base_url_var.set("http://127.0.0.1:11434/v1")
+        self.provider_api_key_env_var.set("")
+        self.provider_api_key_var.set("")
+        self.provider_timeout_var.set("120")
+        self.provider_local_var.set(True)
+        self.provider_save_key_var.set(False)
+
+    def _load_selected_provider(self) -> None:
+        name = self._selected_from(self.provider_list)
+        if not name:
+            return
+        provider = self.config_data.get("providers", {}).get(name, {})
+        self.provider_id_var.set(name)
+        self.provider_type_var.set(provider.get("type", "openai_compatible"))
+        self.provider_base_url_var.set(provider.get("base_url", ""))
+        self.provider_api_key_env_var.set(provider.get("api_key_env", ""))
+        self.provider_api_key_var.set(provider.get("api_key", "") or self.runtime_api_keys.get(name, ""))
+        self.provider_timeout_var.set(str(provider.get("timeout_seconds", 120)))
+        self.provider_local_var.set(bool(provider.get("local", False)))
+        self.provider_save_key_var.set(bool(provider.get("api_key", "")))
+
+    def _save_provider(self) -> None:
+        name = self.provider_id_var.get().strip()
+        if not name:
+            messagebox.showerror("Missing provider ID", "Provider ID is required.")
+            return
+        key = self.provider_api_key_var.get().strip()
+        if key:
+            self.runtime_api_keys[name] = key
+        self.config_data.setdefault("providers", {})[name] = {
+            "type": self.provider_type_var.get().strip() or "openai_compatible",
+            "base_url": self.provider_base_url_var.get().strip(),
+            "api_key_env": self.provider_api_key_env_var.get().strip(),
+            "api_key": key if self.provider_save_key_var.get() else "",
+            "local": bool(self.provider_local_var.get()),
+            "timeout_seconds": int(self.provider_timeout_var.get() or 120),
+        }
+        self._refresh_providers()
+        self._refresh_models()
+        self._update_dashboard_state()
+        self._refresh_action_queue()
+        self._refresh_lab_snapshot()
+        self._save_config()
+        self._log(f"Saved provider: {name}")
+
+    def _delete_provider(self) -> None:
+        name = self._selected_from(self.provider_list)
+        if not name:
+            return
+        if not messagebox.askyesno("Delete provider", f"Delete provider {name}?"):
+            return
+        self.config_data.get("providers", {}).pop(name, None)
+        self.runtime_api_keys.pop(name, None)
+        self._refresh_all()
+        self._log(f"Deleted provider: {name}")
+
+    def _test_provider(self) -> None:
+        name = self.provider_id_var.get().strip()
+        self._with_runtime_keys()
+        self._run_background(
+            f"Testing provider {name}",
+            lambda: CommitteeRunner(self._config_with_runtime_keys()).list_provider_models(name),
+            on_finish=lambda result: self._remember_provider_models(name, result),
+        )
+
+    def _remember_provider_models(self, provider: str, result: Any) -> None:
+        if not isinstance(result, list):
+            return
+        self.provider_model_cache[provider] = [str(item) for item in result]
+        if self.model_provider_var.get() == provider:
+            self._apply_model_name_values(provider)
+
+    def _apply_model_name_values(self, provider: str) -> None:
+        if not hasattr(self, "model_name_combo"):
+            return
+        self.model_name_combo["values"] = self.provider_model_cache.get(provider, [])
+
+    def _tag_id_from_display(self, value: str) -> str:
+        return value.split("|", 1)[0].strip()
+
+    def _new_model(self) -> None:
+        self.model_alias_var.set("new_model")
+        providers = sorted(self.config_data.get("providers", {}))
+        self.model_provider_var.set(providers[0] if providers else "")
+        self._apply_model_name_values(self.model_provider_var.get())
+        self.model_name_var.set("")
+        self.model_temperature_var.set("0.2")
+        self.model_max_tokens_var.set("2048")
+        self.model_roles_list.selection_clear(0, tk.END)
+        self.model_tags_list.selection_clear(0, tk.END)
+        self.model_instructions_text.delete("1.0", tk.END)
+
+    def _load_selected_model(self) -> None:
+        alias = self._selected_from(self.model_list)
+        if not alias:
+            return
+        model = self.config_data.get("models", {}).get(alias, {})
+        self.model_alias_var.set(alias)
+        self.model_provider_var.set(model.get("provider", ""))
+        self._apply_model_name_values(self.model_provider_var.get())
+        self.model_name_var.set(model.get("model", ""))
+        self.model_temperature_var.set(str(model.get("temperature", 0.2)))
+        self.model_max_tokens_var.set(str(model.get("max_tokens", 2048)))
+        roles = set(model.get("roles") or [])
+        self.model_roles_list.selection_clear(0, tk.END)
+        for idx in range(self.model_roles_list.size()):
+            if self.model_roles_list.get(idx) in roles:
+                self.model_roles_list.selection_set(idx)
+        tags = set(model.get("tags") or [])
+        self.model_tags_list.selection_clear(0, tk.END)
+        for idx in range(self.model_tags_list.size()):
+            if self._tag_id_from_display(self.model_tags_list.get(idx)) in tags:
+                self.model_tags_list.selection_set(idx)
+        self.model_instructions_text.delete("1.0", tk.END)
+        self.model_instructions_text.insert("1.0", model.get("instructions", ""))
+
+    def _save_model(self) -> None:
+        alias = self.model_alias_var.get().strip()
+        if not alias:
+            messagebox.showerror("Missing model alias", "Model alias is required.")
+            return
+        roles = [self.model_roles_list.get(i) for i in self.model_roles_list.curselection()]
+        tags = [self._tag_id_from_display(self.model_tags_list.get(i)) for i in self.model_tags_list.curselection()]
+        current = dict(self.config_data.setdefault("models", {}).get(alias, {}))
+        current.update({
+            "provider": self.model_provider_var.get().strip(),
+            "model": self.model_name_var.get().strip(),
+            "roles": roles,
+            "tags": tags,
+            "instructions": self.model_instructions_text.get("1.0", tk.END).strip(),
+            "temperature": float(self.model_temperature_var.get() or 0.2),
+            "max_tokens": int(self.model_max_tokens_var.get() or 2048),
+        })
+        self.config_data.setdefault("models", {})[alias] = current
+        self._refresh_models()
+        self._refresh_task_models()
+        self._refresh_chat_models()
+        self._update_dashboard_state()
+        self._refresh_action_queue()
+        self._refresh_lab_snapshot()
+        self._save_config()
+        self._log(f"Saved model: {alias} with roles {roles}")
+
+    def _delete_model(self) -> None:
+        alias = self._selected_from(self.model_list)
+        if not alias:
+            return
+        if not messagebox.askyesno("Delete model", f"Delete model {alias}?"):
+            return
+        self.config_data.get("models", {}).pop(alias, None)
+        self._refresh_models()
+        self._refresh_task_models()
+        self._refresh_chat_models()
+        self._log(f"Deleted model: {alias}")
+
+    def _test_model(self) -> None:
+        alias = self.model_alias_var.get().strip()
+        self._run_background(f"Testing model {alias}", lambda: CommitteeRunner(self._config_with_runtime_keys()).test_model(alias))
+
+    def _discover_models_for_model_provider(self) -> None:
+        provider = self.model_provider_var.get().strip()
+        if not provider:
+            messagebox.showerror("Missing provider", "Select a provider first.")
+            return
+        self._run_background(
+            f"Discovering models from {provider}",
+            lambda: CommitteeRunner(self._config_with_runtime_keys()).list_provider_models(provider),
+            on_finish=lambda result: self._remember_provider_models(provider, result),
+        )
+
+    def _new_role(self) -> None:
+        self.role_id_var.set("new_role")
+        self.role_name_var.set("New Role")
+        self.role_prompt_text.delete("1.0", tk.END)
+        self.role_prompt_text.insert("1.0", "Describe this role's responsibility.")
+
+    def _load_selected_role(self) -> None:
+        role_id = self._selected_from(self.role_list)
+        if not role_id:
+            return
+        role = self.config_data.get("roles", {}).get(role_id, {})
+        self.role_id_var.set(role_id)
+        self.role_name_var.set(role.get("name", role_id))
+        self.role_prompt_text.delete("1.0", tk.END)
+        self.role_prompt_text.insert("1.0", role.get("prompt", ""))
+
+    def _save_role(self) -> None:
+        role_id = self.role_id_var.get().strip()
+        if not role_id:
+            messagebox.showerror("Missing role ID", "Role ID is required.")
+            return
+        self.config_data.setdefault("roles", {})[role_id] = {
+            "name": self.role_name_var.get().strip() or role_id,
+            "prompt": self.role_prompt_text.get("1.0", tk.END).strip(),
+        }
+        self._refresh_roles()
+        self._update_dashboard_state()
+        self._refresh_action_queue()
+        self._refresh_lab_snapshot()
+        self._log(f"Saved role: {role_id}")
+
+    def _delete_role(self) -> None:
+        role_id = self._selected_from(self.role_list)
+        if not role_id:
+            return
+        if not messagebox.askyesno("Delete role", f"Delete role {role_id}?"):
+            return
+        self.config_data.get("roles", {}).pop(role_id, None)
+        for model in self.config_data.get("models", {}).values():
+            model["roles"] = [item for item in model.get("roles", []) if item != role_id]
+        self._refresh_all()
+        self._log(f"Deleted role: {role_id}")
+
+    def _start_chat_prompt_resize(self, event: tk.Event) -> None:
+        self._chat_resize_start_y = int(event.y_root)
+        self._chat_resize_start_height = int(self.chat_prompt_text.cget("height"))
+        self.chat_prompt_resize_handle.configure(bg=self.colors["accent"])
+
+    def _drag_chat_prompt_resize(self, event: tk.Event) -> None:
+        start_y = getattr(self, "_chat_resize_start_y", int(event.y_root))
+        start_height = getattr(self, "_chat_resize_start_height", int(self.chat_prompt_text.cget("height")))
+        delta_rows = round((start_y - int(event.y_root)) / 18)
+        new_height = max(4, min(28, start_height + delta_rows))
+        self.chat_prompt_text.configure(height=new_height)
+
+    def _finish_chat_prompt_resize(self, _event: tk.Event) -> None:
+        self.chat_prompt_resize_handle.configure(bg=self.colors["line"])
+
+    def _default_chat_template(self) -> str:
+        return (
+            "请输入你要让模型委员会审查的内容。\n\n"
+            "你可以直接粘贴问题描述、日志、代码片段、策略想法、运行结果或需求说明；"
+            "如果有文件或脚本目录，请用 Attach Files / Attach Folder 添加。\n\n"
+            "期望输出：关键判断、主要风险、证据依据、下一步行动。"
+        )
+
+    def _chat_insert_template(self) -> None:
+        self.chat_prompt_text.delete("1.0", tk.END)
+        self.chat_prompt_text.insert("1.0", self._default_chat_template())
+
+    def _max_context_files(self) -> int:
+        return int(self.config_data.get("settings", {}).get("max_context_files") or 80)
+
+    def _normalize_attachment_path(self, path: str) -> str:
+        item = Path(path).expanduser()
+        try:
+            return str(item.resolve())
+        except Exception:
+            return str(item)
+
+    def _attachment_display(self, index: int, path: str) -> str:
+        item = Path(path)
+        try:
+            size = item.stat().st_size
+            if size >= 1024 * 1024:
+                size_text = f"{size / (1024 * 1024):.1f} MB"
+            elif size >= 1024:
+                size_text = f"{size / 1024:.1f} KB"
+            else:
+                size_text = f"{size} B"
+        except Exception:
+            size_text = "unknown"
+        return f"{index + 1:02d}. {item.name}  |  {size_text}  |  {item.parent}"
+
+    def _add_chat_attachments(self, paths: Iterable[str]) -> int:
+        seen = {self._normalize_attachment_path(path).lower() for path in self.chat_attachments}
+        added = 0
+        for path in paths:
+            normalized = self._normalize_attachment_path(path)
+            key = normalized.lower()
+            if key in seen:
+                continue
+            self.chat_attachments.append(normalized)
+            seen.add(key)
+            added += 1
+        self._refresh_chat_attachments()
+        return added
+
+    def _chat_attach_files(self) -> None:
+        paths = filedialog.askopenfilenames(title="Attach context files")
+        if not paths:
+            return
+        added = self._add_chat_attachments(paths)
+        self._log(f"Attached {added} file(s).")
+
+    def _chat_attach_folder(self) -> None:
+        folder = filedialog.askdirectory(title="Attach a folder of scripts or context files")
+        if not folder:
+            return
+        paths, notes = collect_context_paths([folder], max_files=self._max_context_files())
+        added = self._add_chat_attachments(paths)
+        for note in notes:
+            self._log(note)
+        if not paths:
+            allowed = ", ".join(sorted(TEXT_CONTEXT_EXTENSIONS))
+            messagebox.showinfo("No supported files", f"No supported text/code files were found.\n\nSupported extensions:\n{allowed}")
+            return
+        self._append_text(
+            self.chat_transcript,
+            f"\n\n[Attachments] Added {added} file(s) from folder: {folder}\n",
+        )
+
+    def _chat_remove_attachment(self) -> None:
+        sel = list(self.chat_attachment_inline_list.curselection()) if hasattr(self, "chat_attachment_inline_list") else []
+        if not sel:
+            sel = list(self.chat_attachment_list.curselection())
+        if not sel:
+            return
+        for idx in reversed(sel):
+            self.chat_attachments.pop(idx)
+        self._refresh_chat_attachments()
+
+    def _refresh_chat_attachments(self) -> None:
+        if not hasattr(self, "chat_attachment_list"):
+            return
+        self.chat_attachment_list.delete(0, tk.END)
+        if hasattr(self, "chat_attachment_inline_list"):
+            self.chat_attachment_inline_list.delete(0, tk.END)
+        if hasattr(self, "chat_attachment_count_var"):
+            count = len(self.chat_attachments)
+            self.chat_attachment_count_var.set(f"Attached files ({count})")
+        if hasattr(self, "chat_attachment_side_title_var"):
+            self.chat_attachment_side_title_var.set(f"Attachments ({len(self.chat_attachments)})")
+        for index, path in enumerate(self.chat_attachments):
+            display = self._attachment_display(index, path)
+            self.chat_attachment_list.insert(tk.END, display)
+            if hasattr(self, "chat_attachment_inline_list"):
+                self.chat_attachment_inline_list.insert(tk.END, display)
+
+    def _chat_clear(self) -> None:
+        self.chat_prompt_text.delete("1.0", tk.END)
+        self.chat_attachments.clear()
+        self._refresh_chat_attachments()
+
+    def _run_chat_committee(self) -> None:
+        self._reload_config_if_changed()
+        task = self.chat_prompt_text.get("1.0", tk.END).strip()
+        if not task:
+            messagebox.showerror("Missing task", "Type a task first.")
+            return
+        models = [self.chat_models_list.get(i) for i in self.chat_models_list.curselection()]
+        files = list(self.chat_attachments)
+        mode = self.chat_mode_var.get()
+        dry_run = self.chat_dry_run_var.get()
+        attached_names = ", ".join(Path(item).name for item in files) or "none"
+        self._append_text(
+            self.chat_transcript,
+            f"\n\n> Task submitted ({mode}, dry_run={dry_run}, attachments={attached_names})\n{task}\n",
+        )
+        if dry_run:
+            self._append_text(
+                self.chat_transcript,
+                "\n[Dry run] This will generate prompts only. No model will be called until you uncheck `Dry run first`.\n",
+            )
+
+        def work() -> Dict[str, str]:
+            runner = CommitteeRunner(self._config_with_runtime_keys(), self.config_path)
+            payload = runner.run(
+                task=task,
+                mode=mode,
+                model_aliases=models or None,
+                files=files,
+                dry_run=dry_run,
+            )
+            report_path = Path(payload["report_path"])
+            report = report_path.read_text(encoding="utf-8")
+            return {
+                "report_path": str(report_path),
+                "report": report,
+                "text": f"Report: {report_path}\n\n{report}",
+            }
+
+        self._run_background("Command chat committee run", work, target_text=self.chat_transcript, on_finish=self._after_chat_run)
+
+    def _after_chat_run(self, result: Any) -> None:
+        if isinstance(result, dict) and result.get("report_path"):
+            self._show_report(Path(result["report_path"]), result.get("report", ""))
+        self._update_dashboard_state()
+        self._refresh_action_queue()
+
+    def _browse_files(self) -> None:
+        paths = filedialog.askopenfilenames(title="Select context files")
+        if paths:
+            self.task_files_var.set(";".join(paths))
+
+    def _browse_folder_files(self) -> None:
+        folder = filedialog.askdirectory(title="Select a folder of scripts or context files")
+        if not folder:
+            return
+        paths, notes = collect_context_paths([folder], max_files=self._max_context_files())
+        if not paths:
+            allowed = ", ".join(sorted(TEXT_CONTEXT_EXTENSIONS))
+            messagebox.showinfo("No supported files", f"No supported text/code files were found.\n\nSupported extensions:\n{allowed}")
+            return
+        existing = [item.strip() for item in self.task_files_var.get().split(";") if item.strip()]
+        merged = existing + [path for path in paths if path not in existing]
+        self.task_files_var.set(";".join(merged))
+        for note in notes:
+            self._log(note)
+
+    def _browse_output_dir(self) -> None:
+        path = filedialog.askdirectory(title="Select output directory")
+        if path:
+            self.task_out_var.set(path)
+
+    def _quick_dry_review(self) -> None:
+        self.task_dry_run_var.set(True)
+        self.task_models_list.selection_set(0, tk.END)
+        self._run_committee()
+
+    def _latest_report(self) -> Optional[Path]:
+        candidates: List[Path] = []
+        for runs_dir in [self.config_path.parent / "runs", Path.cwd() / "runs"]:
+            if runs_dir.exists():
+                candidates.extend(runs_dir.glob("*/report.md"))
+        if not candidates:
+            return None
+        return max(candidates, key=lambda item: item.stat().st_mtime)
+
+    def _load_latest_report(self) -> None:
+        path = self._latest_report()
+        if not path:
+            messagebox.showinfo("Latest report", "No report.md found under runs/.")
+            return
+        self._show_report(path)
+
+    def _browse_report(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Open committee report",
+            filetypes=[("Markdown report", "report.md"), ("Markdown files", "*.md"), ("All files", "*.*")],
+        )
+        if path:
+            self._show_report(Path(path))
+
+    def _show_report(self, path: Path, content: Optional[str] = None) -> None:
+        try:
+            report = content if content is not None else path.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            messagebox.showerror("Open report failed", str(exc))
+            return
+        self.latest_report_path = path
+        text = f"Report: {path}\n\n{report}"
+        if hasattr(self, "trace_text"):
+            self._replace_text(self.trace_text, text)
+        if hasattr(self, "report_text"):
+            self._replace_text(self.report_text, text)
+        if hasattr(self, "trace_raw_list"):
+            self.trace_raw_list.delete(0, tk.END)
+            raw_dir = path.parent / "raw"
+            if raw_dir.exists():
+                for item in sorted(raw_dir.glob("*.md")):
+                    self.trace_raw_list.insert(tk.END, item.name)
+        self._log(f"Loaded report: {path}")
+
+    def _load_selected_raw_trace(self) -> None:
+        if not self.latest_report_path:
+            return
+        sel = self.trace_raw_list.curselection()
+        if not sel:
+            return
+        path = self.latest_report_path.parent / "raw" / self.trace_raw_list.get(sel[0])
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            text = f"ERROR: {exc}"
+        self._replace_text(self.trace_text, f"Raw trace: {path}\n\n{text}")
+
+    def _run_committee(self) -> None:
+        self._reload_config_if_changed()
+        task = self.task_text.get("1.0", tk.END).strip()
+        if not task:
+            messagebox.showerror("Missing task", "Task text is required.")
+            return
+        models = [self.task_models_list.get(i) for i in self.task_models_list.curselection()]
+        files = [item.strip() for item in self.task_files_var.get().split(";") if item.strip()]
+        out_dir_text = self.task_out_var.get().strip()
+        out_dir = Path(out_dir_text) if out_dir_text else None
+
+        def work() -> Dict[str, str]:
+            runner = CommitteeRunner(self._config_with_runtime_keys(), self.config_path)
+            payload = runner.run(
+                task=task,
+                mode=self.task_mode_var.get(),
+                model_aliases=models or None,
+                files=files,
+                out_dir=out_dir,
+                dry_run=self.task_dry_run_var.get(),
+            )
+            report_path = Path(payload["report_path"])
+            report = report_path.read_text(encoding="utf-8")
+            return {
+                "report_path": str(report_path),
+                "report": report,
+                "text": f"Report: {report_path}\n\n{report}",
+            }
+
+        self._run_background("Running committee", work, target_text=self.report_text, on_finish=self._after_committee_run)
+
+    def _after_committee_run(self, result: Any) -> None:
+        if not isinstance(result, dict) or not result.get("report_path"):
+            return
+        self._show_report(Path(result["report_path"]), result.get("report", ""))
+        self._update_dashboard_state()
+        self._refresh_action_queue()
+
+    def _with_runtime_keys(self) -> None:
+        provider_id = self.provider_id_var.get().strip()
+        key = self.provider_api_key_var.get().strip()
+        if provider_id and key:
+            self.runtime_api_keys[provider_id] = key
+
+    def _config_with_runtime_keys(self) -> Dict[str, Any]:
+        self._with_runtime_keys()
+        config = {
+            "settings": dict(self.config_data.get("settings", {})),
+            "providers": {name: dict(value) for name, value in self.config_data.get("providers", {}).items()},
+            "roles": {name: dict(value) for name, value in self.config_data.get("roles", {}).items()},
+            "tags": {name: dict(value) for name, value in self.config_data.get("tags", {}).items()},
+            "models": {name: dict(value) for name, value in self.config_data.get("models", {}).items()},
+        }
+        for name, key in self.runtime_api_keys.items():
+            if name in config["providers"] and not config["providers"][name].get("api_key"):
+                config["providers"][name]["api_key"] = key
+        return config
+
+    def _run_background(
+        self,
+        label: str,
+        func: Callable[[], Any],
+        target_text: Optional[tk.Text] = None,
+        on_finish: Optional[Callable[[Any], None]] = None,
+    ) -> None:
+        self._log(f"{label}...")
+
+        def worker() -> None:
+            try:
+                result = func()
+            except Exception as exc:
+                result = f"ERROR: {exc}"
+            self.after(0, lambda: self._finish_background(label, result, target_text, on_finish))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _format_background_result(self, result: Any) -> str:
+        if isinstance(result, list):
+            if not result:
+                return "Models:\n(no models returned)"
+            return "Models:\n" + "\n".join(f"- {item}" for item in result)
+        if isinstance(result, dict) and "text" in result:
+            return str(result["text"])
+        return str(result)
+
+    def _finish_background(
+        self,
+        label: str,
+        result: Any,
+        target_text: Optional[tk.Text],
+        on_finish: Optional[Callable[[Any], None]],
+    ) -> None:
+        result_text = self._format_background_result(result)
+        self._log(f"{label} finished.\n{result_text}")
+        if target_text is not None:
+            target_text.delete("1.0", tk.END)
+            target_text.insert("1.0", result_text)
+        elif result_text:
+            messagebox.showinfo(label, result_text[:4000])
+        if on_finish is not None:
+            on_finish(result)
+
+    def _log(self, text: str) -> None:
+        if not hasattr(self, "log_text"):
+            return
+        self.log_text.insert(tk.END, text.rstrip() + "\n\n")
+        self.log_text.see(tk.END)
+
+
+def main() -> None:
+    app = CommitteeApp()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

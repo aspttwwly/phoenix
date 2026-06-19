@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+
+runs/
+*.log
+
+.env
+.env.*
+committee_config.local.json
+
+.venv/
+venv/
+node_modules/
+dist/
+build/

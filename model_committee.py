@@ -1,0 +1,937 @@
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime as _dt
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+
+MODES = ("review", "plan", "debug")
+TEXT_CONTEXT_EXTENSIONS = {
+    ".bat",
+    ".cfg",
+    ".conf",
+    ".css",
+    ".csv",
+    ".env",
+    ".html",
+    ".ini",
+    ".ipynb",
+    ".js",
+    ".json",
+    ".jsx",
+    ".md",
+    ".mjs",
+    ".py",
+    ".ps1",
+    ".sql",
+    ".toml",
+    ".ts",
+    ".tsx",
+    ".txt",
+    ".vue",
+    ".yaml",
+    ".yml",
+}
+IGNORED_CONTEXT_DIRS = {
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+    "runs",
+    "venv",
+}
+
+
+DEFAULT_CONFIG: Dict[str, Any] = {
+    "settings": {
+        "timeout_seconds": 120,
+        "max_workers": 4,
+        "max_file_chars": 200000,
+        "max_total_context_chars": 300000,
+        "max_context_files": 80,
+        "orchestrator_model": "",
+        "synthesizer_model": "",
+        "language": "Chinese",
+    },
+    "providers": {
+        "ollama_local": {
+            "type": "openai_compatible",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "api_key_env": "",
+            "api_key": "",
+            "local": True,
+            "timeout_seconds": 120,
+        },
+        "deepseek_main": {
+            "type": "openai_compatible",
+            "base_url": "https://api.deepseek.com",
+            "api_key_env": "DEEPSEEK_API_KEY",
+            "api_key": "",
+            "local": False,
+            "timeout_seconds": 120,
+        },
+    },
+    "roles": {
+        "planner": {
+            "name": "Planner",
+            "prompt": (
+                "You break the task into executable steps, identify missing context, "
+                "and assign clear responsibilities. Keep the plan practical."
+            ),
+        },
+        "quant_reviewer": {
+            "name": "Quant Reviewer",
+            "prompt": (
+                "You review quantitative trading logic, backtest design, leakage, "
+                "overfitting, walk-forward validation, and risk controls."
+            ),
+        },
+        "code_reviewer": {
+            "name": "Code Reviewer",
+            "prompt": (
+                "You review code for bugs, unsafe assumptions, maintainability risks, "
+                "and missing tests. Cite exact files or snippets when possible."
+            ),
+        },
+        "debugger": {
+            "name": "Debugger",
+            "prompt": (
+                "You diagnose failures by ranking likely root causes, proposing "
+                "verification steps, and suggesting minimal fixes."
+            ),
+        },
+        "synthesizer": {
+            "name": "Synthesizer",
+            "prompt": (
+                "You combine multiple model opinions into one decision-ready report. "
+                "Highlight consensus, conflicts, and concrete next actions."
+            ),
+        },
+    },
+    "models": {
+        "qwen_local": {
+            "provider": "ollama_local",
+            "model": "qwen3:8b",
+            "roles": ["planner", "quant_reviewer"],
+            "temperature": 0.2,
+            "max_tokens": 2048,
+        },
+        "deepseek_review": {
+            "provider": "deepseek_main",
+            "model": "deepseek-v4-pro",
+            "roles": ["code_reviewer", "debugger"],
+            "temperature": 0.2,
+            "max_tokens": 4096,
+        },
+    },
+}
+
+
+def default_config_path() -> Path:
+    return Path(__file__).resolve().with_name("committee_config.json")
+
+
+def load_config(path: Path) -> Dict[str, Any]:
+    if not path.exists():
+        return json.loads(json.dumps(DEFAULT_CONFIG))
+    with path.open("r", encoding="utf-8") as fh:
+        config = json.load(fh)
+    return merge_defaults(config)
+
+
+def merge_defaults(config: Dict[str, Any]) -> Dict[str, Any]:
+    merged: Dict[str, Any] = {
+        "settings": json.loads(json.dumps(DEFAULT_CONFIG["settings"])),
+        "providers": {},
+        "roles": {},
+        "models": {},
+    }
+    if isinstance(config.get("settings"), dict):
+        merged["settings"].update(config["settings"])
+    for section in ("providers", "roles", "models"):
+        if isinstance(config.get(section), dict):
+            merged[section] = json.loads(json.dumps(config[section]))
+        else:
+            merged[section] = json.loads(json.dumps(DEFAULT_CONFIG[section]))
+    for key, value in config.items():
+        if key not in merged:
+            merged[key] = value
+    return merged
+
+
+def save_config(config: Dict[str, Any], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        json.dump(config, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+
+
+def collect_context_paths(raw_inputs: Iterable[str], max_files: int = 80) -> Tuple[List[str], List[str]]:
+    selected: List[str] = []
+    notes: List[str] = []
+    seen: set[str] = set()
+
+    def add_path(path: Path) -> None:
+        try:
+            resolved = path.resolve()
+        except Exception:
+            resolved = path
+        key = str(resolved).lower()
+        if key in seen:
+            return
+        seen.add(key)
+        selected.append(str(resolved))
+
+    for raw in raw_inputs:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        path = Path(text).expanduser()
+        if path.is_file():
+            add_path(path)
+            continue
+        if not path.is_dir():
+            notes.append(f"Skipped missing context path: {text}")
+            continue
+
+        before = len(selected)
+        truncated = False
+        for item in sorted(path.rglob("*"), key=lambda value: str(value).lower()):
+            if len(selected) >= max_files:
+                truncated = True
+                break
+            if not item.is_file():
+                continue
+            parts = {part.lower() for part in item.parts}
+            if parts & IGNORED_CONTEXT_DIRS:
+                continue
+            if item.suffix.lower() not in TEXT_CONTEXT_EXTENSIONS:
+                continue
+            add_path(item)
+        added = len(selected) - before
+        note = f"Expanded folder {path}: added {added} text/code file(s)."
+        if truncated:
+            note += f" Stopped at max_context_files={max_files}."
+        notes.append(note)
+    return selected, notes
+
+
+def split_csv(value: str) -> List[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def safe_name(value: str) -> str:
+    value = re.sub(r"[^A-Za-z0-9_.-]+", "_", value.strip())
+    return value.strip("._") or "item"
+
+
+@dataclass
+class ModelCallResult:
+    alias: str
+    provider: str
+    model: str
+    role_id: str
+    role_name: str
+    prompt: str
+    output: str
+    ok: bool
+    error: str = ""
+    elapsed_seconds: float = 0.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "alias": self.alias,
+            "provider": self.provider,
+            "model": self.model,
+            "role_id": self.role_id,
+            "role_name": self.role_name,
+            "ok": self.ok,
+            "error": self.error,
+            "elapsed_seconds": round(self.elapsed_seconds, 3),
+            "prompt": self.prompt,
+            "output": self.output,
+        }
+
+
+class OpenAICompatibleClient:
+    def __init__(self, provider_name: str, provider: Dict[str, Any]) -> None:
+        self.provider_name = provider_name
+        self.provider = provider
+        self.base_url = str(provider.get("base_url", "")).rstrip("/")
+        self.timeout = int(provider.get("timeout_seconds") or 120)
+
+    def _api_key(self) -> str:
+        explicit_value = str(self.provider.get("api_key") or "").strip()
+        if explicit_value:
+            return explicit_value
+        env_name = str(self.provider.get("api_key_env") or "").strip()
+        if env_name:
+            env_value = os.environ.get(env_name, "")
+            if env_value:
+                return env_value.strip()
+        return ""
+
+    def _request_json(self, path: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if not self.base_url:
+            raise ValueError(f"Provider {self.provider_name} has no base_url.")
+        url = f"{self.base_url}/{path.lstrip('/')}"
+        body = None if payload is None else json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        api_key = self._api_key()
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        req = urllib.request.Request(url, data=body, headers=headers, method="GET" if payload is None else "POST")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = resp.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"HTTP {exc.code} from {url}: {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
+        if not data:
+            return {}
+        return json.loads(data)
+
+    def list_models(self) -> List[str]:
+        data = self._request_json("/models")
+        models = data.get("data", [])
+        if isinstance(models, list):
+            return sorted(str(item.get("id", item)) for item in models)
+        return []
+
+    def chat(
+        self,
+        model: str,
+        messages: List[Dict[str, str]],
+        temperature: float = 0.2,
+        max_tokens: int = 2048,
+        extra_body: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if extra_body:
+            payload.update(extra_body)
+        data = self._request_json("/chat/completions", payload)
+        choices = data.get("choices") or []
+        if not choices:
+            return json.dumps(data, ensure_ascii=False, indent=2)
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content
+        reasoning = message.get("reasoning")
+        if isinstance(reasoning, str) and reasoning.strip():
+            return reasoning
+        reasoning_content = message.get("reasoning_content")
+        if isinstance(reasoning_content, str) and reasoning_content.strip():
+            return reasoning_content
+        return json.dumps(message, ensure_ascii=False, indent=2)
+
+
+class CommitteeRunner:
+    def __init__(self, config: Dict[str, Any], config_path: Optional[Path] = None) -> None:
+        self.config = merge_defaults(config)
+        self.config_path = config_path
+
+    @property
+    def providers(self) -> Dict[str, Any]:
+        return self.config.setdefault("providers", {})
+
+    @property
+    def models(self) -> Dict[str, Any]:
+        return self.config.setdefault("models", {})
+
+    @property
+    def roles(self) -> Dict[str, Any]:
+        return self.config.setdefault("roles", {})
+
+    @property
+    def settings(self) -> Dict[str, Any]:
+        return self.config.setdefault("settings", {})
+
+    def client_for_provider(self, provider_name: str) -> OpenAICompatibleClient:
+        provider = self.providers.get(provider_name)
+        if not provider:
+            raise KeyError(f"Unknown provider: {provider_name}")
+        provider_type = provider.get("type", "openai_compatible")
+        if provider_type != "openai_compatible":
+            raise ValueError(f"Unsupported provider type for {provider_name}: {provider_type}")
+        return OpenAICompatibleClient(provider_name, provider)
+
+    def list_provider_models(self, provider_name: str) -> List[str]:
+        return self.client_for_provider(provider_name).list_models()
+
+    def test_model(self, alias: str) -> str:
+        model_cfg = self._model_config(alias)
+        provider_name = model_cfg["provider"]
+        client = self.client_for_provider(provider_name)
+        output = client.chat(
+            model=model_cfg["model"],
+            messages=[
+                {"role": "system", "content": "You are a short connection test."},
+                {"role": "user", "content": "Reply with OK and the model name."},
+            ],
+            temperature=0,
+            max_tokens=512,
+            extra_body=self._model_extra_body(model_cfg),
+        )
+        return output.strip()
+
+    def run(
+        self,
+        task: str,
+        mode: str,
+        model_aliases: Optional[Iterable[str]] = None,
+        files: Optional[Iterable[str]] = None,
+        out_dir: Optional[Path] = None,
+        dry_run: bool = False,
+        max_workers: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {', '.join(MODES)}")
+        aliases = list(model_aliases or self.models.keys())
+        if not aliases:
+            raise ValueError("No models configured or selected.")
+        for alias in aliases:
+            self._model_config(alias)
+
+        run_id = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+        if out_dir is None:
+            out_dir = Path.cwd() / "runs" / run_id
+        out_dir = Path(out_dir)
+        raw_dir = out_dir / "raw"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+
+        input_files = list(files or [])
+        expanded_files, context_notes = collect_context_paths(
+            input_files,
+            int(self.settings.get("max_context_files") or 80),
+        )
+        context = self._build_context(expanded_files, context_notes)
+        planner_result = self._run_planner(task, mode, aliases, context, dry_run)
+        invocations = self._build_invocations(task, mode, aliases, context, planner_result.output if planner_result else "")
+
+        started = time.time()
+        results: List[ModelCallResult] = []
+        if planner_result:
+            results.append(planner_result)
+        worker_count = max_workers or int(self.settings.get("max_workers") or 4)
+        if dry_run:
+            results.extend(invocations)
+        elif max(1, worker_count) == 1:
+            blocked_providers: Dict[str, str] = {}
+            for item in invocations:
+                if item.provider in blocked_providers:
+                    item.ok = False
+                    item.error = f"Skipped after previous provider authentication failure: {blocked_providers[item.provider]}"
+                    item.output = ""
+                    results.append(item)
+                    continue
+                result = self._execute_invocation(item)
+                results.append(result)
+                if self._is_auth_failure(result.error):
+                    blocked_providers[result.provider] = result.error
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, worker_count)) as pool:
+                future_map = {pool.submit(self._execute_invocation, item): item for item in invocations}
+                for future in concurrent.futures.as_completed(future_map):
+                    results.append(future.result())
+
+        for result in results:
+            filename = f"{safe_name(result.alias)}__{safe_name(result.role_id)}.md"
+            (raw_dir / filename).write_text(self._format_raw_result(result), encoding="utf-8")
+
+        report = self._synthesize_report(task, mode, context, results, dry_run)
+        report_path = out_dir / "report.md"
+        report_path.write_text(report, encoding="utf-8")
+
+        payload = {
+            "run_id": run_id,
+            "mode": mode,
+            "task": task,
+            "dry_run": dry_run,
+            "config_path": str(self.config_path) if self.config_path else "",
+            "out_dir": str(out_dir),
+            "elapsed_seconds": round(time.time() - started, 3),
+            "models": aliases,
+            "input_files": input_files,
+            "files": expanded_files,
+            "results": [result.to_dict() for result in results],
+            "report_path": str(report_path),
+        }
+        (out_dir / "committee.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return payload
+
+    def _model_config(self, alias: str) -> Dict[str, Any]:
+        model_cfg = self.models.get(alias)
+        if not model_cfg:
+            raise KeyError(f"Unknown model alias: {alias}")
+        if not model_cfg.get("provider"):
+            raise ValueError(f"Model {alias} has no provider.")
+        if not model_cfg.get("model"):
+            raise ValueError(f"Model {alias} has no model name.")
+        if model_cfg["provider"] not in self.providers:
+            raise KeyError(f"Model {alias} points to unknown provider {model_cfg['provider']}.")
+        return model_cfg
+
+    def _role_config(self, role_id: str) -> Dict[str, str]:
+        role = self.roles.get(role_id) or {}
+        return {
+            "name": str(role.get("name") or role_id),
+            "prompt": str(role.get("prompt") or "Give a careful, practical answer."),
+        }
+
+    def _build_context(self, files: Iterable[str], notes: Optional[Iterable[str]] = None) -> str:
+        chunks: List[str] = []
+        note_text = "\n".join(str(item) for item in notes or [] if str(item).strip())
+        if note_text:
+            chunks.append(f"## Context input notes\n{note_text}\n")
+        max_chars = int(self.settings.get("max_file_chars") or 20000)
+        max_total_chars = int(self.settings.get("max_total_context_chars") or 0)
+        used_chars = 0
+        omitted_count = 0
+        for raw in files:
+            path = Path(raw).expanduser()
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except Exception as exc:
+                chunks.append(f"## File: {raw}\nCould not read file: {exc}\n")
+                continue
+            if max_total_chars > 0 and used_chars >= max_total_chars:
+                omitted_count += 1
+                chunks.append(f"## File: {path}\n[OMITTED: total context budget exhausted at {max_total_chars} characters]\n")
+                continue
+            file_budget = max_chars
+            if max_total_chars > 0:
+                file_budget = min(file_budget, max_total_chars - used_chars)
+            clipped = text[:file_budget]
+            used_chars += len(clipped)
+            suffix_parts = []
+            if len(text) > max_chars:
+                suffix_parts.append(f"[TRUNCATED after per-file limit {max_chars} characters]")
+            if max_total_chars > 0 and len(text) > file_budget and used_chars >= max_total_chars:
+                suffix_parts.append(f"[TRUNCATED because total context budget reached {max_total_chars} characters]")
+            suffix = "" if not suffix_parts else "\n\n" + "\n".join(suffix_parts)
+            chunks.append(f"## File: {path}\n```text\n{clipped}{suffix}\n```\n")
+        if omitted_count:
+            chunks.append(f"## Context budget note\nOmitted {omitted_count} file(s) after total context budget was exhausted.\n")
+        return "\n".join(chunks).strip()
+
+    def _run_planner(
+        self,
+        task: str,
+        mode: str,
+        aliases: List[str],
+        context: str,
+        dry_run: bool,
+    ) -> Optional[ModelCallResult]:
+        planner_alias = str(self.settings.get("orchestrator_model") or "").strip()
+        if planner_alias and planner_alias not in self.models:
+            planner_alias = ""
+        if not planner_alias:
+            for alias in aliases:
+                roles = self.models[alias].get("roles") or []
+                if "planner" in roles:
+                    planner_alias = alias
+                    break
+        if not planner_alias:
+            return None
+        result = self._make_invocation(
+            planner_alias,
+            "planner",
+            task,
+            mode,
+            context,
+            "",
+            self._committee_context(aliases),
+        )
+        if dry_run:
+            return result
+        return self._execute_invocation(result)
+
+    def _committee_context(self, aliases: Iterable[str]) -> str:
+        lines = [
+            "The following model aliases and model IDs are from the local committee configuration.",
+            "Treat these as configured runtime identifiers, especially for Ollama where tags may not match public product names.",
+        ]
+        tag_defs = self.config.get("tags", {}) if isinstance(self.config.get("tags"), dict) else {}
+        for alias in aliases:
+            model_cfg = self._model_config(alias)
+            provider_name = str(model_cfg.get("provider") or "")
+            provider = self.providers.get(provider_name, {})
+            local_label = "local" if provider.get("local") else "remote"
+            roles = ", ".join(model_cfg.get("roles") or []) or "none"
+            tag_names = [
+                str(tag_defs.get(tag, {}).get("name") or tag)
+                for tag in model_cfg.get("tags", [])
+            ]
+            tags = ", ".join(tag_names) or "none"
+            lines.append(
+                f"- {alias}: provider={provider_name} ({local_label}), model_id={model_cfg.get('model')}, roles=[{roles}], tags=[{tags}]"
+            )
+        return "\n".join(lines)
+
+    def _model_guidance(self, alias: str) -> str:
+        model_cfg = self._model_config(alias)
+        tag_defs = self.config.get("tags", {}) if isinstance(self.config.get("tags"), dict) else {}
+        lines: List[str] = []
+        instructions = str(model_cfg.get("instructions") or "").strip()
+        if instructions:
+            lines.extend(["Model-specific human notes:", instructions])
+        tag_lines = []
+        for tag in model_cfg.get("tags", []):
+            tag_cfg = tag_defs.get(tag, {}) if isinstance(tag_defs, dict) else {}
+            name = str(tag_cfg.get("name") or tag)
+            prompt = str(tag_cfg.get("prompt") or "").strip()
+            keywords = ", ".join(str(item) for item in tag_cfg.get("keywords", []) if str(item).strip())
+            detail = prompt
+            if keywords:
+                detail = f"{detail} Keywords: {keywords}." if detail else f"Keywords: {keywords}."
+            tag_lines.append(f"- {name}: {detail or tag}")
+        if tag_lines:
+            lines.append("Active model tag guidance:")
+            lines.extend(tag_lines)
+        return "\n".join(lines).strip()
+
+    def _model_extra_body(self, model_cfg: Dict[str, Any]) -> Dict[str, Any]:
+        extra: Dict[str, Any] = {}
+        for key in ("thinking", "reasoning_effort", "response_format", "tools", "tool_choice"):
+            if key in model_cfg:
+                extra[key] = model_cfg[key]
+        model_extra = model_cfg.get("extra_body")
+        if isinstance(model_extra, dict):
+            extra.update(model_extra)
+        return extra
+
+    def _is_auth_failure(self, error: str) -> bool:
+        text = str(error or "").lower()
+        return "http 401" in text or "authentication" in text or "invalid api key" in text
+
+    def _build_invocations(
+        self,
+        task: str,
+        mode: str,
+        aliases: List[str],
+        context: str,
+        planner_note: str,
+    ) -> List[ModelCallResult]:
+        items: List[ModelCallResult] = []
+        committee_context = self._committee_context(aliases)
+        for alias in aliases:
+            model_cfg = self._model_config(alias)
+            role_ids = list(model_cfg.get("roles") or ["general"])
+            for role_id in role_ids:
+                if role_id == "planner":
+                    continue
+                items.append(self._make_invocation(alias, role_id, task, mode, context, planner_note, committee_context))
+        if not items:
+            for alias in aliases:
+                items.append(self._make_invocation(alias, "general", task, mode, context, planner_note, committee_context))
+        return items
+
+    def _make_invocation(
+        self,
+        alias: str,
+        role_id: str,
+        task: str,
+        mode: str,
+        context: str,
+        planner_note: str,
+        committee_context: str = "",
+    ) -> ModelCallResult:
+        model_cfg = self._model_config(alias)
+        role = self._role_config(role_id)
+        model_guidance = self._model_guidance(alias)
+        prompt = self._build_prompt(
+            task,
+            mode,
+            role_id,
+            role["name"],
+            role["prompt"],
+            context,
+            planner_note,
+            committee_context,
+            model_guidance,
+        )
+        return ModelCallResult(
+            alias=alias,
+            provider=str(model_cfg["provider"]),
+            model=str(model_cfg["model"]),
+            role_id=role_id,
+            role_name=role["name"],
+            prompt=prompt,
+            output="[DRY RUN] Prompt generated but model was not called.",
+            ok=True,
+        )
+
+    def _build_prompt(
+        self,
+        task: str,
+        mode: str,
+        role_id: str,
+        role_name: str,
+        role_prompt: str,
+        context: str,
+        planner_note: str,
+        committee_context: str,
+        model_guidance: str,
+    ) -> str:
+        language = self.settings.get("language") or "Chinese"
+        mode_guidance = {
+            "plan": "Focus on decomposition, sequencing, dependencies, risks, and decision points.",
+            "review": "Focus on concrete findings, severity, evidence, and suggested fixes.",
+            "debug": "Focus on root-cause hypotheses, verification steps, and minimal changes.",
+        }[mode]
+        parts = [
+            f"Role: {role_name} ({role_id})",
+            f"Role instructions: {role_prompt}",
+            f"Task mode: {mode}",
+            f"Mode guidance: {mode_guidance}",
+            f"Preferred response language: {language}",
+            "",
+            "Original task:",
+            task.strip(),
+        ]
+        if committee_context:
+            parts.extend(["", "Committee configuration:", committee_context])
+        if model_guidance:
+            parts.extend(["", "Current model guidance:", model_guidance])
+        if planner_note:
+            parts.extend(["", "Planner notes from the first stage:", planner_note.strip()])
+        if context:
+            parts.extend(["", "Context pack:", context])
+        parts.extend(
+            [
+                "",
+                "Return a concise Markdown response with:",
+                "- Key judgment",
+                "- Evidence or reasoning",
+                "- Risks and assumptions",
+                "- Concrete next actions",
+            ]
+        )
+        return "\n".join(parts)
+
+    def _execute_invocation(self, invocation: ModelCallResult) -> ModelCallResult:
+        model_cfg = self._model_config(invocation.alias)
+        started = time.time()
+        try:
+            client = self.client_for_provider(invocation.provider)
+            output = client.chat(
+                model=invocation.model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are one member of a multi-model committee. "
+                            "Stay within your assigned role and be explicit about uncertainty."
+                        ),
+                    },
+                    {"role": "user", "content": invocation.prompt},
+                ],
+                temperature=float(model_cfg.get("temperature", 0.2)),
+                max_tokens=int(model_cfg.get("max_tokens", 2048)),
+                extra_body=self._model_extra_body(model_cfg),
+            )
+            invocation.output = output.strip()
+            invocation.ok = True
+        except Exception as exc:
+            invocation.output = ""
+            invocation.ok = False
+            invocation.error = str(exc)
+        invocation.elapsed_seconds = time.time() - started
+        return invocation
+
+    def _synthesize_report(
+        self,
+        task: str,
+        mode: str,
+        context: str,
+        results: List[ModelCallResult],
+        dry_run: bool,
+    ) -> str:
+        synth_alias = str(self.settings.get("synthesizer_model") or "").strip()
+        if synth_alias and synth_alias in self.models and not dry_run:
+            prompt = self._build_synth_prompt(task, mode, context, results)
+            invocation = self._make_invocation(synth_alias, "synthesizer", task, mode, context, "")
+            invocation.prompt = prompt
+            result = self._execute_invocation(invocation)
+            if result.ok:
+                return result.output
+        return self._rule_based_report(task, mode, results, dry_run)
+
+    def _build_synth_prompt(
+        self,
+        task: str,
+        mode: str,
+        context: str,
+        results: List[ModelCallResult],
+    ) -> str:
+        sections = []
+        for result in results:
+            status = "OK" if result.ok else f"ERROR: {result.error}"
+            sections.append(
+                f"## {result.alias} / {result.role_name} / {result.model}\n"
+                f"Status: {status}\n\n{result.output or '[no output]'}"
+            )
+        return (
+            f"Task mode: {mode}\n"
+            f"Task: {task}\n\n"
+            "You are the final synthesizer. Produce a decision-ready Chinese Markdown report. "
+            "Separate consensus from conflicts and list concrete next actions.\n\n"
+            f"{chr(10).join(sections)}"
+        )
+
+    def _rule_based_report(
+        self,
+        task: str,
+        mode: str,
+        results: List[ModelCallResult],
+        dry_run: bool,
+    ) -> str:
+        ok_count = sum(1 for item in results if item.ok)
+        lines = [
+            "# Model Committee Report",
+            "",
+            f"- Mode: `{mode}`",
+            f"- Dry run: `{dry_run}`",
+            f"- Models/roles completed: `{ok_count}/{len(results)}`",
+            "",
+            "## Task",
+            "",
+            task.strip(),
+            "",
+            "## Committee Outputs",
+            "",
+        ]
+        for item in results:
+            status = "OK" if item.ok else f"ERROR: {item.error}"
+            lines.extend(
+                [
+                    f"### {item.alias} / {item.role_name} / {item.model}",
+                    "",
+                    f"Status: {status}",
+                    "",
+                    item.output or "[no output]",
+                    "",
+                ]
+            )
+        lines.extend(
+            [
+                "## Next Step",
+                "",
+                "If the committee outputs conflict, run a second pass with a synthesizer model or ask the strongest reviewer to critique the full report.",
+                "",
+            ]
+        )
+        return "\n".join(lines)
+
+    def _format_raw_result(self, result: ModelCallResult) -> str:
+        status = "OK" if result.ok else f"ERROR: {result.error}"
+        return (
+            f"# {result.alias} / {result.role_name}\n\n"
+            f"- Provider: `{result.provider}`\n"
+            f"- Model: `{result.model}`\n"
+            f"- Status: {status}\n"
+            f"- Elapsed seconds: `{result.elapsed_seconds:.3f}`\n\n"
+            "## Prompt\n\n"
+            f"```text\n{result.prompt}\n```\n\n"
+            "## Output\n\n"
+            f"{result.output or '[no output]'}\n"
+        )
+
+
+def print_config_summary(config: Dict[str, Any]) -> None:
+    config = merge_defaults(config)
+    print("Providers:")
+    for name, provider in config.get("providers", {}).items():
+        print(f"  - {name}: {provider.get('type')} {provider.get('base_url')}")
+    print("\nRoles:")
+    for name, role in config.get("roles", {}).items():
+        print(f"  - {name}: {role.get('name')}")
+    print("\nModels:")
+    for name, model in config.get("models", {}).items():
+        roles = ", ".join(model.get("roles") or [])
+        print(f"  - {name}: {model.get('provider')} / {model.get('model')} [{roles}]")
+
+
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run a local multi-model committee.")
+    parser.add_argument("--config", default=str(default_config_path()), help="Path to committee_config.json.")
+    parser.add_argument("--init-config", action="store_true", help="Create a starter config file and exit.")
+    parser.add_argument("--list", action="store_true", help="List configured providers, roles, and models.")
+    parser.add_argument("--test-model", help="Call one configured model with a short connection test.")
+    parser.add_argument("--task", help="Task text to run.")
+    parser.add_argument("--mode", choices=MODES, default="review", help="Committee mode.")
+    parser.add_argument("--models", help="Comma-separated model aliases. Defaults to all configured models.")
+    parser.add_argument("--files", nargs="*", default=[], help="Optional context files.")
+    parser.add_argument("--out", help="Output directory. Defaults to ./runs/<timestamp>.")
+    parser.add_argument("--dry-run", action="store_true", help="Generate prompts and reports without calling models.")
+    parser.add_argument("--max-workers", type=int, help="Parallel model calls.")
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = parse_args(argv)
+    config_path = Path(args.config)
+
+    if args.init_config:
+        if config_path.exists():
+            print(f"Config already exists: {config_path}")
+            return 0
+        save_config(DEFAULT_CONFIG, config_path)
+        print(f"Created config: {config_path}")
+        return 0
+
+    config = load_config(config_path)
+    runner = CommitteeRunner(config, config_path)
+
+    if args.list:
+        print_config_summary(config)
+        return 0
+
+    if args.test_model:
+        print(runner.test_model(args.test_model))
+        return 0
+
+    if not args.task:
+        print("Provide --task, --list, --test-model, or --init-config.", file=sys.stderr)
+        return 2
+
+    aliases = split_csv(args.models) if args.models else None
+    out_dir = Path(args.out) if args.out else None
+    payload = runner.run(
+        task=args.task,
+        mode=args.mode,
+        model_aliases=aliases,
+        files=args.files,
+        out_dir=out_dir,
+        dry_run=args.dry_run,
+        max_workers=args.max_workers,
+    )
+    print(f"Report written to: {payload['report_path']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

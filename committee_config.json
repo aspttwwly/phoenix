@@ -1,0 +1,335 @@
+{
+  "settings": {
+    "timeout_seconds": 600,
+    "max_workers": 1,
+    "max_file_chars": 500000,
+    "max_total_context_chars": 600000,
+    "max_context_files": 50,
+    "orchestrator_model": "qwen36_local_reasoner",
+    "synthesizer_model": "",
+    "language": "Chinese",
+    "default_chat_models": [
+      "qwen36_local_reasoner",
+      "gemma4_latest_reviewer"
+    ]
+  },
+  "providers": {
+    "ollama_local": {
+      "type": "openai_compatible",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "api_key_env": "",
+      "api_key": "",
+      "local": true,
+      "timeout_seconds": 240
+    },
+    "deepseek_main": {
+      "type": "openai_compatible",
+      "base_url": "https://api.deepseek.com",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "api_key": "",
+      "local": false,
+      "timeout_seconds": 600
+    }
+  },
+  "roles": {
+    "planner": {
+      "name": "Planner",
+      "prompt": "You break the task into executable steps, identify missing context, and assign clear responsibilities. Keep the plan practical."
+    },
+    "quant_reviewer": {
+      "name": "Quant Reviewer",
+      "prompt": "You review quantitative trading logic, backtest design, leakage, overfitting, transaction costs, walk-forward validation, and risk controls."
+    },
+    "model_evaluator": {
+      "name": "Model Evaluator",
+      "prompt": "You evaluate local and remote LLM behavior, including response quality, instruction following, latency, throughput, context handling, model routing, benchmark design, and practical test plans. Use configured runtime model IDs as facts unless the user asks you to verify them."
+    },
+    "architecture_reviewer": {
+      "name": "Architecture Reviewer",
+      "prompt": "You review the local AI control center architecture, provider setup, model-role routing, GUI workflow, MCP integration, operational safety, and user experience. Focus on practical next steps and avoid irrelevant domain-specific review."
+    },
+    "code_reviewer": {
+      "name": "Code Reviewer",
+      "prompt": "You review code for bugs, unsafe assumptions, maintainability risks, and missing tests. Cite exact files or snippets when possible."
+    },
+    "debugger": {
+      "name": "Debugger",
+      "prompt": "You diagnose failures by ranking likely root causes, proposing verification steps, and suggesting minimal fixes."
+    },
+    "synthesizer": {
+      "name": "Synthesizer",
+      "prompt": "You combine multiple model opinions into one decision-ready report. Highlight consensus, conflicts, and concrete next actions."
+    }
+  },
+  "models": {
+    "gemma4_latest_reviewer": {
+      "provider": "ollama_local",
+      "model": "gemma4:latest",
+      "roles": [
+        "model_evaluator"
+      ],
+      "tags": [
+        "communication",
+        "model_eval",
+        "cross_domain"
+      ],
+      "instructions": "轻量日常评审模型。优先给出清晰、可执行、面向用户体验的反馈。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "qwen36_local_reasoner": {
+      "provider": "ollama_local",
+      "model": "qwen3.6:latest",
+      "roles": [
+        "planner",
+        "architecture_reviewer"
+      ],
+      "tags": [
+        "reasoning",
+        "architecture",
+        "model_eval"
+      ],
+      "instructions": "主力规划和架构评审模型。优先拆解问题、识别依赖、给出稳妥推进顺序。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "qwen3_30b_reasoner": {
+      "provider": "ollama_local",
+      "model": "qwen3:30b",
+      "roles": [
+        "planner",
+        "architecture_reviewer"
+      ],
+      "tags": [
+        "reasoning",
+        "architecture",
+        "model_eval"
+      ],
+      "instructions": "大参数推理模型。适合复杂规划、架构权衡和多步骤分析；速度可能较慢。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "gemma4_26b_cross_reviewer": {
+      "provider": "ollama_local",
+      "model": "gemma4:26b",
+      "roles": [
+        "model_evaluator"
+      ],
+      "tags": [
+        "communication",
+        "cross_domain",
+        "model_eval"
+      ],
+      "instructions": "较强通用评审模型。适合做第二意见、表达优化和跨领域启发。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "gemma4_31b_cross_reviewer": {
+      "provider": "ollama_local",
+      "model": "gemma4:31b",
+      "roles": [
+        "model_evaluator"
+      ],
+      "tags": [
+        "communication",
+        "cross_domain",
+        "model_eval"
+      ],
+      "instructions": "大参数通用评审模型。适合高质量综合判断，但可能更慢。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "qwen35_27b_logic": {
+      "provider": "ollama_local",
+      "model": "qwen3.5:27b",
+      "roles": [
+        "architecture_reviewer"
+      ],
+      "tags": [
+        "reasoning",
+        "code_logic",
+        "architecture"
+      ],
+      "instructions": "偏逻辑分析和架构判断。适合审查方案、流程、代码逻辑和约束条件。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "gpt_oss_20b_code_logic": {
+      "provider": "ollama_local",
+      "model": "gpt-oss:20b",
+      "roles": [
+        "code_reviewer",
+        "debugger"
+      ],
+      "tags": [
+        "code_logic",
+        "debugging",
+        "reasoning"
+      ],
+      "instructions": "本地代码逻辑/调试候选模型。适合找 bug、看实现风险、提出补丁思路；不直接修改文件。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "qwen3_vl_8b_vision": {
+      "provider": "ollama_local",
+      "model": "qwen3-vl:8b",
+      "roles": [
+        "model_evaluator"
+      ],
+      "tags": [
+        "vision",
+        "communication",
+        "model_eval"
+      ],
+      "instructions": "轻量视觉理解模型。适合截图、界面、图像信息解释；纯文本任务可作为辅助意见。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "qwen3_vl_30b_vision": {
+      "provider": "ollama_local",
+      "model": "qwen3-vl:30b",
+      "roles": [
+        "model_evaluator"
+      ],
+      "tags": [
+        "vision",
+        "reasoning",
+        "model_eval"
+      ],
+      "instructions": "大参数视觉理解模型。适合复杂截图、图文混合理解和多模态推理；纯文本任务可能较慢。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "glm51_cloud_general": {
+      "provider": "ollama_local",
+      "model": "glm-5.1:cloud",
+      "roles": [
+        "model_evaluator"
+      ],
+      "tags": [
+        "communication",
+        "cross_domain",
+        "model_eval"
+      ],
+      "instructions": "云端/代理型模型标签。使用前请确认 Ollama 能正常调用；适合作为外部对照意见。",
+      "temperature": 0.2,
+      "max_tokens": 4096
+    },
+    "deepseek_v4_pro_remote": {
+      "provider": "deepseek_main",
+      "model": "deepseek-v4-pro",
+      "roles": [
+        "planner",
+        "architecture_reviewer",
+        "code_reviewer",
+        "debugger",
+        "model_evaluator"
+      ],
+      "tags": [
+        "reasoning",
+        "communication",
+        "code_logic",
+        "debugging",
+        "architecture",
+        "model_eval"
+      ],
+      "instructions": "DeepSeek V4 Pro 远程高质量席位。适合复杂推理、代码审查、调试诊断、架构权衡和最终关键判断；使用前需要填写 DeepSeek API key。",
+      "temperature": 0.2,
+      "max_tokens": 4096,
+      "reasoning_effort": "high",
+      "thinking": {
+        "type": "enabled"
+      }
+    }
+  },
+  "tags": {
+    "reasoning": {
+      "name": "专注推理",
+      "prompt": "Focus on careful reasoning, decomposition, assumptions, tradeoffs, and decision quality.",
+      "keywords": [
+        "推理",
+        "分解",
+        "假设",
+        "取舍",
+        "决策"
+      ]
+    },
+    "communication": {
+      "name": "沟通表达",
+      "prompt": "Focus on clear communication, concise explanation, user intent, wording, and actionable summaries.",
+      "keywords": [
+        "沟通",
+        "解释",
+        "摘要",
+        "清晰",
+        "行动"
+      ]
+    },
+    "code_logic": {
+      "name": "代码逻辑分析",
+      "prompt": "Focus on code logic, bugs, edge cases, maintainability, testing, and implementation risk. Do not modify files directly; propose changes unless an executor is explicitly used.",
+      "keywords": [
+        "代码",
+        "逻辑",
+        "bug",
+        "测试",
+        "维护"
+      ]
+    },
+    "debugging": {
+      "name": "调试诊断",
+      "prompt": "Focus on symptoms, likely root causes, verification steps, minimal fixes, and regression risk.",
+      "keywords": [
+        "调试",
+        "根因",
+        "验证",
+        "最小修复",
+        "回归"
+      ]
+    },
+    "cross_domain": {
+      "name": "跨界知识迁移",
+      "prompt": "Focus on drawing analogies across domains, transferring useful patterns, and identifying non-obvious connections.",
+      "keywords": [
+        "跨界",
+        "类比",
+        "迁移",
+        "模式",
+        "创新"
+      ]
+    },
+    "vision": {
+      "name": "视觉理解",
+      "prompt": "Focus on image understanding, visual evidence, screenshot interpretation, layout, and multimodal reasoning when image input is available.",
+      "keywords": [
+        "视觉",
+        "截图",
+        "图像",
+        "布局",
+        "多模态"
+      ]
+    },
+    "architecture": {
+      "name": "系统架构",
+      "prompt": "Focus on system architecture, provider setup, model routing, UX flow, MCP integration, safety gates, and operations.",
+      "keywords": [
+        "架构",
+        "路由",
+        "中台",
+        "MCP",
+        "安全"
+      ]
+    },
+    "model_eval": {
+      "name": "模型评测",
+      "prompt": "Focus on model evaluation, latency, throughput, instruction following, text understanding, benchmark design, and comparison methodology.",
+      "keywords": [
+        "评测",
+        "速度",
+        "吞吐",
+        "理解",
+        "对比"
+      ]
+    }
+  }
+}

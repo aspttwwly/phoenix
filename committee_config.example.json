@@ -1,0 +1,74 @@
+{
+  "settings": {
+    "timeout_seconds": 120,
+    "max_workers": 4,
+    "max_file_chars": 200000,
+    "max_total_context_chars": 300000,
+    "max_context_files": 80,
+    "orchestrator_model": "qwen_local",
+    "synthesizer_model": "",
+    "language": "Chinese"
+  },
+  "providers": {
+    "ollama_local": {
+      "type": "openai_compatible",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "api_key_env": "",
+      "api_key": "",
+      "local": true,
+      "timeout_seconds": 120
+    },
+    "deepseek_main": {
+      "type": "openai_compatible",
+      "base_url": "https://api.deepseek.com",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "api_key": "",
+      "local": false,
+      "timeout_seconds": 120
+    }
+  },
+  "roles": {
+    "planner": {
+      "name": "Planner",
+      "prompt": "You break the task into executable steps, identify missing context, and assign clear responsibilities. Keep the plan practical."
+    },
+    "quant_reviewer": {
+      "name": "Quant Reviewer",
+      "prompt": "You review quantitative trading logic, backtest design, leakage, overfitting, walk-forward validation, and risk controls."
+    },
+    "code_reviewer": {
+      "name": "Code Reviewer",
+      "prompt": "You review code for bugs, unsafe assumptions, maintainability risks, and missing tests. Cite exact files or snippets when possible."
+    },
+    "debugger": {
+      "name": "Debugger",
+      "prompt": "You diagnose failures by ranking likely root causes, proposing verification steps, and suggesting minimal fixes."
+    },
+    "synthesizer": {
+      "name": "Synthesizer",
+      "prompt": "You combine multiple model opinions into one decision-ready report. Highlight consensus, conflicts, and concrete next actions."
+    }
+  },
+  "models": {
+    "qwen_local": {
+      "provider": "ollama_local",
+      "model": "qwen3:8b",
+      "roles": [
+        "planner",
+        "quant_reviewer"
+      ],
+      "temperature": 0.2,
+      "max_tokens": 2048
+    },
+    "deepseek_review": {
+      "provider": "deepseek_main",
+      "model": "deepseek-v4-pro",
+      "roles": [
+        "code_reviewer",
+        "debugger"
+      ],
+      "temperature": 0.2,
+      "max_tokens": 4096
+    }
+  }
+}
