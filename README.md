@@ -1,4 +1,4 @@
-# Model Committee v0.2
+# Phoenix v0.2
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
@@ -22,6 +22,7 @@ python model_committee_gui.py
 - Assign each model roles, focus tags, and human-editable guidance.
 - Run dry-run or live committee reviews from Command Chat.
 - Attach files, folders, images, camera captures, or voice recordings as context.
+- Preview camera frames before attaching them.
 - Route image attachments toward vision-capable models.
 - Save Command Chat sessions to local Markdown and JSONL history.
 - Control context budgets from the Settings page.
@@ -53,6 +54,7 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_gui.py`: Tkinter command center.
 - `model_committee_mcp.py`: MCP-facing helpers.
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
+- `assets/`: Phoenix logo artwork used by the GUI.
 - `committee_config.json`: active model/provider/role/tag configuration.
 - `committee_config.example.json`: example configuration.
 

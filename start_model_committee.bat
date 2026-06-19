@@ -20,7 +20,7 @@ echo Python was not found. Please install Python or add it to PATH.
 :done
 if not "%ERRORLEVEL%"=="0" (
   echo.
-  echo Model Committee failed to start. Error code: %ERRORLEVEL%
+  echo Phoenix failed to start. Error code: %ERRORLEVEL%
   pause
 )
 

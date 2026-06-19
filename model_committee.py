@@ -925,7 +925,7 @@ class CommitteeRunner:
     ) -> str:
         ok_count = sum(1 for item in results if item.ok)
         lines = [
-            "# Model Committee Report",
+            "# Phoenix Committee Report",
             "",
             f"- Mode: `{mode}`",
             f"- Dry run: `{dry_run}`",

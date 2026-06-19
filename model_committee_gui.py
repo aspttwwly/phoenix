@@ -50,7 +50,7 @@ except ImportError:  # pragma: no cover - supports running this file directly.
 class CommitteeApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("Model Committee Command Center")
+        self.title("Phoenix Command Center")
         self.geometry("1280x820")
         self.minsize(1120, 720)
 
@@ -66,7 +66,8 @@ class CommitteeApp(tk.Tk):
         self._ambient_tick = 0
         self._tab_animation_token = 0
         self._tab_meta: Dict[str, Dict[str, str]] = {}
-        self.nav_buttons: Dict[int, tk.Button] = {}
+        self.nav_items: List[tuple[str, int]] = []
+        self.sidebar_active_index = 0
         self._image_cache: Dict[str, Any] = {}
         self.insight_range = "Last 7 days"
         self.insight_tab_widgets: Dict[str, tk.Label] = {}
@@ -150,6 +151,77 @@ class CommitteeApp(tk.Tk):
             padding=[("selected", (22, 12))],
         )
 
+    def _asset_path(self, name: str) -> Path:
+        return Path(__file__).resolve().parent / "assets" / name
+
+    def _image_resample(self) -> Any:
+        if Image is None:
+            return None
+        return getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+
+    def _phoenix_sidebar_image(self, width: int, height: int, eye_y_target: Optional[int] = None) -> Optional[Any]:
+        if Image is None or ImageTk is None:
+            return None
+        target_y = eye_y_target if eye_y_target is not None else int(height * 0.24)
+        key = f"phoenix_sidebar_full_{width}_{height}_{target_y}"
+        if key in self._image_cache:
+            return self._image_cache[key]
+        path = self._asset_path("phoenix_glow.png")
+        if not path.exists():
+            return None
+        base = Image.open(path).convert("RGBA")
+        pixel_access = base.load()
+        for y in range(base.height):
+            for x in range(base.width):
+                red, green, blue, alpha = pixel_access[x, y]
+                intensity = max(red, green, blue)
+                if intensity < 70:
+                    pixel_access[x, y] = (red, green, blue, 0)
+                else:
+                    glow_alpha = min(230, max(0, int((intensity - 70) * 2.4)))
+                    pixel_access[x, y] = (red, green, blue, min(alpha, glow_alpha))
+        scale = 2.35
+        resized = base.resize((int(base.width * scale), int(base.height * scale)), self._image_resample())
+        eye_x = int(0.41 * resized.width)
+        eye_y = int(0.34 * resized.height)
+        offset = ((width // 2) - eye_x, target_y - eye_y)
+        canvas = Image.new("RGBA", (width, height), (5, 10, 52, 255))
+        canvas.paste(resized, offset, resized)
+        photo = ImageTk.PhotoImage(canvas)
+        self._image_cache[key] = photo
+        return photo
+
+    def _phoenix_line_logo(self, size: int) -> Optional[Any]:
+        if Image is None or ImageTk is None:
+            return None
+        key = f"phoenix_line_{size}"
+        if key in self._image_cache:
+            return self._image_cache[key]
+        path = self._asset_path("phoenix_line.png")
+        if not path.exists():
+            return None
+        base = Image.open(path).convert("RGBA")
+        pixel_access = base.load()
+        for y in range(base.height):
+            for x in range(base.width):
+                red, green, blue, alpha = pixel_access[x, y]
+                if red > 232 and green > 228 and blue > 214:
+                    pixel_access[x, y] = (red, green, blue, 0)
+                else:
+                    ink = min(red, green, blue)
+                    pixel_access[x, y] = (ink, ink, ink, alpha)
+        bbox = base.getbbox()
+        if bbox is None:
+            return None
+        crop = base.crop(bbox)
+        scale = min(size / crop.width, size / crop.height)
+        resized = crop.resize((max(1, int(crop.width * scale)), max(1, int(crop.height * scale))), self._image_resample())
+        canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        canvas.paste(resized, ((size - resized.width) // 2, (size - resized.height) // 2), resized)
+        photo = ImageTk.PhotoImage(canvas)
+        self._image_cache[key] = photo
+        return photo
+
     def _build_layout(self) -> None:
         root = ttk.Frame(self, padding=0, style="Root.TFrame")
         root.pack(fill=tk.BOTH, expand=True)
@@ -169,7 +241,7 @@ class CommitteeApp(tk.Tk):
         top.pack(fill=tk.X)
         brand = ttk.Frame(top, style="Root.TFrame")
         brand.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Label(brand, text="Today", style="Title.TLabel").pack(anchor=tk.W)
+        ttk.Label(brand, text="Phoenix", style="Title.TLabel").pack(anchor=tk.W)
         ttk.Label(brand, text="Multi-model operations, safety, and feedback in one surface.", style="Subtitle.TLabel").pack(anchor=tk.W, pady=(3, 0))
 
         ops = ttk.Frame(top, style="Root.TFrame")
@@ -229,37 +301,34 @@ class CommitteeApp(tk.Tk):
     def _build_sidebar_shell(self) -> None:
         brand = tk.Frame(self.sidebar, bg=self.colors["nav"])
         brand.pack(fill=tk.X, padx=22, pady=(26, 18))
-        logo = tk.Label(
-            brand,
-            text="MC",
-            bg=self.colors["accent"],
-            fg="#FFFFFF",
-            font=("Segoe UI Semibold", 11),
-            width=4,
-            height=2,
-        )
-        logo.pack(side=tk.LEFT)
         tk.Label(
             brand,
-            text="Model\nCommittee",
+            text="Phoenix",
             bg=self.colors["nav"],
             fg="#FFFFFF",
             justify=tk.LEFT,
-            font=("Segoe UI Semibold", 11),
-        ).pack(side=tk.LEFT, padx=(10, 0))
+            font=("Segoe UI Semibold", 15),
+        ).pack(anchor=tk.W)
+        tk.Label(
+            brand,
+            text="Model Command Center",
+            bg=self.colors["nav"],
+            fg=self.colors["nav_muted"],
+            justify=tk.LEFT,
+            font=("Segoe UI", 9),
+        ).pack(anchor=tk.W, pady=(2, 0))
 
-        self.sidebar_nav_frame = tk.Frame(self.sidebar, bg=self.colors["nav"])
-        self.sidebar_nav_frame.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
-
-        self.sidebar_orbit = tk.Canvas(
+        self.sidebar_nav_canvas = tk.Canvas(
             self.sidebar,
-            height=150,
             bg=self.colors["nav"],
             bd=0,
             highlightthickness=0,
         )
-        self.sidebar_orbit.pack(fill=tk.X)
-        self._draw_sidebar_orbit()
+        self.sidebar_nav_canvas.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        self.sidebar_nav_canvas.bind("<Configure>", lambda _event: self._draw_sidebar_nav())
+        self.sidebar_nav_canvas.bind("<Button-1>", self._on_sidebar_nav_click)
+        self.sidebar_nav_canvas.bind("<Motion>", self._on_sidebar_nav_motion)
+        self.sidebar_nav_canvas.bind("<Leave>", lambda _event: self.sidebar_nav_canvas.configure(cursor=""))
 
         bottom = tk.Frame(self.sidebar, bg=self.colors["nav"])
         bottom.pack(fill=tk.X, padx=22, pady=(12, 22))
@@ -273,13 +342,56 @@ class CommitteeApp(tk.Tk):
             font=("Segoe UI", 9),
         ).pack(anchor=tk.W)
 
-    def _draw_sidebar_orbit(self) -> None:
-        c = self.sidebar_orbit
+    def _draw_sidebar_nav(self) -> None:
+        if not hasattr(self, "sidebar_nav_canvas"):
+            return
+        c = self.sidebar_nav_canvas
+        width = 230
+        height = max(c.winfo_height(), 420)
+        item_height = 38
+        top = 0
+        action_row = next((row for row, (_label, index) in enumerate(self.nav_items) if index == 3), 3)
+        eye_y = top + action_row * item_height + item_height // 2
         c.delete("all")
-        c.create_arc(-110, 20, 300, 260, start=20, extent=130, outline="#142B9D", width=2, style=tk.ARC)
-        c.create_arc(-90, 38, 280, 235, start=18, extent=128, outline="#203DCE", width=1, style=tk.ARC)
-        c.create_arc(-65, 55, 260, 218, start=18, extent=132, outline="#334FE9", width=1, style=tk.ARC)
-        c.create_oval(152, 74, 158, 80, fill="#6B7DFF", outline="")
+        image = self._phoenix_sidebar_image(width, height, eye_y)
+        if image is not None:
+            c.create_image(0, 0, anchor=tk.NW, image=image)
+        else:
+            c.create_rectangle(0, 0, width, height, fill=self.colors["nav"], outline="")
+
+        for row, (label, index) in enumerate(self.nav_items):
+            y1 = top + row * item_height
+            is_active = index == self.sidebar_active_index
+            text_y = y1 + item_height // 2
+            if is_active:
+                glow_font = ("Segoe UI Semibold", 14)
+                for dx, dy, color in [
+                    (-1, 0, "#A7DDF0"),
+                    (1, 0, "#A7DDF0"),
+                    (0, -1, "#A7DDF0"),
+                    (0, 1, "#A7DDF0"),
+                ]:
+                    c.create_text(36 + dx, text_y + dy, anchor=tk.W, text=label, fill=color, font=glow_font)
+                c.create_text(36, text_y, anchor=tk.W, text=label, fill="#FFFFFF", font=glow_font)
+            else:
+                c.create_text(37, text_y + 1, anchor=tk.W, text=label, fill=self.colors["nav"], font=("Segoe UI Semibold", 10))
+                c.create_text(36, text_y, anchor=tk.W, text=label, fill=self.colors["nav_muted"], font=("Segoe UI Semibold", 10))
+
+    def _sidebar_nav_index_at(self, y: int) -> Optional[int]:
+        item_height = 38
+        row = int(y // item_height)
+        if 0 <= row < len(self.nav_items):
+            return self.nav_items[row][1]
+        return None
+
+    def _on_sidebar_nav_click(self, event: tk.Event) -> None:
+        index = self._sidebar_nav_index_at(int(event.y))
+        if index is not None:
+            self.tabs.select(index)
+
+    def _on_sidebar_nav_motion(self, event: tk.Event) -> None:
+        cursor = "hand2" if self._sidebar_nav_index_at(int(event.y)) is not None else ""
+        self.sidebar_nav_canvas.configure(cursor=cursor)
 
     def _populate_sidebar_nav(self) -> None:
         labels = [
@@ -296,34 +408,12 @@ class CommitteeApp(tk.Tk):
             ("Settings", 10),
             ("Log", 11),
         ]
-        self.nav_buttons.clear()
-        for child in self.sidebar_nav_frame.winfo_children():
-            child.destroy()
-        for label, index in labels:
-            btn = tk.Button(
-                self.sidebar_nav_frame,
-                text=f"  {label}",
-                anchor=tk.W,
-                command=lambda idx=index: self.tabs.select(idx),
-                bg=self.colors["nav"],
-                fg=self.colors["nav_muted"],
-                activebackground=self.colors["nav_active"],
-                activeforeground="#FFFFFF",
-                bd=0,
-                relief=tk.FLAT,
-                padx=22,
-                pady=12,
-                font=("Segoe UI Semibold", 10),
-            )
-            btn.pack(fill=tk.X, pady=1)
-            self.nav_buttons[index] = btn
+        self.nav_items = labels
+        self._draw_sidebar_nav()
 
     def _set_sidebar_active(self, active_index: int) -> None:
-        for index, btn in self.nav_buttons.items():
-            if index == active_index:
-                btn.configure(bg=self.colors["nav_active"], fg="#FFFFFF")
-            else:
-                btn.configure(bg=self.colors["nav"], fg=self.colors["nav_muted"])
+        self.sidebar_active_index = active_index
+        self._draw_sidebar_nav()
 
     def _remember_tab(self, widget: ttk.Frame, title: str, detail: str) -> None:
         self._tab_meta[str(widget)] = {"title": title, "detail": detail}
@@ -534,6 +624,7 @@ class CommitteeApp(tk.Tk):
         ttk.Button(composer_buttons, text="Attach Folder", command=self._chat_attach_folder).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(composer_buttons, text="Attach Image", command=self._chat_attach_image).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(composer_buttons, text="Capture Camera", command=self._chat_capture_camera).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(composer_buttons, text="Live Camera", command=self._open_camera_preview).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(composer_buttons, text="Record Voice", command=self._chat_record_voice).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(composer_buttons, text="Template", command=self._chat_insert_template).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(composer_buttons, text="Clear", command=self._chat_clear).pack(side=tk.LEFT, padx=(8, 0))
@@ -562,10 +653,25 @@ class CommitteeApp(tk.Tk):
 
         self.chat_attachment_side_title_var = tk.StringVar(value="Attachments (0)")
         ttk.Label(right, textvariable=self.chat_attachment_side_title_var).pack(anchor=tk.W)
-        self.chat_attachment_list = tk.Listbox(right, width=34, height=8, exportselection=False)
-        self.chat_attachment_list.pack(fill=tk.BOTH, expand=True, pady=(6, 8))
+        self.chat_attachment_list = tk.Listbox(right, width=34, height=6, exportselection=False)
+        self.chat_attachment_list.pack(fill=tk.X, pady=(6, 8))
         self._style_listbox(self.chat_attachment_list)
         ttk.Button(right, text="Remove Selected", command=self._chat_remove_attachment).pack(fill=tk.X)
+        ttk.Label(right, text="Latest Preview").pack(anchor=tk.W, pady=(10, 2))
+        self.chat_preview_name_var = tk.StringVar(value="No image captured.")
+        self.chat_preview_frame = tk.Frame(right, bg=self.colors["surface_2"], height=210)
+        self.chat_preview_frame.pack(fill=tk.X, pady=(0, 8))
+        self.chat_preview_frame.pack_propagate(False)
+        self.chat_preview_label = tk.Label(
+            self.chat_preview_frame,
+            text=self.chat_preview_name_var.get(),
+            bg=self.colors["surface_2"],
+            fg=self.colors["muted"],
+            bd=0,
+            relief=tk.FLAT,
+            justify=tk.CENTER,
+        )
+        self.chat_preview_label.pack(fill=tk.BOTH, expand=True)
         ttk.Button(right, text="Save Chat", command=self._save_chat_session).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="New Chat", command=self._start_new_chat_session).pack(fill=tk.X, pady=(6, 0))
         self.chat_session_status_var = tk.StringVar(value=f"Session: {self.chat_session_id}")
@@ -818,6 +924,9 @@ class CommitteeApp(tk.Tk):
         self.insight_chart_canvases.append(canvas)
 
         canvas.bind("<Configure>", lambda _event: self._draw_chart_canvas(canvas))
+        canvas.bind("<Button-1>", self._on_insight_chart_click)
+        canvas.bind("<Motion>", self._on_insight_chart_motion)
+        canvas.bind("<Leave>", lambda _event: canvas.configure(cursor=""))
         return canvas
 
     def _draw_chart_canvas(self, canvas: tk.Canvas) -> None:
@@ -855,7 +964,74 @@ class CommitteeApp(tk.Tk):
                 y = base - (base - top) * item
                 points.extend([x, y])
             canvas.create_line(*points, fill="#36D28F", width=2.5, smooth=True)
+        canvas.view_more_bounds = (28, height - 36, 96, height - 12)  # type: ignore[attr-defined]
         canvas.create_text(28, height - 24, anchor=tk.W, text="View more", fill=self.colors["accent"], font=("Segoe UI Semibold", 9))
+
+    def _on_insight_chart_motion(self, event: tk.Event) -> None:
+        canvas = event.widget
+        bounds = getattr(canvas, "view_more_bounds", None)
+        if bounds is None:
+            return
+        x1, y1, x2, y2 = bounds
+        canvas.configure(cursor="hand2" if x1 <= event.x <= x2 and y1 <= event.y <= y2 else "")
+
+    def _on_insight_chart_click(self, event: tk.Event) -> None:
+        canvas = event.widget
+        bounds = getattr(canvas, "view_more_bounds", None)
+        if bounds is None:
+            return
+        x1, y1, x2, y2 = bounds
+        if x1 <= event.x <= x2 and y1 <= event.y <= y2:
+            self._show_insight_detail(str(canvas.metric))  # type: ignore[attr-defined]
+
+    def _show_insight_detail(self, metric: str) -> None:
+        data = self._insight_data(metric)
+        title = str(data["title"])
+        values = list(data["series"])
+        dates = data["dates"]
+        low = min(values) if values else 0
+        high = max(values) if values else 0
+        latest = values[-1] if values else 0
+        first = values[0] if values else 0
+        direction = "up" if latest >= first else "down"
+        detail = [
+            f"# {title}",
+            "",
+            f"- Range: `{self.insight_range}`",
+            f"- Current value: `{data['value']}`",
+            f"- Change badge: `{data['badge']}`",
+            f"- Window: `{dates[0]}` to `{dates[1]}`",
+            f"- Normalized trend: `{direction}` from {first:.2f} to {latest:.2f}",
+            f"- Min / max sample: `{low:.2f}` / `{high:.2f}`",
+            "",
+            "## Suggested Next Actions",
+        ]
+        if metric == "calls":
+            detail.extend(
+                [
+                    "- Open Evidence to inspect recent reports and raw traces.",
+                    "- Compare dry-run and live-call volume before raising concurrency.",
+                    "- Review failed or blocked tasks before adding more models.",
+                ]
+            )
+        else:
+            detail.extend(
+                [
+                    "- Open Models to check role fit and provider health.",
+                    "- Review failed outputs for prompt or routing mismatches.",
+                    "- Add representative failures to the Optimize backlog.",
+                ]
+            )
+        window = tk.Toplevel(self)
+        window.title(f"Phoenix Insight - {title}")
+        window.configure(bg=self.colors["surface"])
+        window.geometry("620x520")
+        window.minsize(480, 360)
+        body = tk.Text(window, wrap=tk.WORD, bg="#FFFFFF", fg=self.colors["text"], bd=0, padx=18, pady=16)
+        body.pack(fill=tk.BOTH, expand=True, padx=16, pady=16)
+        self._style_text(body)
+        self._replace_text(body, "\n".join(detail))
+        body.configure(state=tk.DISABLED)
 
     def _stat_card(self, parent: ttk.Frame, title: str, value_var: tk.StringVar, detail_var: tk.StringVar) -> ttk.Frame:
         frame = ttk.Frame(parent, padding=14, style="Panel.TFrame")
@@ -2127,6 +2303,7 @@ class CommitteeApp(tk.Tk):
         self.chat_session_path = None
         self.chat_attachments.clear()
         self._refresh_chat_attachments()
+        self._clear_chat_image_preview()
         self._replace_text(
             self.chat_transcript,
             "Ready.\n\nThis panel will show committee reports, dry-run prompts, and the latest feedback after you send a task.",
@@ -2182,10 +2359,61 @@ class CommitteeApp(tk.Tk):
             self.chat_models_list.selection_set(idx)
         self._update_dashboard_state()
 
+    def _set_chat_image_preview(self, path: str) -> None:
+        if Image is None or ImageTk is None or not hasattr(self, "chat_preview_label"):
+            return
+        item = Path(path)
+        if not item.exists():
+            return
+        try:
+            image = Image.open(item).convert("RGB")
+            preview_width = max(260, int(getattr(self, "chat_preview_frame", self).winfo_width() or 260))
+            preview_height = 200
+            image.thumbnail((preview_width, preview_height), self._image_resample())
+            canvas = Image.new("RGB", (preview_width, preview_height), self.colors["surface_2"])
+            canvas.paste(image, ((preview_width - image.width) // 2, (preview_height - image.height) // 2))
+            photo = ImageTk.PhotoImage(canvas)
+        except Exception as exc:
+            self.chat_preview_name_var.set(f"Preview failed: {exc}")
+            self.chat_preview_label.configure(image="", text=self.chat_preview_name_var.get())
+            return
+        self.chat_preview_label.configure(image=photo, text="")
+        self.chat_preview_label.image = photo  # type: ignore[attr-defined]
+        self.chat_preview_name_var.set(item.name)
+
+    def _clear_chat_image_preview(self) -> None:
+        if not hasattr(self, "chat_preview_label"):
+            return
+        self.chat_preview_label.image = None  # type: ignore[attr-defined]
+        self.chat_preview_name_var.set("No image captured.")
+        self.chat_preview_label.configure(image="", text=self.chat_preview_name_var.get())
+
+    def _refresh_latest_image_preview(self) -> None:
+        for path in reversed(self.chat_attachments):
+            if classify_attachment(path).kind == "image":
+                self._set_chat_image_preview(path)
+                return
+        self._clear_chat_image_preview()
+
+    def _frame_to_photo(self, frame: Any, width: int = 640, height: int = 420) -> Optional[Any]:
+        if Image is None or ImageTk is None:
+            return None
+        try:
+            import cv2  # type: ignore[import-not-found]
+        except Exception:
+            return None
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        image = Image.fromarray(rgb)
+        image.thumbnail((width, height), self._image_resample())
+        canvas = Image.new("RGB", (width, height), "#050A34")
+        canvas.paste(image, ((width - image.width) // 2, (height - image.height) // 2))
+        return ImageTk.PhotoImage(canvas)
+
     def _add_chat_attachments(self, paths: Iterable[str]) -> int:
+        path_list = list(paths)
         seen = {self._normalize_attachment_path(path).lower() for path in self.chat_attachments}
         added = 0
-        for path in paths:
+        for path in path_list:
             normalized = self._normalize_attachment_path(path)
             key = normalized.lower()
             if key in seen:
@@ -2194,8 +2422,12 @@ class CommitteeApp(tk.Tk):
             seen.add(key)
             added += 1
         self._refresh_chat_attachments()
-        if any(classify_attachment(path).kind == "image" for path in paths):
+        if any(classify_attachment(path).kind == "image" for path in path_list):
             self._select_vision_models()
+            for path in reversed(path_list):
+                if classify_attachment(path).kind == "image":
+                    self._set_chat_image_preview(path)
+                    break
         return added
 
     def _chat_attach_files(self) -> None:
@@ -2255,7 +2487,126 @@ class CommitteeApp(tk.Tk):
         path = self._capture_dir() / f"camera_{_dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
         cv2.imwrite(str(path), frame)
         self._add_chat_attachments([str(path)])
+        self._set_chat_image_preview(str(path))
         self._append_text(self.chat_transcript, f"\n\n[Camera] Captured image: {path}\n")
+
+    def _open_camera_preview(self) -> None:
+        if getattr(self, "camera_preview_window", None) is not None:
+            try:
+                self.camera_preview_window.lift()  # type: ignore[attr-defined]
+                return
+            except Exception:
+                self.camera_preview_window = None
+        try:
+            import cv2  # type: ignore[import-not-found]
+        except Exception:
+            messagebox.showerror("Camera unavailable", "Camera preview requires OpenCV. Install with: python -m pip install opencv-python")
+            return
+        capture = cv2.VideoCapture(0)
+        if not capture.isOpened():
+            capture.release()
+            messagebox.showerror("Camera unavailable", "Could not open camera 0.")
+            return
+
+        window = tk.Toplevel(self)
+        window.title("Phoenix Camera Preview")
+        window.configure(bg=self.colors["nav"])
+        window.geometry("720x560")
+        window.minsize(520, 420)
+        self.camera_preview_window = window
+        self.camera_preview_capture = capture
+        self.camera_preview_frame = None
+
+        preview = tk.Label(window, bg=self.colors["nav"], fg="#FFFFFF", text="Starting camera...")
+        preview.pack(fill=tk.BOTH, expand=True, padx=12, pady=(12, 8))
+        controls = tk.Frame(window, bg=self.colors["nav"])
+        controls.pack(fill=tk.X, padx=12, pady=(0, 12))
+        tk.Button(
+            controls,
+            text="Capture Frame",
+            command=self._capture_camera_preview_frame,
+            bg=self.colors["accent"],
+            fg="#FFFFFF",
+            bd=0,
+            padx=14,
+            pady=8,
+            font=("Segoe UI Semibold", 10),
+        ).pack(side=tk.LEFT)
+        tk.Button(
+            controls,
+            text="Stop",
+            command=self._close_camera_preview,
+            bg="#17245E",
+            fg="#CFD7FF",
+            bd=0,
+            padx=14,
+            pady=8,
+            font=("Segoe UI Semibold", 10),
+        ).pack(side=tk.LEFT, padx=(8, 0))
+
+        self.camera_preview_label = preview
+        window.protocol("WM_DELETE_WINDOW", self._close_camera_preview)
+        self._append_text(self.chat_transcript, "\n\n[Camera] Live preview opened. Camera is active until the preview window is closed.\n")
+        self._update_camera_preview()
+
+    def _update_camera_preview(self) -> None:
+        window = getattr(self, "camera_preview_window", None)
+        capture = getattr(self, "camera_preview_capture", None)
+        label = getattr(self, "camera_preview_label", None)
+        if window is None or capture is None or label is None:
+            return
+        try:
+            ok, frame = capture.read()
+        except Exception:
+            ok, frame = False, None
+        if ok:
+            self.camera_preview_frame = frame
+            photo = self._frame_to_photo(frame)
+            if photo is not None:
+                label.configure(image=photo, text="")
+                label.image = photo  # type: ignore[attr-defined]
+        else:
+            label.configure(text="Camera frame unavailable.", image="")
+        try:
+            window.after(33, self._update_camera_preview)
+        except Exception:
+            self._close_camera_preview()
+
+    def _capture_camera_preview_frame(self) -> None:
+        frame = getattr(self, "camera_preview_frame", None)
+        if frame is None:
+            messagebox.showerror("No frame", "No camera frame is available yet.")
+            return
+        try:
+            import cv2  # type: ignore[import-not-found]
+        except Exception:
+            messagebox.showerror("Camera unavailable", "OpenCV is not available.")
+            return
+        path = self._capture_dir() / f"camera_{_dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        cv2.imwrite(str(path), frame)
+        self._add_chat_attachments([str(path)])
+        self._set_chat_image_preview(str(path))
+        self._append_text(self.chat_transcript, f"\n[Camera] Captured frame from live preview: {path}\n")
+
+    def _close_camera_preview(self) -> None:
+        capture = getattr(self, "camera_preview_capture", None)
+        if capture is not None:
+            try:
+                capture.release()
+            except Exception:
+                pass
+        window = getattr(self, "camera_preview_window", None)
+        self.camera_preview_capture = None
+        self.camera_preview_window = None
+        self.camera_preview_label = None
+        self.camera_preview_frame = None
+        if window is not None:
+            try:
+                window.destroy()
+            except Exception:
+                pass
+        if hasattr(self, "chat_transcript"):
+            self._append_text(self.chat_transcript, "\n[Camera] Live preview stopped.\n")
 
     def _chat_record_voice(self) -> None:
         duration = simpledialog.askinteger("Record Voice", "Seconds to record:", minvalue=1, maxvalue=120, initialvalue=10)
@@ -2293,6 +2644,7 @@ class CommitteeApp(tk.Tk):
         for idx in reversed(sel):
             self.chat_attachments.pop(idx)
         self._refresh_chat_attachments()
+        self._refresh_latest_image_preview()
 
     def _refresh_chat_attachments(self) -> None:
         if not hasattr(self, "chat_attachment_list"):
@@ -2315,6 +2667,7 @@ class CommitteeApp(tk.Tk):
         self.chat_prompt_text.delete("1.0", tk.END)
         self.chat_attachments.clear()
         self._refresh_chat_attachments()
+        self._clear_chat_image_preview()
 
     def _run_chat_committee(self) -> None:
         self._reload_config_if_changed()
