@@ -4,6 +4,7 @@ import argparse
 import base64
 import concurrent.futures
 import datetime as _dt
+import io
 import json
 import mimetypes
 import os
@@ -330,8 +331,37 @@ def _audio_transcript_sidecar(path: Path) -> str:
 def image_data_url(path: str) -> str:
     item = Path(path).expanduser()
     mime = mimetypes.guess_type(str(item))[0] or "image/png"
-    data = base64.b64encode(item.read_bytes()).decode("ascii")
+    data = image_base64(str(item))
     return f"data:{mime};base64,{data}"
+
+
+def image_base64(path: str) -> str:
+    return base64.b64encode(Path(path).expanduser().read_bytes()).decode("ascii")
+
+
+def image_payload_base64(path: str, max_side: int = 1280, jpeg_quality: int = 90) -> str:
+    item = Path(path).expanduser()
+    try:
+        from PIL import Image
+    except Exception:
+        return image_base64(str(item))
+
+    try:
+        with Image.open(item) as image:
+            image.load()
+            if max(image.size) > max_side:
+                image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            if image.mode in ("RGBA", "LA"):
+                background = Image.new("RGB", image.size, "white")
+                background.paste(image, mask=image.getchannel("A"))
+                image = background
+            elif image.mode != "RGB":
+                image = image.convert("RGB")
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=jpeg_quality, optimize=True)
+            return base64.b64encode(buffer.getvalue()).decode("ascii")
+    except Exception:
+        return image_base64(str(item))
 
 
 class OpenAICompatibleClient:
@@ -352,10 +382,7 @@ class OpenAICompatibleClient:
                 return env_value.strip()
         return ""
 
-    def _request_json(self, path: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        if not self.base_url:
-            raise ValueError(f"Provider {self.provider_name} has no base_url.")
-        url = f"{self.base_url}/{path.lstrip('/')}"
+    def _request_json_url(self, url: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         body = None if payload is None else json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         api_key = self._api_key()
@@ -370,9 +397,25 @@ class OpenAICompatibleClient:
             raise RuntimeError(f"HTTP {exc.code} from {url}: {detail}") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
+        except OSError as exc:
+            raise RuntimeError(f"Connection failed while calling {url}: {exc}") from exc
         if not data:
             return {}
         return json.loads(data)
+
+    def _request_json(self, path: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if not self.base_url:
+            raise ValueError(f"Provider {self.provider_name} has no base_url.")
+        url = f"{self.base_url}/{path.lstrip('/')}"
+        return self._request_json_url(url, payload)
+
+    def _ollama_chat_url(self) -> str:
+        if not self.base_url:
+            raise ValueError(f"Provider {self.provider_name} has no base_url.")
+        base_url = self.base_url
+        if base_url.endswith("/v1"):
+            base_url = base_url[:-3]
+        return f"{base_url.rstrip('/')}/api/chat"
 
     def list_models(self) -> List[str]:
         data = self._request_json("/models")
@@ -412,6 +455,72 @@ class OpenAICompatibleClient:
         if isinstance(reasoning_content, str) and reasoning_content.strip():
             return reasoning_content
         return json.dumps(message, ensure_ascii=False, indent=2)
+
+    def chat_ollama_images(
+        self,
+        model: str,
+        prompt: str,
+        image_paths: List[str],
+        temperature: float = 0.2,
+        max_tokens: int = 2048,
+        extra_body: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        options: Dict[str, Any] = {"temperature": temperature, "num_predict": max_tokens}
+        payload_extra: Dict[str, Any] = {}
+        if extra_body:
+            option_keys = {
+                "mirostat",
+                "mirostat_eta",
+                "mirostat_tau",
+                "num_ctx",
+                "num_keep",
+                "repeat_last_n",
+                "repeat_penalty",
+                "seed",
+                "stop",
+                "tfs_z",
+                "top_k",
+                "top_p",
+            }
+            for key, value in extra_body.items():
+                if key == "options" and isinstance(value, dict):
+                    options.update(value)
+                elif key in option_keys:
+                    options[key] = value
+                else:
+                    payload_extra[key] = value
+        payload = {
+            "model": model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are one member of a multi-model committee. "
+                        "Stay within your assigned role and be explicit about uncertainty."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": prompt,
+                    "images": [image_payload_base64(path) for path in image_paths],
+                },
+            ],
+            "stream": False,
+            "options": options,
+        }
+        payload.update(payload_extra)
+        data = self._request_json_url(self._ollama_chat_url(), payload)
+        message = data.get("message") or {}
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content
+        thinking = message.get("thinking")
+        if isinstance(thinking, str) and thinking.strip():
+            return thinking
+        response = data.get("response")
+        if isinstance(response, str) and response.strip():
+            return response
+        return json.dumps(data, ensure_ascii=False, indent=2)
 
 
 class CommitteeRunner:
@@ -720,6 +829,27 @@ class CommitteeRunner:
         model_name = str(model_cfg.get("model") or "").lower()
         return "vision" in tags or "vl" in model_name or "vision" in model_name
 
+    def _provider_uses_ollama_native_images(self, provider_name: str) -> bool:
+        provider = self.providers.get(provider_name, {})
+        base_url = str(provider.get("base_url") or "").lower()
+        return "ollama" in provider_name.lower() or "127.0.0.1:11434" in base_url or "localhost:11434" in base_url
+
+    def _image_paths_for_invocation(self, invocation: ModelCallResult) -> List[str]:
+        if not self._model_accepts_images(invocation.alias):
+            return []
+        image_paths = list(invocation.image_paths or [])
+        max_images = int(self.settings.get("max_image_attachments") or 4)
+        return image_paths[:max_images]
+
+    def _prompt_with_image_note(self, prompt: str, image_paths: List[str]) -> str:
+        if not image_paths:
+            return prompt
+        return (
+            f"{prompt}\n\n"
+            "Visual input note: The image attachment(s) are included in this request as actual image pixels. "
+            "Analyze the visual content directly. File paths are audit metadata only."
+        )
+
     def _messages_for_invocation(self, invocation: ModelCallResult) -> List[Dict[str, Any]]:
         system_message = {
             "role": "system",
@@ -728,13 +858,12 @@ class CommitteeRunner:
                 "Stay within your assigned role and be explicit about uncertainty."
             ),
         }
-        image_paths = list(invocation.image_paths or [])
-        if not image_paths or not self._model_accepts_images(invocation.alias):
+        image_paths = self._image_paths_for_invocation(invocation)
+        if not image_paths:
             return [system_message, {"role": "user", "content": invocation.prompt}]
 
-        content: List[Dict[str, Any]] = [{"type": "text", "text": invocation.prompt}]
-        max_images = int(self.settings.get("max_image_attachments") or 4)
-        for path in image_paths[:max_images]:
+        content: List[Dict[str, Any]] = [{"type": "text", "text": self._prompt_with_image_note(invocation.prompt, image_paths)}]
+        for path in image_paths:
             try:
                 content.append({"type": "image_url", "image_url": {"url": image_data_url(path)}})
             except Exception as exc:
@@ -854,13 +983,27 @@ class CommitteeRunner:
         started = time.time()
         try:
             client = self.client_for_provider(invocation.provider)
-            output = client.chat(
-                model=invocation.model,
-                messages=self._messages_for_invocation(invocation),
-                temperature=float(model_cfg.get("temperature", 0.2)),
-                max_tokens=int(model_cfg.get("max_tokens", 2048)),
-                extra_body=self._model_extra_body(model_cfg),
-            )
+            image_paths = self._image_paths_for_invocation(invocation)
+            temperature = float(model_cfg.get("temperature", 0.2))
+            max_tokens = int(model_cfg.get("max_tokens", 2048))
+            extra_body = self._model_extra_body(model_cfg)
+            if image_paths and self._provider_uses_ollama_native_images(invocation.provider):
+                output = client.chat_ollama_images(
+                    model=invocation.model,
+                    prompt=self._prompt_with_image_note(invocation.prompt, image_paths),
+                    image_paths=image_paths,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    extra_body=extra_body,
+                )
+            else:
+                output = client.chat(
+                    model=invocation.model,
+                    messages=self._messages_for_invocation(invocation),
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    extra_body=extra_body,
+                )
             invocation.output = output.strip()
             invocation.ok = True
         except Exception as exc:

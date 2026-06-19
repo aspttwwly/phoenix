@@ -30,7 +30,7 @@ try:
         load_config,
         save_config,
     )
-    from .model_committee_patch import ControlledPatchWorkflow
+    from .model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
 except ImportError:  # pragma: no cover - supports running this file directly.
     from model_committee import (
         CommitteeRunner,
@@ -44,7 +44,7 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         load_config,
         save_config,
     )
-    from model_committee_patch import ControlledPatchWorkflow
+    from model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
 
 
 class CommitteeApp(tk.Tk):
@@ -703,9 +703,11 @@ class CommitteeApp(tk.Tk):
         self.patch_files_var = tk.StringVar()
         files_row = ttk.Frame(left, style="Panel.TFrame")
         files_row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(files_row, text="Target files").pack(side=tk.LEFT)
+        ttk.Label(files_row, text="Target files / folders").pack(side=tk.LEFT)
         ttk.Entry(files_row, textvariable=self.patch_files_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 8))
         ttk.Button(files_row, text="Files", command=self._patch_browse_files).pack(side=tk.LEFT)
+        ttk.Button(files_row, text="Folder", command=self._patch_browse_folder).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(files_row, text="Use Root", command=self._patch_use_root).pack(side=tk.LEFT, padx=(6, 0))
 
         ttk.Label(left, text="Requirement").pack(anchor=tk.W)
         self.patch_requirement_text = tk.Text(left, height=6, wrap=tk.WORD)
@@ -725,12 +727,13 @@ class CommitteeApp(tk.Tk):
         self.patch_status_var = tk.StringVar(value="Ready. No patch has been applied.")
 
         ttk.Button(right, text="1. Plan / Patch Proposal", command=self._patch_generate_proposal, style="Accent.TButton").pack(fill=tk.X, pady=(12, 0))
-        ttk.Button(right, text="2. Review Proposal", command=self._patch_review_proposal).pack(fill=tk.X, pady=(8, 0))
-        ttk.Checkbutton(right, text="3. Approve patch", variable=self.patch_approved_var).pack(anchor=tk.W, pady=(12, 0))
-        ttk.Button(right, text="4. Apply Patch", command=self._patch_apply).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="2. Check Diff", command=self._patch_check_diff).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="3. Review Proposal", command=self._patch_review_proposal).pack(fill=tk.X, pady=(8, 0))
+        ttk.Checkbutton(right, text="4. Approve patch", variable=self.patch_approved_var).pack(anchor=tk.W, pady=(12, 0))
+        ttk.Button(right, text="5. Apply Patch", command=self._patch_apply).pack(fill=tk.X, pady=(8, 0))
         ttk.Label(right, text="Verify command").pack(anchor=tk.W, pady=(14, 2))
         ttk.Entry(right, textvariable=self.patch_verify_command_var).pack(fill=tk.X)
-        ttk.Button(right, text="5. Verify", command=self._patch_verify).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="6. Verify", command=self._patch_verify).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Rollback", command=self._patch_rollback).pack(fill=tk.X, pady=(8, 0))
 
         ttk.Label(right, text="Patch Status").pack(anchor=tk.W, pady=(16, 2))
@@ -1863,6 +1866,30 @@ class CommitteeApp(tk.Tk):
     def _patch_target_files(self) -> List[str]:
         return [item.strip() for item in self.patch_files_var.get().split(";") if item.strip()]
 
+    def _patch_relative_target_files(self, files: Iterable[str]) -> List[str]:
+        return self._patch_workflow().relative_paths(files)
+
+    def _patch_context_files(self, files: Iterable[str]) -> tuple[List[str], List[str]]:
+        expanded, notes = collect_context_paths(files, max_files=self._max_context_files())
+        return expanded, notes
+
+    def _patch_allowed_target_set(self) -> set[str]:
+        return set(getattr(self, "patch_allowed_relative_paths", []) or [])
+
+    def _patch_enforce_allowed_targets(self, result: PatchApplyResult) -> PatchApplyResult:
+        allowed = self._patch_allowed_target_set()
+        if not result.ok or not allowed:
+            return result
+        touched = set(result.touched_files or [])
+        outside = sorted(touched - allowed)
+        if outside:
+            result.ok = False
+            result.message = (
+                "Patch touches files outside the selected review scope:\n"
+                + "\n".join(f"- {path}" for path in outside)
+            )
+        return result
+
     def _patch_models(self) -> List[str]:
         candidates = ["gpt_oss_20b_code_logic", "qwen35_27b_logic", "qwen36_local_reasoner"]
         return [alias for alias in candidates if alias in self.config_data.get("models", {})]
@@ -1875,7 +1902,21 @@ class CommitteeApp(tk.Tk):
     def _patch_browse_files(self) -> None:
         paths = filedialog.askopenfilenames(title="Select target files for rewrite")
         if paths:
-            self.patch_files_var.set(";".join(paths))
+            existing = self._patch_target_files()
+            merged = existing + [path for path in paths if path not in existing]
+            self.patch_files_var.set(";".join(merged))
+
+    def _patch_browse_folder(self) -> None:
+        folder = filedialog.askdirectory(title="Select a folder of scripts for rewrite")
+        if not folder:
+            return
+        existing = self._patch_target_files()
+        merged = existing + [folder] if folder not in existing else existing
+        self.patch_files_var.set(";".join(merged))
+
+    def _patch_use_root(self) -> None:
+        root = self.patch_root_var.get().strip() or str(Path.cwd())
+        self.patch_files_var.set(root)
 
     def _patch_generate_proposal(self) -> None:
         requirement = self.patch_requirement_text.get("1.0", tk.END).strip()
@@ -1886,25 +1927,46 @@ class CommitteeApp(tk.Tk):
         if not files:
             messagebox.showerror("Missing target files", "Select at least one target file.")
             return
+        try:
+            context_files, context_notes = self._patch_context_files(files)
+            relative_files = self._patch_relative_target_files(context_files)
+        except ValueError as exc:
+            messagebox.showerror("Target outside allowed root", str(exc))
+            return
+        if not context_files:
+            allowed = ", ".join(sorted(TEXT_CONTEXT_EXTENSIONS))
+            messagebox.showinfo("No supported files", f"No supported text/code files were found.\n\nSupported extensions:\n{allowed}")
+            return
         models = self._patch_models()
         if not models:
             messagebox.showerror("No patch models", "No local code/reasoning models are configured.")
             return
+        self.patch_approved_var.set(False)
+        self.patch_backup_dir_var.set("")
+        self.patch_last_touched_files = []
+        self.patch_allowed_relative_paths = list(relative_files)
+        for note in context_notes:
+            self._log(note)
         task = (
-            "You are preparing a controlled script rewrite. First explain the repair plan, then propose a unified diff.\n"
-            "Do not apply changes. Use paths relative to the allowed root when possible.\n\n"
+            "You are preparing a controlled local code rewrite. First explain the repair plan, then propose one unified diff.\n"
+            "Do not apply changes. The diff must be compatible with `git apply`, must use paths relative to the allowed root, "
+            "and must only touch the editable files listed below. Treat the files as a small codebase and look for cross-file issues.\n\n"
             f"Allowed root: {self.patch_root_var.get().strip()}\n"
+            "Editable files relative to allowed root:\n"
+            + "".join(f"- {path}\n" for path in relative_files)
+            + "\n"
             f"Requirement:\n{requirement}\n\n"
             "Return sections:\n"
-            "1. Plan\n"
-            "2. Patch Proposal as one fenced ```diff block\n"
-            "3. Risks\n"
-            "4. Verification command\n"
+            "1. Systematic findings across the selected scripts\n"
+            "2. Repair plan\n"
+            "3. Patch Proposal as one fenced ```diff block\n"
+            "4. Risks and behavior that must stay unchanged\n"
+            "5. Verification command\n"
         )
 
         def work() -> Dict[str, str]:
             runner = CommitteeRunner(self._config_with_runtime_keys(), self.config_path)
-            payload = runner.run(task=task, mode="debug", model_aliases=models, files=files, dry_run=False)
+            payload = runner.run(task=task, mode="debug", model_aliases=models, files=context_files, dry_run=False)
             report_path = Path(payload["report_path"])
             report = report_path.read_text(encoding="utf-8", errors="replace")
             return {"text": f"Report: {report_path}\n\n{report}", "report_path": str(report_path), "report": report}
@@ -1917,12 +1979,21 @@ class CommitteeApp(tk.Tk):
         diff_text = self._extract_patch_diff(result_text)
         if diff_text:
             self._replace_text(self.patch_diff_text, diff_text)
+            check_result = self._patch_enforce_allowed_targets(self._patch_workflow().check_patch(diff_text))
+            if check_result.ok:
+                self.patch_last_touched_files = list(check_result.touched_files or [])
+                check_note = "\n\n---\nDiff check: PASS. Review it before approval."
+            else:
+                self.patch_last_touched_files = []
+                check_note = "\n\n---\nDiff check: BLOCKED.\n" + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
             self._patch_set_status(
                 result_text
-                + "\n\n---\nPatch diff was extracted into the editable proposal box. Review it before approval."
+                + "\n\n---\nPatch diff was extracted into the editable proposal box."
+                + check_note
             )
         else:
             self._replace_text(self.patch_diff_text, "")
+            self.patch_last_touched_files = []
             self._patch_set_status(
                 result_text
                 + "\n\n---\nNo fenced diff block was found. Ask the models again or paste a unified diff manually."
@@ -1941,15 +2012,39 @@ class CommitteeApp(tk.Tk):
             return raw_match.group(1).strip()
         return ""
 
+    def _patch_check_diff(self) -> None:
+        diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
+        if not diff_text:
+            messagebox.showerror("Missing patch", "Paste or generate a unified diff first.")
+            return
+        result = self._patch_workflow().check_patch(diff_text)
+        result = self._patch_enforce_allowed_targets(result)
+        if result.ok:
+            self.patch_last_touched_files = list(result.touched_files or [])
+        else:
+            self.patch_approved_var.set(False)
+            self.patch_last_touched_files = []
+        self._patch_set_status(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+
     def _patch_review_proposal(self) -> None:
         diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
         if not diff_text:
             messagebox.showerror("Missing patch", "Paste or generate a patch proposal first.")
             return
+        check_result = self._patch_enforce_allowed_targets(self._patch_workflow().check_patch(diff_text))
+        if not check_result.ok:
+            self.patch_approved_var.set(False)
+            self.patch_last_touched_files = []
+            self._patch_set_status("Review blocked because diff check failed:\n" + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2))
+            return
+        self.patch_last_touched_files = list(check_result.touched_files or [])
         task = (
             "Review this patch proposal for safety, path risk, regression risk, and missing verification. "
             "Do not apply it. Give a concise approve/block recommendation.\n\n"
             f"Allowed root: {self.patch_root_var.get().strip()}\n\n"
+            "Touched files:\n"
+            + "".join(f"- {path}\n" for path in self.patch_last_touched_files)
+            + "\n"
             f"Patch proposal:\n```diff\n{diff_text}\n```"
         )
 
@@ -1971,16 +2066,27 @@ class CommitteeApp(tk.Tk):
             messagebox.showerror("Approval required", "Check `Approve patch` before applying.")
             return
         workflow = self._patch_workflow()
+        check_result = self._patch_enforce_allowed_targets(workflow.check_patch(diff_text))
+        if not check_result.ok:
+            self.patch_approved_var.set(False)
+            self._patch_set_status("Apply blocked because diff check failed:\n" + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2))
+            return
         result = workflow.apply_patch(diff_text, approved=True)
         if result.ok:
             self.patch_backup_dir_var.set(result.backup_dir)
             self.patch_last_touched_files = list(result.touched_files or [])
+            self.patch_approved_var.set(False)
         self._patch_set_status(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         self._update_dashboard_state()
 
     def _patch_verify(self) -> None:
         workflow = self._patch_workflow()
         touched = getattr(self, "patch_last_touched_files", [])
+        if not touched:
+            diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
+            if diff_text:
+                check_result = workflow.check_patch(diff_text)
+                touched = list(check_result.touched_files or [])
         result = workflow.verify(touched, self.patch_verify_command_var.get().strip())
         self._patch_set_status(json.dumps(result, ensure_ascii=False, indent=2))
 

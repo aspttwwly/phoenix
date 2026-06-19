@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,9 +28,38 @@ class PatchApplyResult:
 
 
 class ControlledPatchWorkflow:
+    blocked_top_level_paths = {
+        ".git",
+        ".model_committee_backups",
+        "__pycache__",
+        "captures",
+        "chat_sessions",
+        "patch_sessions",
+        "runs",
+    }
+
     def __init__(self, workspace_root: str | Path) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.backup_root = self.workspace_root / ".model_committee_backups"
+
+    def relative_path(self, path: str | Path) -> str:
+        item = Path(path).expanduser()
+        if not item.is_absolute():
+            item = self.workspace_root / item
+        item = item.resolve()
+        try:
+            rel = item.relative_to(self.workspace_root)
+        except ValueError as exc:
+            raise ValueError(f"Target is outside allowed root: {item}") from exc
+        return rel.as_posix()
+
+    def relative_paths(self, paths: Iterable[str | Path]) -> List[str]:
+        clean: List[str] = []
+        for path in paths:
+            rel = self.relative_path(path)
+            if rel not in clean:
+                clean.append(rel)
+        return clean
 
     def extract_patch_paths(self, patch_text: str) -> List[str]:
         paths: List[str] = []
@@ -58,12 +88,40 @@ class ControlledPatchWorkflow:
         if not paths:
             return False, [], "No file paths found in patch."
         for rel in paths:
+            if Path(rel).is_absolute() or re.match(r"^[A-Za-z]:", rel):
+                return False, paths, f"Patch must use paths relative to allowed root, not absolute path: {rel}"
+            parts = Path(rel).parts
+            if parts and parts[0] in self.blocked_top_level_paths:
+                return False, paths, f"Patch cannot modify managed/system directory: {parts[0]}"
             target = (self.workspace_root / rel).resolve()
             try:
                 target.relative_to(self.workspace_root)
             except ValueError:
                 return False, paths, f"Patch path escapes allowed root: {rel}"
         return True, paths, "Patch paths are inside allowed root."
+
+    def check_patch(self, patch_text: str) -> PatchApplyResult:
+        ok, paths, message = self.validate_patch_paths(patch_text)
+        if not ok:
+            return PatchApplyResult(False, message, touched_files=paths)
+        with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False, encoding="utf-8") as handle:
+            handle.write(patch_text)
+            patch_path = handle.name
+        try:
+            check = subprocess.run(
+                ["git", "apply", "--check", patch_path],
+                cwd=str(self.workspace_root),
+                text=True,
+                capture_output=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return PatchApplyResult(False, f"Patch check could not run: {exc}", touched_files=paths)
+        finally:
+            Path(patch_path).unlink(missing_ok=True)
+        if check.returncode != 0:
+            return PatchApplyResult(False, f"Patch check failed:\n{check.stderr or check.stdout}", touched_files=paths)
+        return PatchApplyResult(True, "Patch check passed.", touched_files=paths)
 
     def create_backup(self, relative_paths: Iterable[str]) -> str:
         stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -91,23 +149,15 @@ class ControlledPatchWorkflow:
     def apply_patch(self, patch_text: str, approved: bool) -> PatchApplyResult:
         if not approved:
             return PatchApplyResult(False, "Patch is not approved.")
-        ok, paths, message = self.validate_patch_paths(patch_text)
-        if not ok:
-            return PatchApplyResult(False, message, touched_files=paths)
+        check_result = self.check_patch(patch_text)
+        if not check_result.ok:
+            return check_result
+        paths = list(check_result.touched_files or [])
         backup_dir = self.create_backup(paths)
         with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False, encoding="utf-8") as handle:
             handle.write(patch_text)
             patch_path = handle.name
         try:
-            check = subprocess.run(
-                ["git", "apply", "--check", patch_path],
-                cwd=str(self.workspace_root),
-                text=True,
-                capture_output=True,
-                timeout=60,
-            )
-            if check.returncode != 0:
-                return PatchApplyResult(False, f"Patch check failed:\n{check.stderr or check.stdout}", backup_dir, paths)
             apply = subprocess.run(
                 ["git", "apply", patch_path],
                 cwd=str(self.workspace_root),
@@ -118,6 +168,8 @@ class ControlledPatchWorkflow:
             if apply.returncode != 0:
                 return PatchApplyResult(False, f"Patch apply failed:\n{apply.stderr or apply.stdout}", backup_dir, paths)
             return PatchApplyResult(True, "Patch applied.", backup_dir, paths)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return PatchApplyResult(False, f"Patch apply could not run: {exc}", backup_dir, paths)
         finally:
             Path(patch_path).unlink(missing_ok=True)
 

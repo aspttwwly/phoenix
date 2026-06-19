@@ -33,8 +33,24 @@ python model_committee_gui.py
 
 - Patch Lab only applies a unified diff after explicit approval.
 - Patch application is restricted to the selected allowed root.
+- Patch paths must be relative to the allowed root and pass `git apply --check`.
+- Managed folders such as `.git`, `runs/`, `captures/`, `chat_sessions/`, and `.model_committee_backups/` are blocked from patch edits.
 - A backup is created before patch application and can be rolled back.
 - Camera capture and voice recording are started only by explicit button clicks; they do not run in the background.
+
+## Controlled Code Rewrite Flow
+
+1. Open `Patch Lab`.
+2. Set `Allowed root` to the code directory Phoenix may modify.
+3. Select one or more `Target files / folders`, or click `Use Root` to review the whole allowed root.
+4. Describe the bug, change request, or codebase review objective in `Requirement`.
+5. Click `Plan / Patch Proposal`.
+6. Click `Check Diff`, then `Review Proposal`.
+7. Approve only after reading the diff and review.
+8. Click `Apply Patch`, then `Verify`.
+9. Use `Rollback` if the result is not acceptable.
+
+Folder targets are expanded into supported text/code files using the current Settings context budget. A generated patch is only accepted when every touched file is inside the selected editable file set.
 
 ## API Keys
 
