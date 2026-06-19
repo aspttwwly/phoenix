@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import math
+import re
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 try:
@@ -18,23 +20,31 @@ except Exception:  # pragma: no cover - optional visual enhancement.
 try:
     from .model_committee import (
         CommitteeRunner,
+        AUDIO_CONTEXT_EXTENSIONS,
+        IMAGE_CONTEXT_EXTENSIONS,
         MODES,
         TEXT_CONTEXT_EXTENSIONS,
+        classify_attachment,
         collect_context_paths,
         default_config_path,
         load_config,
         save_config,
     )
+    from .model_committee_patch import ControlledPatchWorkflow
 except ImportError:  # pragma: no cover - supports running this file directly.
     from model_committee import (
         CommitteeRunner,
+        AUDIO_CONTEXT_EXTENSIONS,
+        IMAGE_CONTEXT_EXTENSIONS,
         MODES,
         TEXT_CONTEXT_EXTENSIONS,
+        classify_attachment,
         collect_context_paths,
         default_config_path,
         load_config,
         save_config,
     )
+    from model_committee_patch import ControlledPatchWorkflow
 
 
 class CommitteeApp(tk.Tk):
@@ -51,6 +61,8 @@ class CommitteeApp(tk.Tk):
         self.provider_model_cache: Dict[str, List[str]] = {}
         self.latest_report_path: Optional[Path] = None
         self.chat_attachments: List[str] = []
+        self.chat_session_id = _dt.datetime.now().strftime("chat_%Y%m%d_%H%M%S")
+        self.chat_session_path: Optional[Path] = None
         self._ambient_tick = 0
         self._tab_animation_token = 0
         self._tab_meta: Dict[str, Dict[str, str]] = {}
@@ -200,6 +212,7 @@ class CommitteeApp(tk.Tk):
 
         self._build_command_tab()
         self._build_chat_tab()
+        self._build_patch_tab()
         self._build_actions_tab()
         self._build_trace_tab()
         self._build_lab_tab()
@@ -272,15 +285,16 @@ class CommitteeApp(tk.Tk):
         labels = [
             ("Home", 0),
             ("Command Chat", 1),
-            ("Actions", 2),
-            ("Evidence", 3),
-            ("Optimize", 4),
-            ("Providers", 5),
-            ("Models", 6),
-            ("Roles", 7),
-            ("Run Task", 8),
-            ("Settings", 9),
-            ("Log", 10),
+            ("Patch Lab", 2),
+            ("Actions", 3),
+            ("Evidence", 4),
+            ("Optimize", 5),
+            ("Providers", 6),
+            ("Models", 7),
+            ("Roles", 8),
+            ("Run Task", 9),
+            ("Settings", 10),
+            ("Log", 11),
         ]
         self.nav_buttons.clear()
         for child in self.sidebar_nav_frame.winfo_children():
@@ -518,6 +532,9 @@ class CommitteeApp(tk.Tk):
         composer_buttons.pack(fill=tk.X)
         ttk.Button(composer_buttons, text="Attach Files", command=self._chat_attach_files).pack(side=tk.LEFT)
         ttk.Button(composer_buttons, text="Attach Folder", command=self._chat_attach_folder).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(composer_buttons, text="Attach Image", command=self._chat_attach_image).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(composer_buttons, text="Capture Camera", command=self._chat_capture_camera).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(composer_buttons, text="Record Voice", command=self._chat_record_voice).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(composer_buttons, text="Template", command=self._chat_insert_template).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(composer_buttons, text="Clear", command=self._chat_clear).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(composer_buttons, text="Send To Committee", command=self._run_chat_committee, style="Accent.TButton").pack(side=tk.RIGHT)
@@ -549,6 +566,72 @@ class CommitteeApp(tk.Tk):
         self.chat_attachment_list.pack(fill=tk.BOTH, expand=True, pady=(6, 8))
         self._style_listbox(self.chat_attachment_list)
         ttk.Button(right, text="Remove Selected", command=self._chat_remove_attachment).pack(fill=tk.X)
+        ttk.Button(right, text="Save Chat", command=self._save_chat_session).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="New Chat", command=self._start_new_chat_session).pack(fill=tk.X, pady=(6, 0))
+        self.chat_session_status_var = tk.StringVar(value=f"Session: {self.chat_session_id}")
+        ttk.Label(right, textvariable=self.chat_session_status_var, style="Muted.TLabel").pack(anchor=tk.W, pady=(8, 0))
+
+    def _build_patch_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="Patch Lab")
+        self._remember_tab(tab, "Patch Lab", "Controlled script rewrite workflow: plan, propose, review, approve, apply, verify, rollback.")
+
+        shell = ttk.Frame(tab, style="Surface.TFrame")
+        shell.pack(fill=tk.BOTH, expand=True)
+
+        left = ttk.Frame(shell, padding=16, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        right = ttk.Frame(shell, padding=16, style="Panel.TFrame")
+        right.pack(side=tk.LEFT, fill=tk.Y, padx=(14, 0))
+
+        ttk.Label(left, text="Script Rewrite", style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Label(left, text="Plan -> Patch Proposal -> Review -> Approve -> Apply -> Verify -> Rollback", style="Muted.TLabel").pack(anchor=tk.W, pady=(2, 10))
+
+        self.patch_root_var = tk.StringVar(value=str(Path.cwd()))
+        root_row = ttk.Frame(left, style="Panel.TFrame")
+        root_row.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(root_row, text="Allowed root").pack(side=tk.LEFT)
+        ttk.Entry(root_row, textvariable=self.patch_root_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 8))
+        ttk.Button(root_row, text="Browse", command=self._patch_browse_root).pack(side=tk.LEFT)
+
+        self.patch_files_var = tk.StringVar()
+        files_row = ttk.Frame(left, style="Panel.TFrame")
+        files_row.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(files_row, text="Target files").pack(side=tk.LEFT)
+        ttk.Entry(files_row, textvariable=self.patch_files_var).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 8))
+        ttk.Button(files_row, text="Files", command=self._patch_browse_files).pack(side=tk.LEFT)
+
+        ttk.Label(left, text="Requirement").pack(anchor=tk.W)
+        self.patch_requirement_text = tk.Text(left, height=6, wrap=tk.WORD)
+        self.patch_requirement_text.pack(fill=tk.X, pady=(4, 8))
+        self._style_text(self.patch_requirement_text)
+        self.patch_requirement_text.insert("1.0", "描述要修复的 bug、要实现的需求，以及必须保护的行为。")
+
+        ttk.Label(left, text="Patch Proposal / Editable Diff").pack(anchor=tk.W)
+        self.patch_diff_text = tk.Text(left, height=18, wrap=tk.NONE)
+        self.patch_diff_text.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        self._style_text(self.patch_diff_text)
+
+        ttk.Label(right, text="Controls", style="Section.TLabel").pack(anchor=tk.W)
+        self.patch_approved_var = tk.BooleanVar(value=False)
+        self.patch_backup_dir_var = tk.StringVar(value="")
+        self.patch_verify_command_var = tk.StringVar(value="")
+        self.patch_status_var = tk.StringVar(value="Ready. No patch has been applied.")
+
+        ttk.Button(right, text="1. Plan / Patch Proposal", command=self._patch_generate_proposal, style="Accent.TButton").pack(fill=tk.X, pady=(12, 0))
+        ttk.Button(right, text="2. Review Proposal", command=self._patch_review_proposal).pack(fill=tk.X, pady=(8, 0))
+        ttk.Checkbutton(right, text="3. Approve patch", variable=self.patch_approved_var).pack(anchor=tk.W, pady=(12, 0))
+        ttk.Button(right, text="4. Apply Patch", command=self._patch_apply).pack(fill=tk.X, pady=(8, 0))
+        ttk.Label(right, text="Verify command").pack(anchor=tk.W, pady=(14, 2))
+        ttk.Entry(right, textvariable=self.patch_verify_command_var).pack(fill=tk.X)
+        ttk.Button(right, text="5. Verify", command=self._patch_verify).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Rollback", command=self._patch_rollback).pack(fill=tk.X, pady=(8, 0))
+
+        ttk.Label(right, text="Patch Status").pack(anchor=tk.W, pady=(16, 2))
+        self.patch_status_text = tk.Text(right, width=42, height=18, wrap=tk.WORD)
+        self.patch_status_text.pack(fill=tk.BOTH, expand=True)
+        self._style_text(self.patch_status_text)
+        self._replace_text(self.patch_status_text, self.patch_status_var.get())
 
     def _build_actions_tab(self) -> None:
         tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
@@ -1591,6 +1674,150 @@ class CommitteeApp(tk.Tk):
             f"max_workers={max_workers}"
         )
 
+    def _patch_workflow(self) -> ControlledPatchWorkflow:
+        return ControlledPatchWorkflow(self.patch_root_var.get().strip() or Path.cwd())
+
+    def _patch_set_status(self, text: str) -> None:
+        stamp = _dt.datetime.now().strftime("%H:%M:%S")
+        message = f"[{stamp}] {text}"
+        if hasattr(self, "patch_status_text"):
+            self._replace_text(self.patch_status_text, message)
+        self._log(message)
+
+    def _patch_target_files(self) -> List[str]:
+        return [item.strip() for item in self.patch_files_var.get().split(";") if item.strip()]
+
+    def _patch_models(self) -> List[str]:
+        candidates = ["gpt_oss_20b_code_logic", "qwen35_27b_logic", "qwen36_local_reasoner"]
+        return [alias for alias in candidates if alias in self.config_data.get("models", {})]
+
+    def _patch_browse_root(self) -> None:
+        path = filedialog.askdirectory(title="Select allowed patch root")
+        if path:
+            self.patch_root_var.set(path)
+
+    def _patch_browse_files(self) -> None:
+        paths = filedialog.askopenfilenames(title="Select target files for rewrite")
+        if paths:
+            self.patch_files_var.set(";".join(paths))
+
+    def _patch_generate_proposal(self) -> None:
+        requirement = self.patch_requirement_text.get("1.0", tk.END).strip()
+        files = self._patch_target_files()
+        if not requirement:
+            messagebox.showerror("Missing requirement", "Describe the bug or change request first.")
+            return
+        if not files:
+            messagebox.showerror("Missing target files", "Select at least one target file.")
+            return
+        models = self._patch_models()
+        if not models:
+            messagebox.showerror("No patch models", "No local code/reasoning models are configured.")
+            return
+        task = (
+            "You are preparing a controlled script rewrite. First explain the repair plan, then propose a unified diff.\n"
+            "Do not apply changes. Use paths relative to the allowed root when possible.\n\n"
+            f"Allowed root: {self.patch_root_var.get().strip()}\n"
+            f"Requirement:\n{requirement}\n\n"
+            "Return sections:\n"
+            "1. Plan\n"
+            "2. Patch Proposal as one fenced ```diff block\n"
+            "3. Risks\n"
+            "4. Verification command\n"
+        )
+
+        def work() -> Dict[str, str]:
+            runner = CommitteeRunner(self._config_with_runtime_keys(), self.config_path)
+            payload = runner.run(task=task, mode="debug", model_aliases=models, files=files, dry_run=False)
+            report_path = Path(payload["report_path"])
+            report = report_path.read_text(encoding="utf-8", errors="replace")
+            return {"text": f"Report: {report_path}\n\n{report}", "report_path": str(report_path), "report": report}
+
+        self._patch_set_status(f"Generating patch proposal with models: {', '.join(models)}")
+        self._run_background("Patch proposal", work, target_text=self.patch_status_text, on_finish=self._after_patch_proposal)
+
+    def _after_patch_proposal(self, result: Any) -> None:
+        result_text = self._format_background_result(result)
+        diff_text = self._extract_patch_diff(result_text)
+        if diff_text:
+            self._replace_text(self.patch_diff_text, diff_text)
+            self._patch_set_status(
+                result_text
+                + "\n\n---\nPatch diff was extracted into the editable proposal box. Review it before approval."
+            )
+        else:
+            self._replace_text(self.patch_diff_text, "")
+            self._patch_set_status(
+                result_text
+                + "\n\n---\nNo fenced diff block was found. Ask the models again or paste a unified diff manually."
+            )
+
+    def _extract_patch_diff(self, text: str) -> str:
+        for pattern in (
+            r"```(?:diff|patch)\s*\n(.*?)```",
+            r"```(?:udiff|unified diff)\s*\n(.*?)```",
+        ):
+            match = re.search(pattern, text, flags=re.IGNORECASE | re.DOTALL)
+            if match:
+                return match.group(1).strip()
+        raw_match = re.search(r"(?ms)^(diff --git .+)$", text)
+        if raw_match:
+            return raw_match.group(1).strip()
+        return ""
+
+    def _patch_review_proposal(self) -> None:
+        diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
+        if not diff_text:
+            messagebox.showerror("Missing patch", "Paste or generate a patch proposal first.")
+            return
+        task = (
+            "Review this patch proposal for safety, path risk, regression risk, and missing verification. "
+            "Do not apply it. Give a concise approve/block recommendation.\n\n"
+            f"Allowed root: {self.patch_root_var.get().strip()}\n\n"
+            f"Patch proposal:\n```diff\n{diff_text}\n```"
+        )
+
+        def work() -> Dict[str, str]:
+            runner = CommitteeRunner(self._config_with_runtime_keys(), self.config_path)
+            payload = runner.run(task=task, mode="review", model_aliases=self._patch_models() or None, dry_run=False)
+            report_path = Path(payload["report_path"])
+            report = report_path.read_text(encoding="utf-8", errors="replace")
+            return {"text": f"Report: {report_path}\n\n{report}"}
+
+        self._run_background("Patch review", work, target_text=self.patch_status_text)
+
+    def _patch_apply(self) -> None:
+        diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
+        if not diff_text:
+            messagebox.showerror("Missing patch", "Paste a unified diff before applying.")
+            return
+        if not self.patch_approved_var.get():
+            messagebox.showerror("Approval required", "Check `Approve patch` before applying.")
+            return
+        workflow = self._patch_workflow()
+        result = workflow.apply_patch(diff_text, approved=True)
+        if result.ok:
+            self.patch_backup_dir_var.set(result.backup_dir)
+            self.patch_last_touched_files = list(result.touched_files or [])
+        self._patch_set_status(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        self._update_dashboard_state()
+
+    def _patch_verify(self) -> None:
+        workflow = self._patch_workflow()
+        touched = getattr(self, "patch_last_touched_files", [])
+        result = workflow.verify(touched, self.patch_verify_command_var.get().strip())
+        self._patch_set_status(json.dumps(result, ensure_ascii=False, indent=2))
+
+    def _patch_rollback(self) -> None:
+        backup_dir = self.patch_backup_dir_var.get().strip()
+        if not backup_dir:
+            messagebox.showerror("Missing backup", "No backup directory recorded for rollback.")
+            return
+        if not messagebox.askyesno("Rollback patch", "Restore files from the last patch backup?"):
+            return
+        result = self._patch_workflow().rollback(backup_dir)
+        self._patch_set_status(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+
     def _new_provider(self) -> None:
         self.provider_id_var.set("new_provider")
         self.provider_type_var.set("openai_compatible")
@@ -1830,6 +2057,86 @@ class CommitteeApp(tk.Tk):
             "期望输出：关键判断、主要风险、证据依据、下一步行动。"
         )
 
+    def _chat_sessions_dir(self) -> Path:
+        path = self.config_path.parent / "chat_sessions"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def _current_chat_session_dir(self) -> Path:
+        if self.chat_session_path is None:
+            self.chat_session_path = self._chat_sessions_dir() / self.chat_session_id
+        self.chat_session_path.mkdir(parents=True, exist_ok=True)
+        return self.chat_session_path
+
+    def _chat_transcript_value(self) -> str:
+        if not hasattr(self, "chat_transcript"):
+            return ""
+        return self.chat_transcript.get("1.0", "end-1c").strip()
+
+    def _write_chat_transcript(self) -> Path:
+        session_dir = self._current_chat_session_dir()
+        path = session_dir / "transcript.md"
+        now = _dt.datetime.now().isoformat(timespec="seconds")
+        content = self._chat_transcript_value()
+        header = [
+            "# Command Chat Session",
+            "",
+            f"- Session: `{self.chat_session_id}`",
+            f"- Saved at: `{now}`",
+            f"- Config: `{self.config_path}`",
+            "",
+            "## Transcript",
+            "",
+        ]
+        path.write_text("\n".join(header) + content + "\n", encoding="utf-8")
+        if hasattr(self, "chat_session_status_var"):
+            self.chat_session_status_var.set(f"Saved: {path}")
+        return path
+
+    def _save_chat_event(self, event_type: str, payload: Dict[str, Any]) -> None:
+        session_dir = self._current_chat_session_dir()
+        event = {
+            "timestamp": _dt.datetime.now().isoformat(timespec="seconds"),
+            "event": event_type,
+            **payload,
+        }
+        with (session_dir / "events.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+        self._write_chat_transcript()
+
+    def _save_chat_session(self, show_message: bool = True) -> None:
+        path = self._write_chat_transcript()
+        summary = {
+            "session_id": self.chat_session_id,
+            "saved_at": _dt.datetime.now().isoformat(timespec="seconds"),
+            "config_path": str(self.config_path),
+            "current_attachments": list(self.chat_attachments),
+            "selected_models": [self.chat_models_list.get(i) for i in self.chat_models_list.curselection()]
+            if hasattr(self, "chat_models_list")
+            else [],
+        }
+        (path.parent / "session.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._log(f"Saved chat session: {path}")
+        if show_message:
+            messagebox.showinfo("Chat saved", f"Saved chat transcript:\n{path}")
+
+    def _start_new_chat_session(self) -> None:
+        if self._chat_transcript_value():
+            self._save_chat_session(show_message=False)
+        self.chat_session_id = _dt.datetime.now().strftime("chat_%Y%m%d_%H%M%S")
+        self.chat_session_path = None
+        self.chat_attachments.clear()
+        self._refresh_chat_attachments()
+        self._replace_text(
+            self.chat_transcript,
+            "Ready.\n\nThis panel will show committee reports, dry-run prompts, and the latest feedback after you send a task.",
+        )
+        self.chat_prompt_text.delete("1.0", tk.END)
+        self.chat_prompt_text.insert("1.0", self._default_chat_template())
+        if hasattr(self, "chat_session_status_var"):
+            self.chat_session_status_var.set(f"Session: {self.chat_session_id}")
+        self._log(f"Started new chat session: {self.chat_session_id}")
+
     def _chat_insert_template(self) -> None:
         self.chat_prompt_text.delete("1.0", tk.END)
         self.chat_prompt_text.insert("1.0", self._default_chat_template())
@@ -1846,6 +2153,7 @@ class CommitteeApp(tk.Tk):
 
     def _attachment_display(self, index: int, path: str) -> str:
         item = Path(path)
+        kind = classify_attachment(path).kind
         try:
             size = item.stat().st_size
             if size >= 1024 * 1024:
@@ -1856,7 +2164,23 @@ class CommitteeApp(tk.Tk):
                 size_text = f"{size} B"
         except Exception:
             size_text = "unknown"
-        return f"{index + 1:02d}. {item.name}  |  {size_text}  |  {item.parent}"
+        return f"{index + 1:02d}. [{kind}] {item.name}  |  {size_text}  |  {item.parent}"
+
+    def _select_vision_models(self) -> None:
+        if not hasattr(self, "chat_models_list"):
+            return
+        selected = set(self.chat_models_list.curselection())
+        for idx in range(self.chat_models_list.size()):
+            alias = self.chat_models_list.get(idx)
+            model = self.config_data.get("models", {}).get(alias, {})
+            tags = {str(item).lower() for item in model.get("tags", [])}
+            model_id = str(model.get("model") or "").lower()
+            if "vision" in tags or "vl" in model_id:
+                selected.add(idx)
+        self.chat_models_list.selection_clear(0, tk.END)
+        for idx in sorted(selected):
+            self.chat_models_list.selection_set(idx)
+        self._update_dashboard_state()
 
     def _add_chat_attachments(self, paths: Iterable[str]) -> int:
         seen = {self._normalize_attachment_path(path).lower() for path in self.chat_attachments}
@@ -1870,6 +2194,8 @@ class CommitteeApp(tk.Tk):
             seen.add(key)
             added += 1
         self._refresh_chat_attachments()
+        if any(classify_attachment(path).kind == "image" for path in paths):
+            self._select_vision_models()
         return added
 
     def _chat_attach_files(self) -> None:
@@ -1895,6 +2221,68 @@ class CommitteeApp(tk.Tk):
             self.chat_transcript,
             f"\n\n[Attachments] Added {added} file(s) from folder: {folder}\n",
         )
+
+    def _chat_attach_image(self) -> None:
+        patterns = " ".join(f"*{ext}" for ext in sorted(IMAGE_CONTEXT_EXTENSIONS))
+        paths = filedialog.askopenfilenames(
+            title="Attach image files",
+            filetypes=[("Image files", patterns), ("All files", "*.*")],
+        )
+        if not paths:
+            return
+        added = self._add_chat_attachments(paths)
+        self._append_text(self.chat_transcript, f"\n\n[Images] Attached {added} image file(s). Vision models were selected automatically.\n")
+
+    def _capture_dir(self) -> Path:
+        path = self.config_path.parent / "captures"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def _chat_capture_camera(self) -> None:
+        try:
+            import cv2  # type: ignore[import-not-found]
+        except Exception:
+            messagebox.showerror("Camera unavailable", "Camera capture requires OpenCV. Install with: python -m pip install opencv-python")
+            return
+        capture = cv2.VideoCapture(0)
+        try:
+            ok, frame = capture.read()
+        finally:
+            capture.release()
+        if not ok:
+            messagebox.showerror("Camera unavailable", "Could not read from camera 0.")
+            return
+        path = self._capture_dir() / f"camera_{_dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        cv2.imwrite(str(path), frame)
+        self._add_chat_attachments([str(path)])
+        self._append_text(self.chat_transcript, f"\n\n[Camera] Captured image: {path}\n")
+
+    def _chat_record_voice(self) -> None:
+        duration = simpledialog.askinteger("Record Voice", "Seconds to record:", minvalue=1, maxvalue=120, initialvalue=10)
+        if not duration:
+            return
+        try:
+            import sounddevice as sd  # type: ignore[import-not-found]
+            import wave
+        except Exception:
+            messagebox.showerror("Voice recording unavailable", "Voice recording requires sounddevice. Install with: python -m pip install sounddevice")
+            return
+        sample_rate = 16000
+        self._append_text(self.chat_transcript, f"\n\n[Voice] Recording {duration} second(s)...\n")
+        try:
+            recording = sd.rec(int(duration * sample_rate), samplerate=sample_rate, channels=1, dtype="int16")
+            sd.wait()
+        except Exception as exc:
+            messagebox.showerror("Voice recording failed", str(exc))
+            return
+        path = self._capture_dir() / f"voice_{_dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.wav"
+        with wave.open(str(path), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(sample_rate)
+            handle.writeframes(recording.tobytes())
+        self._add_chat_attachments([str(path)])
+        self._append_text(self.chat_transcript, f"[Voice] Saved audio attachment: {path}\n")
 
     def _chat_remove_attachment(self) -> None:
         sel = list(self.chat_attachment_inline_list.curselection()) if hasattr(self, "chat_attachment_inline_list") else []
@@ -1939,6 +2327,16 @@ class CommitteeApp(tk.Tk):
         mode = self.chat_mode_var.get()
         dry_run = self.chat_dry_run_var.get()
         attached_names = ", ".join(Path(item).name for item in files) or "none"
+        self._save_chat_event(
+            "submit",
+            {
+                "task": task,
+                "mode": mode,
+                "dry_run": dry_run,
+                "models": models,
+                "attachments": files,
+            },
+        )
         self._append_text(
             self.chat_transcript,
             f"\n\n> Task submitted ({mode}, dry_run={dry_run}, attachments={attached_names})\n{task}\n",
@@ -1948,6 +2346,7 @@ class CommitteeApp(tk.Tk):
                 self.chat_transcript,
                 "\n[Dry run] This will generate prompts only. No model will be called until you uncheck `Dry run first`.\n",
             )
+        self._write_chat_transcript()
 
         def work() -> Dict[str, str]:
             runner = CommitteeRunner(self._config_with_runtime_keys(), self.config_path)
@@ -1963,14 +2362,29 @@ class CommitteeApp(tk.Tk):
             return {
                 "report_path": str(report_path),
                 "report": report,
-                "text": f"Report: {report_path}\n\n{report}",
+                "text": f"\n\n---\n\nReport: {report_path}\n\n{report}",
             }
 
-        self._run_background("Command chat committee run", work, target_text=self.chat_transcript, on_finish=self._after_chat_run)
+        self._run_background(
+            "Command chat committee run",
+            work,
+            target_text=self.chat_transcript,
+            append_target=True,
+            on_finish=self._after_chat_run,
+        )
 
     def _after_chat_run(self, result: Any) -> None:
         if isinstance(result, dict) and result.get("report_path"):
             self._show_report(Path(result["report_path"]), result.get("report", ""))
+            self._save_chat_event(
+                "result",
+                {
+                    "report_path": result.get("report_path", ""),
+                    "ok": True,
+                },
+            )
+        else:
+            self._save_chat_event("result", {"ok": False, "result": self._format_background_result(result)})
         self._update_dashboard_state()
         self._refresh_action_queue()
 
@@ -2124,6 +2538,7 @@ class CommitteeApp(tk.Tk):
         label: str,
         func: Callable[[], Any],
         target_text: Optional[tk.Text] = None,
+        append_target: bool = False,
         on_finish: Optional[Callable[[Any], None]] = None,
     ) -> None:
         self._log(f"{label}...")
@@ -2133,7 +2548,7 @@ class CommitteeApp(tk.Tk):
                 result = func()
             except Exception as exc:
                 result = f"ERROR: {exc}"
-            self.after(0, lambda: self._finish_background(label, result, target_text, on_finish))
+            self.after(0, lambda: self._finish_background(label, result, target_text, append_target, on_finish))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2151,13 +2566,18 @@ class CommitteeApp(tk.Tk):
         label: str,
         result: Any,
         target_text: Optional[tk.Text],
+        append_target: bool,
         on_finish: Optional[Callable[[Any], None]],
     ) -> None:
         result_text = self._format_background_result(result)
         self._log(f"{label} finished.\n{result_text}")
         if target_text is not None:
-            target_text.delete("1.0", tk.END)
-            target_text.insert("1.0", result_text)
+            if append_target:
+                target_text.insert(tk.END, result_text)
+                target_text.see(tk.END)
+            else:
+                target_text.delete("1.0", tk.END)
+                target_text.insert("1.0", result_text)
         elif result_text:
             messagebox.showinfo(label, result_text[:4000])
         if on_finish is not None:

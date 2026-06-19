@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+
+@dataclass
+class PatchApplyResult:
+    ok: bool
+    message: str
+    backup_dir: str = ""
+    touched_files: Optional[List[str]] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "message": self.message,
+            "backup_dir": self.backup_dir,
+            "touched_files": list(self.touched_files or []),
+        }
+
+
+class ControlledPatchWorkflow:
+    def __init__(self, workspace_root: str | Path) -> None:
+        self.workspace_root = Path(workspace_root).resolve()
+        self.backup_root = self.workspace_root / ".model_committee_backups"
+
+    def extract_patch_paths(self, patch_text: str) -> List[str]:
+        paths: List[str] = []
+        for raw in patch_text.splitlines():
+            line = raw.strip()
+            if line.startswith("diff --git "):
+                parts = line.split()
+                if len(parts) >= 4:
+                    paths.extend([parts[2], parts[3]])
+            elif line.startswith("--- ") or line.startswith("+++ "):
+                value = line[4:].strip().split("\t", 1)[0]
+                paths.append(value)
+        clean: List[str] = []
+        for value in paths:
+            if not value or value == "/dev/null":
+                continue
+            if value.startswith("a/") or value.startswith("b/"):
+                value = value[2:]
+            value = value.replace("\\", "/").strip("/")
+            if value and value not in clean:
+                clean.append(value)
+        return clean
+
+    def validate_patch_paths(self, patch_text: str) -> Tuple[bool, List[str], str]:
+        paths = self.extract_patch_paths(patch_text)
+        if not paths:
+            return False, [], "No file paths found in patch."
+        for rel in paths:
+            target = (self.workspace_root / rel).resolve()
+            try:
+                target.relative_to(self.workspace_root)
+            except ValueError:
+                return False, paths, f"Patch path escapes allowed root: {rel}"
+        return True, paths, "Patch paths are inside allowed root."
+
+    def create_backup(self, relative_paths: Iterable[str]) -> str:
+        stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_dir = self.backup_root / stamp
+        files_dir = backup_dir / "files"
+        files_dir.mkdir(parents=True, exist_ok=True)
+        manifest: List[Dict[str, Any]] = []
+        for rel in relative_paths:
+            source = (self.workspace_root / rel).resolve()
+            destination = files_dir / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            existed = source.exists()
+            if existed and source.is_file():
+                shutil.copy2(source, destination)
+            manifest.append(
+                {
+                    "relative_path": rel,
+                    "existed": existed,
+                    "backup_path": str(destination) if existed else "",
+                }
+            )
+        (backup_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        return str(backup_dir)
+
+    def apply_patch(self, patch_text: str, approved: bool) -> PatchApplyResult:
+        if not approved:
+            return PatchApplyResult(False, "Patch is not approved.")
+        ok, paths, message = self.validate_patch_paths(patch_text)
+        if not ok:
+            return PatchApplyResult(False, message, touched_files=paths)
+        backup_dir = self.create_backup(paths)
+        with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False, encoding="utf-8") as handle:
+            handle.write(patch_text)
+            patch_path = handle.name
+        try:
+            check = subprocess.run(
+                ["git", "apply", "--check", patch_path],
+                cwd=str(self.workspace_root),
+                text=True,
+                capture_output=True,
+                timeout=60,
+            )
+            if check.returncode != 0:
+                return PatchApplyResult(False, f"Patch check failed:\n{check.stderr or check.stdout}", backup_dir, paths)
+            apply = subprocess.run(
+                ["git", "apply", patch_path],
+                cwd=str(self.workspace_root),
+                text=True,
+                capture_output=True,
+                timeout=60,
+            )
+            if apply.returncode != 0:
+                return PatchApplyResult(False, f"Patch apply failed:\n{apply.stderr or apply.stdout}", backup_dir, paths)
+            return PatchApplyResult(True, "Patch applied.", backup_dir, paths)
+        finally:
+            Path(patch_path).unlink(missing_ok=True)
+
+    def verify(self, touched_files: Iterable[str], command: str = "") -> Dict[str, Any]:
+        if command.strip():
+            proc = subprocess.run(
+                command,
+                cwd=str(self.workspace_root),
+                shell=True,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+            return {"ok": proc.returncode == 0, "command": command, "stdout": proc.stdout, "stderr": proc.stderr}
+        py_files = [str((self.workspace_root / rel).resolve()) for rel in touched_files if str(rel).lower().endswith(".py")]
+        if not py_files:
+            return {"ok": True, "command": "", "stdout": "No Python files to compile.", "stderr": ""}
+        proc = subprocess.run(
+            ["python", "-m", "py_compile", *py_files],
+            cwd=str(self.workspace_root),
+            text=True,
+            capture_output=True,
+            timeout=300,
+        )
+        return {"ok": proc.returncode == 0, "command": "python -m py_compile <touched .py files>", "stdout": proc.stdout, "stderr": proc.stderr}
+
+    def rollback(self, backup_dir: str | Path) -> PatchApplyResult:
+        backup_path = Path(backup_dir).resolve()
+        try:
+            backup_path.relative_to(self.backup_root.resolve())
+        except ValueError:
+            return PatchApplyResult(False, "Backup path is outside the managed backup root.")
+        manifest_path = backup_path / "manifest.json"
+        if not manifest_path.exists():
+            return PatchApplyResult(False, "Backup manifest not found.")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        restored: List[str] = []
+        for item in manifest:
+            rel = str(item.get("relative_path") or "")
+            if not rel:
+                continue
+            target = (self.workspace_root / rel).resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if item.get("existed"):
+                backup_file = Path(str(item.get("backup_path") or ""))
+                if backup_file.exists():
+                    shutil.copy2(backup_file, target)
+                    restored.append(rel)
+            elif target.exists():
+                target.unlink()
+                restored.append(rel)
+        return PatchApplyResult(True, "Rollback restored backup state.", str(backup_path), restored)

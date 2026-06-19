@@ -2,6 +2,9 @@ __pycache__/
 *.py[cod]
 
 runs/
+captures/
+chat_sessions/
+.model_committee_backups/
 *.log
 
 .env

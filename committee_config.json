@@ -5,6 +5,7 @@
     "max_file_chars": 500000,
     "max_total_context_chars": 600000,
     "max_context_files": 50,
+    "max_image_attachments": 4,
     "orchestrator_model": "qwen36_local_reasoner",
     "synthesizer_model": "",
     "language": "Chinese",

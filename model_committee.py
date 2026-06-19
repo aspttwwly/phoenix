@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
 import datetime as _dt
 import json
+import mimetypes
 import os
 import re
 import sys
@@ -42,6 +44,8 @@ TEXT_CONTEXT_EXTENSIONS = {
     ".yaml",
     ".yml",
 }
+IMAGE_CONTEXT_EXTENSIONS = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".webp"}
+AUDIO_CONTEXT_EXTENSIONS = {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".wav", ".webm"}
 IGNORED_CONTEXT_DIRS = {
     ".git",
     ".mypy_cache",
@@ -64,6 +68,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "max_file_chars": 200000,
         "max_total_context_chars": 300000,
         "max_context_files": 80,
+        "max_image_attachments": 4,
         "orchestrator_model": "",
         "synthesizer_model": "",
         "language": "Chinese",
@@ -241,6 +246,24 @@ def safe_name(value: str) -> str:
 
 
 @dataclass
+class ContextAttachment:
+    path: str
+    kind: str
+    mime: str = ""
+    note: str = ""
+    transcript: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "path": self.path,
+            "kind": self.kind,
+            "mime": self.mime,
+            "note": self.note,
+            "transcript": self.transcript,
+        }
+
+
+@dataclass
 class ModelCallResult:
     alias: str
     provider: str
@@ -252,6 +275,7 @@ class ModelCallResult:
     ok: bool
     error: str = ""
     elapsed_seconds: float = 0.0
+    image_paths: Optional[List[str]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -263,9 +287,51 @@ class ModelCallResult:
             "ok": self.ok,
             "error": self.error,
             "elapsed_seconds": round(self.elapsed_seconds, 3),
+            "image_paths": list(self.image_paths or []),
             "prompt": self.prompt,
             "output": self.output,
         }
+
+
+def classify_attachment(path: str) -> ContextAttachment:
+    item = Path(path).expanduser()
+    suffix = item.suffix.lower()
+    mime = mimetypes.guess_type(str(item))[0] or ""
+    if suffix in IMAGE_CONTEXT_EXTENSIONS:
+        kind = "image"
+    elif suffix in AUDIO_CONTEXT_EXTENSIONS:
+        kind = "audio"
+    else:
+        kind = "text"
+    try:
+        resolved = str(item.resolve())
+    except Exception:
+        resolved = str(item)
+    transcript = _audio_transcript_sidecar(item) if kind == "audio" else ""
+    return ContextAttachment(path=resolved, kind=kind, mime=mime, transcript=transcript)
+
+
+def _audio_transcript_sidecar(path: Path) -> str:
+    candidates = [
+        path.with_suffix(path.suffix + ".txt"),
+        path.with_suffix(path.suffix + ".md"),
+        path.with_suffix(".txt"),
+        path.with_suffix(".md"),
+    ]
+    for candidate in candidates:
+        if candidate.exists() and candidate.is_file():
+            try:
+                return candidate.read_text(encoding="utf-8", errors="replace").strip()
+            except Exception:
+                return ""
+    return ""
+
+
+def image_data_url(path: str) -> str:
+    item = Path(path).expanduser()
+    mime = mimetypes.guess_type(str(item))[0] or "image/png"
+    data = base64.b64encode(item.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{data}"
 
 
 class OpenAICompatibleClient:
@@ -318,7 +384,7 @@ class OpenAICompatibleClient:
     def chat(
         self,
         model: str,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         temperature: float = 0.2,
         max_tokens: int = 2048,
         extra_body: Optional[Dict[str, Any]] = None,
@@ -427,9 +493,12 @@ class CommitteeRunner:
             input_files,
             int(self.settings.get("max_context_files") or 80),
         )
-        context = self._build_context(expanded_files, context_notes)
-        planner_result = self._run_planner(task, mode, aliases, context, dry_run)
-        invocations = self._build_invocations(task, mode, aliases, context, planner_result.output if planner_result else "")
+        attachments = [classify_attachment(path) for path in expanded_files]
+        text_files = [item.path for item in attachments if item.kind == "text"]
+        media_attachments = [item for item in attachments if item.kind != "text"]
+        context = self._build_context(text_files, context_notes, media_attachments)
+        planner_result = self._run_planner(task, mode, aliases, context, dry_run, media_attachments)
+        invocations = self._build_invocations(task, mode, aliases, context, planner_result.output if planner_result else "", media_attachments)
 
         started = time.time()
         results: List[ModelCallResult] = []
@@ -461,7 +530,7 @@ class CommitteeRunner:
             filename = f"{safe_name(result.alias)}__{safe_name(result.role_id)}.md"
             (raw_dir / filename).write_text(self._format_raw_result(result), encoding="utf-8")
 
-        report = self._synthesize_report(task, mode, context, results, dry_run)
+        report = self._synthesize_report(task, mode, context, results, dry_run, media_attachments)
         report_path = out_dir / "report.md"
         report_path.write_text(report, encoding="utf-8")
 
@@ -476,6 +545,7 @@ class CommitteeRunner:
             "models": aliases,
             "input_files": input_files,
             "files": expanded_files,
+            "attachments": [item.to_dict() for item in attachments],
             "results": [result.to_dict() for result in results],
             "report_path": str(report_path),
         }
@@ -501,11 +571,26 @@ class CommitteeRunner:
             "prompt": str(role.get("prompt") or "Give a careful, practical answer."),
         }
 
-    def _build_context(self, files: Iterable[str], notes: Optional[Iterable[str]] = None) -> str:
+    def _build_context(
+        self,
+        files: Iterable[str],
+        notes: Optional[Iterable[str]] = None,
+        media: Optional[Iterable[ContextAttachment]] = None,
+    ) -> str:
         chunks: List[str] = []
         note_text = "\n".join(str(item) for item in notes or [] if str(item).strip())
         if note_text:
             chunks.append(f"## Context input notes\n{note_text}\n")
+        media_items = list(media or [])
+        if media_items:
+            lines = ["## Media attachments"]
+            for item in media_items:
+                lines.append(f"- {item.kind}: `{item.path}` ({item.mime or 'unknown mime'})")
+                if item.transcript:
+                    lines.append(f"  transcript: {item.transcript}")
+                elif item.kind == "audio":
+                    lines.append("  transcript: not generated yet")
+            chunks.append("\n".join(lines) + "\n")
         max_chars = int(self.settings.get("max_file_chars") or 20000)
         max_total_chars = int(self.settings.get("max_total_context_chars") or 0)
         used_chars = 0
@@ -544,6 +629,7 @@ class CommitteeRunner:
         aliases: List[str],
         context: str,
         dry_run: bool,
+        media: Optional[List[ContextAttachment]] = None,
     ) -> Optional[ModelCallResult]:
         planner_alias = str(self.settings.get("orchestrator_model") or "").strip()
         if planner_alias and planner_alias not in self.models:
@@ -564,6 +650,7 @@ class CommitteeRunner:
             context,
             "",
             self._committee_context(aliases),
+            media,
         )
         if dry_run:
             return result
@@ -627,6 +714,33 @@ class CommitteeRunner:
         text = str(error or "").lower()
         return "http 401" in text or "authentication" in text or "invalid api key" in text
 
+    def _model_accepts_images(self, alias: str) -> bool:
+        model_cfg = self._model_config(alias)
+        tags = {str(item).lower() for item in model_cfg.get("tags", [])}
+        model_name = str(model_cfg.get("model") or "").lower()
+        return "vision" in tags or "vl" in model_name or "vision" in model_name
+
+    def _messages_for_invocation(self, invocation: ModelCallResult) -> List[Dict[str, Any]]:
+        system_message = {
+            "role": "system",
+            "content": (
+                "You are one member of a multi-model committee. "
+                "Stay within your assigned role and be explicit about uncertainty."
+            ),
+        }
+        image_paths = list(invocation.image_paths or [])
+        if not image_paths or not self._model_accepts_images(invocation.alias):
+            return [system_message, {"role": "user", "content": invocation.prompt}]
+
+        content: List[Dict[str, Any]] = [{"type": "text", "text": invocation.prompt}]
+        max_images = int(self.settings.get("max_image_attachments") or 4)
+        for path in image_paths[:max_images]:
+            try:
+                content.append({"type": "image_url", "image_url": {"url": image_data_url(path)}})
+            except Exception as exc:
+                content.append({"type": "text", "text": f"[Could not attach image {path}: {exc}]"})
+        return [system_message, {"role": "user", "content": content}]
+
     def _build_invocations(
         self,
         task: str,
@@ -634,6 +748,7 @@ class CommitteeRunner:
         aliases: List[str],
         context: str,
         planner_note: str,
+        media: Optional[List[ContextAttachment]] = None,
     ) -> List[ModelCallResult]:
         items: List[ModelCallResult] = []
         committee_context = self._committee_context(aliases)
@@ -643,10 +758,10 @@ class CommitteeRunner:
             for role_id in role_ids:
                 if role_id == "planner":
                     continue
-                items.append(self._make_invocation(alias, role_id, task, mode, context, planner_note, committee_context))
+                items.append(self._make_invocation(alias, role_id, task, mode, context, planner_note, committee_context, media))
         if not items:
             for alias in aliases:
-                items.append(self._make_invocation(alias, "general", task, mode, context, planner_note, committee_context))
+                items.append(self._make_invocation(alias, "general", task, mode, context, planner_note, committee_context, media))
         return items
 
     def _make_invocation(
@@ -658,6 +773,7 @@ class CommitteeRunner:
         context: str,
         planner_note: str,
         committee_context: str = "",
+        media: Optional[List[ContextAttachment]] = None,
     ) -> ModelCallResult:
         model_cfg = self._model_config(alias)
         role = self._role_config(role_id)
@@ -682,6 +798,7 @@ class CommitteeRunner:
             prompt=prompt,
             output="[DRY RUN] Prompt generated but model was not called.",
             ok=True,
+            image_paths=[item.path for item in media or [] if item.kind == "image"],
         )
 
     def _build_prompt(
@@ -739,16 +856,7 @@ class CommitteeRunner:
             client = self.client_for_provider(invocation.provider)
             output = client.chat(
                 model=invocation.model,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are one member of a multi-model committee. "
-                            "Stay within your assigned role and be explicit about uncertainty."
-                        ),
-                    },
-                    {"role": "user", "content": invocation.prompt},
-                ],
+                messages=self._messages_for_invocation(invocation),
                 temperature=float(model_cfg.get("temperature", 0.2)),
                 max_tokens=int(model_cfg.get("max_tokens", 2048)),
                 extra_body=self._model_extra_body(model_cfg),
@@ -769,16 +877,17 @@ class CommitteeRunner:
         context: str,
         results: List[ModelCallResult],
         dry_run: bool,
+        media: Optional[List[ContextAttachment]] = None,
     ) -> str:
         synth_alias = str(self.settings.get("synthesizer_model") or "").strip()
         if synth_alias and synth_alias in self.models and not dry_run:
-            prompt = self._build_synth_prompt(task, mode, context, results)
+            prompt = self._build_synth_prompt(task, mode, context, results, media)
             invocation = self._make_invocation(synth_alias, "synthesizer", task, mode, context, "")
             invocation.prompt = prompt
             result = self._execute_invocation(invocation)
             if result.ok:
                 return result.output
-        return self._rule_based_report(task, mode, results, dry_run)
+        return self._rule_based_report(task, mode, results, dry_run, media)
 
     def _build_synth_prompt(
         self,
@@ -786,6 +895,7 @@ class CommitteeRunner:
         mode: str,
         context: str,
         results: List[ModelCallResult],
+        media: Optional[List[ContextAttachment]] = None,
     ) -> str:
         sections = []
         for result in results:
@@ -794,11 +904,14 @@ class CommitteeRunner:
                 f"## {result.alias} / {result.role_name} / {result.model}\n"
                 f"Status: {status}\n\n{result.output or '[no output]'}"
             )
+        media_block = "\n".join(self._media_report_lines(media))
         return (
             f"Task mode: {mode}\n"
             f"Task: {task}\n\n"
             "You are the final synthesizer. Produce a decision-ready Chinese Markdown report. "
-            "Separate consensus from conflicts and list concrete next actions.\n\n"
+            "Separate consensus from conflicts and list concrete next actions. "
+            "If media attachments are present, preserve their paths and summarize any vision/audio observations.\n\n"
+            f"Media attachments:\n{media_block}\n\n"
             f"{chr(10).join(sections)}"
         )
 
@@ -808,6 +921,7 @@ class CommitteeRunner:
         mode: str,
         results: List[ModelCallResult],
         dry_run: bool,
+        media: Optional[List[ContextAttachment]] = None,
     ) -> str:
         ok_count = sum(1 for item in results if item.ok)
         lines = [
@@ -820,6 +934,10 @@ class CommitteeRunner:
             "## Task",
             "",
             task.strip(),
+            "",
+            "## Media Attachments",
+            "",
+            *self._media_report_lines(media),
             "",
             "## Committee Outputs",
             "",
@@ -846,6 +964,19 @@ class CommitteeRunner:
         )
         return "\n".join(lines)
 
+    def _media_report_lines(self, media: Optional[Iterable[ContextAttachment]]) -> List[str]:
+        items = list(media or [])
+        if not items:
+            return ["(none)"]
+        lines: List[str] = []
+        for item in items:
+            lines.append(f"- `{item.kind}` `{item.path}` ({item.mime or 'unknown mime'})")
+            if item.transcript:
+                lines.append(f"  - transcript: {item.transcript}")
+            elif item.kind == "audio":
+                lines.append("  - transcript: not generated yet")
+        return lines
+
     def _format_raw_result(self, result: ModelCallResult) -> str:
         status = "OK" if result.ok else f"ERROR: {result.error}"
         return (
@@ -854,6 +985,9 @@ class CommitteeRunner:
             f"- Model: `{result.model}`\n"
             f"- Status: {status}\n"
             f"- Elapsed seconds: `{result.elapsed_seconds:.3f}`\n\n"
+            f"- Image attachments sent: `{len(result.image_paths or [])}`\n"
+            + "".join(f"  - `{path}`\n" for path in (result.image_paths or []))
+            + "\n"
             "## Prompt\n\n"
             f"```text\n{result.prompt}\n```\n\n"
             "## Output\n\n"
