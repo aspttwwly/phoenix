@@ -31,6 +31,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.7 | Released | 2026-06-21 | `v2.7` | Queue Recovery Slice: Work Order Queue can retry, skip, and resume blocked tasks while preserving attempts, blockers, memory/eval summaries, and evidence chains. | `docs/verification/v2.7.md` | `docs/committee_reviews/v2.7-final.md` |
 | v2.8 | Released | 2026-06-21 | `v2.8` | Autonomy Closure Slice: queue-level dossiers summarize completion, blockers, evidence chains, recovery actions, memory/eval signals, and deduped Research Memory context. | `docs/verification/v2.8.md` | `docs/committee_reviews/v2.8-final.md` |
 | v2.9 | Released | 2026-06-21 | `v2.9` | Acceptance Closure Slice: scoped autonomy acceptance dossier checks closure capabilities, release evidence, tag state, and final blockers while GPT integration stays deferred. | `docs/verification/v2.9.md` | `docs/committee_reviews/v2.9-final.md` |
+| v3.0 | Candidate | 2026-06-21 | pending | Web Command Center Slice: Python backend, React panels, Canvas evidence graph, safe evidence viewer, and Web launch path while v2.9 remains the rollback anchor. | `docs/verification/v3.0-draft.md` | `docs/committee_reviews/v3.0-draft.md` |
 
 ## Current Working Notes
 
@@ -76,3 +77,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.8 released after live DeepSeek gate `autopilot_20260621_013205`.
 - v2.9 candidate adds the final scoped autonomy acceptance dossier and GUI generation control for closure review before release.
 - v2.9 released after live DeepSeek gate `autopilot_20260621_014154`.
+- v3.0 candidate starts the Web Command Center migration with a local Python backend, React/Canvas dashboard, and strict evidence-viewer boundaries.

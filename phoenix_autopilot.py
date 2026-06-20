@@ -96,6 +96,7 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
             "phoenix_research.py",
             "phoenix_routing.py",
             "phoenix_stage_plan.py",
+            "phoenix_web.py",
         ],
         [
             "python",
@@ -108,6 +109,7 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
             "tests.test_phoenix_research",
             "tests.test_phoenix_routing",
             "tests.test_phoenix_stage_plan",
+            "tests.test_phoenix_web",
         ],
     ],
 }

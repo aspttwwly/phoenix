@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v2.9 is the latest official milestone. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, memory deduping to keep repeated failure samples from flooding prompts, and a scoped autonomy acceptance dossier for final closure review.
+Current state: v2.9 is the latest official rollback milestone. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, memory deduping to keep repeated failure samples from flooding prompts, and a scoped autonomy acceptance dossier for final closure review. The v3 direction adds an experimental local Web Command Center with a Python backend, React UI, and Canvas evidence graph while preserving the Tkinter GUI.
 
 ## Start
 
@@ -17,6 +17,22 @@ Or run:
 ```powershell
 python model_committee_gui.py
 ```
+
+## Start Web UI
+
+Double-click:
+
+```text
+start_phoenix_web.bat
+```
+
+Or run:
+
+```powershell
+python phoenix_web.py --open
+```
+
+The Web UI opens `http://127.0.0.1:8765/` and reads local Phoenix state through a Python backend. It shows release anchors, Autopilot settings, Work Order queue state, Semantic Gate verdicts, Research Memory counts, evidence files, and a Canvas graph of the current evidence chain. Main dashboard cards can be moved by their left-side handles and resized from their lower-right corners, graph nodes use automatic layout but can be dragged for local inspection, the graph viewport supports horizontal/vertical scrolling plus zoom/focus controls, and the model list includes a slider for moving through long multi-model configurations. Card layout and graph view state are saved in browser local storage and restored on the next run.
 
 ## Release Gate
 
@@ -63,6 +79,7 @@ Version-specific BAT wrappers were removed after v2.4 because the generic runner
 - Deduplicate repeated Research Memory hits before adding them to Patch Loop prompts.
 - Run non-blocking Research Memory eval regression after Patch Loop verification to flag repeated bad outputs.
 - Generate a scoped Autonomy Acceptance Dossier that checks closure capabilities, release evidence, tag state, and remaining blockers while explicitly deferring GPT provider integration.
+- Run a local Web Command Center with Python API endpoints, movable/resizable React panels with persisted layout, draggable/scrollable/zoomable Canvas evidence graph with persisted view state, model-list slider, safe evidence-file viewing, release preflight, acceptance-dossier generation, and queue-dossier generation.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Preview release readiness before running a live release gate.
 - Commit release candidates from Autopilot after local verification.
@@ -102,6 +119,8 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - Patch Loop memory lookup and eval regression are advisory by default; patch writes remain governed by manifest, approval, Semantic Gate, and verification controls.
 - Autopilot patch/repair loop waits for approval by default and only applies when controlled apply is explicitly enabled and approval gating is disabled.
 - Autopilot controlled apply requires a semantic review verdict of `APPROVE` when `Require semantic review` is enabled.
+- The Web evidence viewer refuses to serve local config, API-key files, `.git`, virtualenvs, `node_modules/`, or paths outside the Phoenix root.
+- Web UI actions are limited to release preflight, acceptance dossier generation, and queue dossier generation; they do not apply patches, commit, tag, or bypass release gates.
 - Loading a Patch Work Order into Patch Lab is read-only; generating a proposal still does not apply the patch.
 - Work-order Apply + Verify still requires the `Approve patch` checkbox before any file write.
 - Release Gate refuses to tag a release when release-relevant candidate files are still uncommitted.
@@ -149,6 +168,9 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
 - `phoenix_autopilot.py`: staged Autopilot controller for health checks, verification, committee review, and records.
 - `phoenix_patch_plan.py`: local Patch Work Order store connecting stage plans to Patch Lab.
+- `phoenix_web.py`: local Python backend for the React/Canvas Phoenix Web Command Center.
+- `webui/`: React static UI, Canvas graph renderer, and dashboard styles.
+- `webui/vendor/`: vendored React runtime and license for offline local startup.
 - `candidate_commit.py`: generic candidate implementation verification and commit runner.
 - `release_gate.py`: generic live DeepSeek release gate and documentation promotion runner for v1.2 and later.
 - `release_v1_1_gate.py`: v1.1 live DeepSeek release gate and promotion runner.
@@ -162,6 +184,7 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `docs/schemas/research_memory_v1.md`: local research memory schema.
 - `committee_config.json`: active model/provider/role/tag configuration.
 - `committee_config.example.json`: example configuration.
+- `start_phoenix_web.bat`: double-click launcher for the local Web UI.
 
 ## Notes
 

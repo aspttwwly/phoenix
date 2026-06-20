@@ -34,6 +34,7 @@ RELEASE_RELEVANT_SUFFIXES = (
     ".toml",
     ".ts",
     ".tsx",
+    ".txt",
     ".yaml",
     ".yml",
 )

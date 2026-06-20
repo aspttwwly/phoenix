@@ -25,6 +25,7 @@ DEFAULT_COMPILE_MODULES = [
     "phoenix_research.py",
     "phoenix_routing.py",
     "phoenix_stage_plan.py",
+    "phoenix_web.py",
 ]
 DEFAULT_TEST_MODULES = [
     "tests.test_candidate_commit",
@@ -37,6 +38,7 @@ DEFAULT_TEST_MODULES = [
     "tests.test_phoenix_research",
     "tests.test_phoenix_routing",
     "tests.test_phoenix_stage_plan",
+    "tests.test_phoenix_web",
 ]
 
 

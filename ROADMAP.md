@@ -469,3 +469,28 @@ Acceptance criteria:
 - Acceptance dossier generation does not apply patches, stage git files, create commits, create tags, or bypass release preflight.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v2.9 from candidate to released.
+
+## v3.0 - Web Command Center Slice
+
+Goal: make Phoenix feel like a modern local operating surface by adding a Python-backed Web UI with React panels and a Canvas evidence graph while preserving the v2.9 rollback point and the Tkinter GUI.
+
+Core outcomes:
+- `phoenix_web.py` serves local API endpoints and static Web UI assets without requiring a separate backend dependency.
+- `webui/` renders release anchors, Autopilot configuration, Work Order queue state, Semantic Gate verdicts, Research Memory counts, evidence files, movable/resizable dashboard cards with persisted layout, model-list slider navigation, and an evidence-chain graph.
+- The Canvas graph connects repository state, stage plan, Work Order queue, Semantic Gate, Research Memory, acceptance dossier, and release evidence into one visible flow with automatic layout plus temporary node dragging for local inspection.
+- The graph viewport supports horizontal scrolling, vertical scrolling, zoom in/out, fit-to-view, selected-node focus, and reset-layout controls.
+- The Web UI can run safe release preflight, acceptance-dossier generation, and queue-dossier generation actions.
+- Evidence viewing is constrained to approved local evidence locations and blocks secrets, config files, virtualenvs, `node_modules/`, `.git`, and paths outside the Phoenix root.
+- The Tkinter GUI remains available through `start_phoenix.bat`; the Web UI starts through `start_phoenix_web.bat`.
+
+Acceptance criteria:
+- Double-clicking `start_phoenix_web.bat` starts the local Web UI at `http://127.0.0.1:8765/`.
+- The Web UI loads successfully when no runtime `patch_sessions/` or `research_projects/` folders exist.
+- Main dashboard cards can be moved with handles and resized by dragging their lower-right corner without blanking the Canvas graph.
+- Dashboard card positions/sizes and graph view state are restored after browser refresh or restarting Phoenix Web.
+- Evidence Graph nodes can be dragged, zoomed, focused, reset, and inspected through horizontal/vertical scrollbars.
+- Long multi-model configurations can be browsed from the Models card with a slider and scrollable list.
+- A patch-loop Semantic Gate record appears in the Web UI with verdict, reason, models, apply-block state, and evidence links.
+- The evidence viewer serves release/evidence files and refuses to expose local config or API-key files.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v3.0 from candidate to released.
