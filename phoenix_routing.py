@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 
@@ -32,6 +33,8 @@ MODE_CAPABILITIES: Dict[str, List[str]] = {
     "plan": ["planning", "reasoning"],
     "review": ["review", "evidence"],
 }
+IMAGE_SUFFIXES = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".webp"}
+AUDIO_SUFFIXES = {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".wav", ".webm"}
 
 
 @dataclass(frozen=True)
@@ -315,6 +318,33 @@ def explain_model_selection(
     return explanations
 
 
+def recommend_model_aliases(
+    config: Dict[str, Any],
+    task: str = "",
+    mode: str = "review",
+    attachments: Optional[Iterable[Any]] = None,
+    candidate_aliases: Optional[Iterable[str]] = None,
+    max_models: int = 4,
+) -> List[RouteExplanation]:
+    model_map = _dict(config.get("models", {}))
+    aliases = list(candidate_aliases) if candidate_aliases is not None else sorted(model_map)
+    explanations = explain_model_selection(config, aliases, task, mode, attachments)
+    eligible = [item for item in explanations if not item.missing_requirements]
+    pool = eligible or explanations
+    ranked = sorted(
+        pool,
+        key=lambda item: (
+            item.score,
+            len(item.matched_capabilities),
+            -len(item.warnings),
+            item.alias,
+        ),
+        reverse=True,
+    )
+    limit = max(1, int(max_models or 1))
+    return ranked[:limit]
+
+
 def format_routing_markdown(explanations: Iterable[RouteExplanation]) -> str:
     items = list(explanations)
     if not items:
@@ -394,6 +424,13 @@ def _first_int(*values: Any) -> Optional[int]:
 def _attachment_kind(item: Any) -> str:
     if isinstance(item, dict):
         return str(item.get("kind") or "").strip().lower()
+    if isinstance(item, str):
+        suffix = Path(item).suffix.lower()
+        if suffix in IMAGE_SUFFIXES:
+            return "image"
+        if suffix in AUDIO_SUFFIXES:
+            return "audio"
+        return "text" if suffix else ""
     return str(getattr(item, "kind", "") or "").strip().lower()
 
 

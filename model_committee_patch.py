@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -249,10 +250,12 @@ class ControlledPatchWorkflow:
 
     def verify(self, touched_files: Iterable[str], command: str = "") -> Dict[str, Any]:
         if command.strip():
+            args = shlex.split(command)
+            if not args:
+                return {"ok": True, "command": "", "stdout": "No verification command provided.", "stderr": ""}
             proc = subprocess.run(
-                command,
+                args,
                 cwd=str(self.workspace_root),
-                shell=True,
                 text=True,
                 capture_output=True,
                 timeout=300,

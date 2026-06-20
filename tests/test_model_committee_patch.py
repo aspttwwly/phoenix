@@ -105,6 +105,11 @@ deleted file mode 100644
         self.assertIn("py_compile", result["command"])
         self.assertTrue(result["stderr"])
 
+    def test_custom_verify_command_does_not_use_shell_chaining(self) -> None:
+        result = self.workflow.verify([], "python -c \"print('ok')\" && python -c \"raise SystemExit(7)\"")
+        self.assertTrue(result["ok"], result["stderr"])
+        self.assertIn("ok", result["stdout"])
+
     def test_session_records_events(self) -> None:
         session_id = self.workflow.start_session("fix thing", selected_paths=["a.py"])
         session_dir = Path(self.workflow.record_event(session_id, "checked", {"ok": True}))

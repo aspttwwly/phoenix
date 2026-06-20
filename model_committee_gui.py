@@ -40,7 +40,13 @@ try:
         save_autopilot_config,
     )
     from .phoenix_research import PhoenixResearchStore
-    from .phoenix_routing import build_model_profile, profile_summary
+    from .phoenix_routing import (
+        build_model_profile,
+        explain_model_selection,
+        format_routing_markdown,
+        profile_summary,
+        recommend_model_aliases,
+    )
 except ImportError:  # pragma: no cover - supports running this file directly.
     from model_committee import (
         CommitteeRunner,
@@ -63,7 +69,13 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         save_autopilot_config,
     )
     from phoenix_research import PhoenixResearchStore
-    from phoenix_routing import build_model_profile, profile_summary
+    from phoenix_routing import (
+        build_model_profile,
+        explain_model_selection,
+        format_routing_markdown,
+        profile_summary,
+        recommend_model_aliases,
+    )
 
 
 class CommitteeApp(tk.Tk):
@@ -665,7 +677,9 @@ class CommitteeApp(tk.Tk):
         self.chat_mode_var = tk.StringVar(value="review")
         self.chat_dry_run_var = tk.BooleanVar(value=True)
         ttk.Label(right, text="Mode").pack(anchor=tk.W, pady=(12, 2))
-        ttk.Combobox(right, textvariable=self.chat_mode_var, values=MODES, state="readonly").pack(fill=tk.X)
+        self.chat_mode_combo = ttk.Combobox(right, textvariable=self.chat_mode_var, values=MODES, state="readonly")
+        self.chat_mode_combo.pack(fill=tk.X)
+        self.chat_mode_combo.bind("<<ComboboxSelected>>", lambda _event: self._refresh_chat_routing_preview())
         ttk.Checkbutton(
             right,
             text="Dry run first",
@@ -677,7 +691,14 @@ class CommitteeApp(tk.Tk):
         self.chat_models_list = tk.Listbox(right, width=34, height=8, selectmode=tk.MULTIPLE, exportselection=False)
         self.chat_models_list.pack(fill=tk.X, pady=(6, 12))
         self._style_listbox(self.chat_models_list)
-        self.chat_models_list.bind("<<ListboxSelect>>", lambda _event: self._update_dashboard_state())
+        self.chat_models_list.bind("<<ListboxSelect>>", lambda _event: (self._update_dashboard_state(), self._refresh_chat_routing_preview()))
+
+        ttk.Button(right, text="Recommend Models", command=self._chat_recommend_models).pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(right, text="Routing Preview").pack(anchor=tk.W)
+        self.chat_routing_preview_text = tk.Text(right, width=34, height=9, wrap=tk.WORD)
+        self.chat_routing_preview_text.pack(fill=tk.X, pady=(6, 12))
+        self._style_text(self.chat_routing_preview_text)
+        self._replace_text(self.chat_routing_preview_text, "Select or recommend models to see why they fit this task.")
 
         self.chat_attachment_side_title_var = tk.StringVar(value="Attachments (0)")
         ttk.Label(right, textvariable=self.chat_attachment_side_title_var).pack(anchor=tk.W)
@@ -3291,6 +3312,73 @@ class CommitteeApp(tk.Tk):
         for idx in sorted(selected):
             self.chat_models_list.selection_set(idx)
         self._update_dashboard_state()
+        self._refresh_chat_routing_preview()
+
+    def _chat_attachment_route_items(self) -> List[Dict[str, str]]:
+        return [classify_attachment(path).to_dict() for path in self.chat_attachments]
+
+    def _chat_selected_model_aliases(self) -> List[str]:
+        if not hasattr(self, "chat_models_list"):
+            return []
+        return [self.chat_models_list.get(i) for i in self.chat_models_list.curselection()]
+
+    def _refresh_chat_routing_preview(self) -> None:
+        if not hasattr(self, "chat_routing_preview_text"):
+            return
+        aliases = self._chat_selected_model_aliases()
+        if not aliases:
+            self._replace_text(self.chat_routing_preview_text, "Select or recommend models to see why they fit this task.")
+            return
+        task = self.chat_prompt_text.get("1.0", tk.END).strip() if hasattr(self, "chat_prompt_text") else ""
+        try:
+            explanations = explain_model_selection(
+                self.config_data,
+                aliases,
+                task=task,
+                mode=self.chat_mode_var.get() if hasattr(self, "chat_mode_var") else "review",
+                attachments=self._chat_attachment_route_items(),
+            )
+            self._replace_text(self.chat_routing_preview_text, format_routing_markdown(explanations))
+        except Exception as exc:
+            self._replace_text(self.chat_routing_preview_text, f"Routing preview unavailable: {exc}")
+
+    def _chat_recommend_models(self) -> None:
+        if not hasattr(self, "chat_models_list"):
+            return
+        self._reload_config_if_changed()
+        aliases = sorted(self.config_data.get("models", {}))
+        if not aliases:
+            messagebox.showerror("No models", "No models are configured.")
+            return
+        task = self.chat_prompt_text.get("1.0", tk.END).strip()
+        try:
+            recommended = recommend_model_aliases(
+                self.config_data,
+                task=task,
+                mode=self.chat_mode_var.get(),
+                attachments=self._chat_attachment_route_items(),
+                candidate_aliases=aliases,
+                max_models=4,
+            )
+        except Exception as exc:
+            messagebox.showerror("Routing recommendation failed", str(exc))
+            return
+        selected_aliases = {item.alias for item in recommended}
+        self.chat_models_list.selection_clear(0, tk.END)
+        for idx in range(self.chat_models_list.size()):
+            if self.chat_models_list.get(idx) in selected_aliases:
+                self.chat_models_list.selection_set(idx)
+        self._replace_text(self.chat_routing_preview_text, format_routing_markdown(recommended))
+        self._save_chat_event(
+            "routing_recommendation",
+            {
+                "task": task,
+                "mode": self.chat_mode_var.get(),
+                "recommended_models": [item.alias for item in recommended],
+                "attachments": list(self.chat_attachments),
+            },
+        )
+        self._update_dashboard_state()
 
     def _set_chat_image_preview(self, path: str) -> None:
         if Image is None or ImageTk is None or not hasattr(self, "chat_preview_label"):
@@ -3595,12 +3683,14 @@ class CommitteeApp(tk.Tk):
             self.chat_attachment_list.insert(tk.END, display)
             if hasattr(self, "chat_attachment_inline_list"):
                 self.chat_attachment_inline_list.insert(tk.END, display)
+        self._refresh_chat_routing_preview()
 
     def _chat_clear(self) -> None:
         self.chat_prompt_text.delete("1.0", tk.END)
         self.chat_attachments.clear()
         self._refresh_chat_attachments()
         self._clear_chat_image_preview()
+        self._refresh_chat_routing_preview()
 
     def _run_chat_committee(self) -> None:
         self._reload_config_if_changed()

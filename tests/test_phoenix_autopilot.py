@@ -97,6 +97,42 @@ class PhoenixAutopilotTests(unittest.TestCase):
 
         self.assertEqual(decision["status"], "BLOCKED")
 
+    def test_selected_models_use_explicit_deepseek_provider_ids(self):
+        config = sample_config()
+        config["models"]["deepseek_proxy_alias"] = {
+            "provider": "deepseek_proxy_do_not_use",
+            "model": "deepseek-compatible-proxy",
+            "roles": ["planner"],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            autopilot = PhoenixAutopilot(
+                Path(tmp),
+                config,
+                Path(tmp) / "committee_config.json",
+                {"deepseek_provider_ids": ["deepseek_main"]},
+            )
+
+            selected = autopilot._selected_models()
+
+        self.assertIn("deepseek_v4_pro_remote", selected)
+        self.assertIn("local_reasoner", selected)
+        self.assertNotIn("deepseek_proxy_alias", selected)
+
+    def test_invalid_verification_command_reports_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            autopilot = PhoenixAutopilot(
+                Path(tmp),
+                sample_config(),
+                Path(tmp) / "committee_config.json",
+                {"verification_commands": [123]},
+            )
+
+            checks = autopilot._run_verification()
+
+        self.assertEqual(len(checks), 1)
+        self.assertFalse(checks[0]["ok"])
+        self.assertIn("Invalid verification command type", checks[0]["stderr"])
+
 
 if __name__ == "__main__":
     unittest.main()

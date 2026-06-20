@@ -23,6 +23,7 @@ python model_committee_gui.py
 - Configure local Ollama models and remote API providers.
 - Assign each model roles, focus tags, and human-editable guidance.
 - Inspect provider/model capability profiles and routing explanations.
+- Ask Command Chat to recommend models for the current task and attachments.
 - Run dry-run or live committee reviews from Command Chat.
 - Attach files, folders, images, camera captures, or voice recordings as context.
 - Preview camera frames before attaching them.

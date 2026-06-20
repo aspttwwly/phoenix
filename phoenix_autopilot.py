@@ -184,12 +184,11 @@ class PhoenixAutopilot:
         deepseek = []
         local = []
         providers = self.committee_config.get("providers", {})
+        deepseek_provider_ids = self._deepseek_provider_ids()
         for alias, model_cfg in sorted(models.items()):
             provider_id = str(model_cfg.get("provider") or "")
             provider = providers.get(provider_id, {})
-            model_name = str(model_cfg.get("model") or "")
-            marker = f"{alias} {provider_id} {model_name}".lower()
-            if "deepseek" in marker:
+            if provider_id in deepseek_provider_ids:
                 deepseek.append(alias)
             elif provider.get("local"):
                 local.append(alias)
@@ -258,7 +257,21 @@ class PhoenixAutopilot:
     def _run_verification(self) -> List[Dict[str, Any]]:
         checks: List[Dict[str, Any]] = []
         for raw in self.autopilot_config.get("verification_commands", []):
-            args = [str(part) for part in raw] if isinstance(raw, list) else str(raw).split()
+            if isinstance(raw, list):
+                args = [str(part) for part in raw if str(part).strip()]
+            elif isinstance(raw, str):
+                args = raw.split()
+            else:
+                checks.append(
+                    {
+                        "command": [],
+                        "returncode": -1,
+                        "ok": False,
+                        "stdout": "",
+                        "stderr": f"Invalid verification command type: {type(raw).__name__}. Expected list or string.",
+                    }
+                )
+                continue
             if not args:
                 continue
             try:
