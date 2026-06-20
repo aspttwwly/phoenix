@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v1.0 is the latest official milestone. Phoenix now has an autonomous R&D loop with staged plans, DeepSeek-gated verification, stop/resume controls, and controlled git checkpoints.
+Current state: v1.0 is the latest official milestone. v1.1 is in candidate development, focused on making Phoenix safer and more practical for real self-iteration.
 
 ## Start
 
@@ -38,6 +38,9 @@ The older `start_model_committee.bat` launcher is still available for compatibil
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Start, stop, and resume the Autopilot loop with local loop-state evidence.
 - Create controlled git checkpoints and tags only when explicit git controls and safe paths are configured.
+- Preview controlled git checkpoints before any staging, commit, or tag operation.
+- Keep Autopilot cycles readable when provider-health history, stage-plan records, loop state, or Autopilot evidence writes fail.
+- Ask committee gates to evaluate Phoenix as a self-iterating codebase, using explicit self-iteration goals and review files.
 - Use Provider Health Check to diagnose API-key, endpoint, timeout, Ollama, quota, and model-list failures.
 - Accumulate ignored local provider-health history for future reliability-aware routing.
 - Follow `ROADMAP.md` for staged goals and acceptance criteria.

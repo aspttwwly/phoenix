@@ -1019,6 +1019,7 @@ class CommitteeApp(tk.Tk):
         ttk.Button(right, text="Resume Loop", command=lambda: self._run_autopilot_loop(resume=True)).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Set DeepSeek Runtime Key", command=self._set_deepseek_runtime_key).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Test DeepSeek Gate", command=self._test_deepseek_gate).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Preview Git Checkpoint", command=self._preview_autopilot_checkpoint).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Save Autopilot Settings", command=self._save_autopilot_settings).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Reload Autopilot Settings", command=self._load_autopilot_fields).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Open Latest Records", command=self._open_latest_autopilot_records).pack(fill=tk.X, pady=(8, 0))
@@ -2272,6 +2273,7 @@ class CommitteeApp(tk.Tk):
         ui_visible = hasattr(self, "stage_plan_status_text") and hasattr(self, "home_stage_plan_value_var")
         loop_controls = hasattr(PhoenixAutopilot, "run_loop") and hasattr(PhoenixAutopilot, "request_stop")
         git_checkpoint_controls = hasattr(PhoenixAutopilot, "_git_checkpoint") and hasattr(PhoenixAutopilot, "_safe_git_checkpoint_path")
+        git_checkpoint_preview = hasattr(PhoenixAutopilot, "preview_git_checkpoint")
         items = [
             {
                 "name": "Stage-plan records",
@@ -2295,13 +2297,13 @@ class CommitteeApp(tk.Tk):
             },
             {
                 "name": "Rollback/git checkpoint",
-                "status": "Partial" if git_checkpoint_controls else "Missing",
-                "note": "Phoenix-controlled commit/tag controls exist; final v1.0 tag still requires a release gate." if git_checkpoint_controls else "Final v1.0 tag and Phoenix-controlled checkpoint flow are not implemented in the UI yet.",
+                "status": "Done" if git_checkpoint_controls and git_checkpoint_preview else ("Partial" if git_checkpoint_controls else "Missing"),
+                "note": "Commit/tag controls and a no-write preview are available." if git_checkpoint_preview else ("Phoenix-controlled commit/tag controls exist; preview UX is still pending." if git_checkpoint_controls else "Final tag and Phoenix-controlled checkpoint flow are not implemented in the UI yet."),
             },
             {
                 "name": "Stop/resume loop",
-                "status": "Partial" if loop_controls else "Missing",
-                "note": "Loop state and Start/Stop/Resume controls exist; long-run release acceptance is still pending." if loop_controls else "Autopilot is still a single-cycle controller; scheduled stop/resume is pending.",
+                "status": "Done" if loop_controls and hasattr(PhoenixAutopilot, "load_loop_state") else ("Partial" if loop_controls else "Missing"),
+                "note": "Loop state plus Start/Stop/Resume controls are implemented; pressure testing remains a release practice." if loop_controls else "Autopilot is still a single-cycle controller; scheduled stop/resume is pending.",
             },
         ]
         score_map = {"Done": 1.0, "Partial": 0.5, "Missing": 0.0}
@@ -2360,7 +2362,8 @@ class CommitteeApp(tk.Tk):
         state = snapshot.get("state") or {}
         active_stage = state.get("active_stage") or {}
         open_blockers = state.get("open_blockers") or []
-        self.home_stage_plan_value_var.set(f"v1.0 readiness {readiness.get('percent')}%")
+        target = str((snapshot.get("plan") or {}).get("target_version") or self.autopilot_config.get("target_version") or "v1.0")
+        self.home_stage_plan_value_var.set(f"{target} readiness {readiness.get('percent')}%")
         self.home_stage_plan_detail_var.set(
             f"{active_stage.get('title', 'No active stage')} is {active_stage.get('status', 'unknown')}; "
             f"blockers {len(open_blockers)}; next: {state.get('next_action')}"
@@ -2437,6 +2440,53 @@ class CommitteeApp(tk.Tk):
         )
         self._log(f"Saved autopilot settings: {self.autopilot_config_path}")
         return True
+
+    def _preview_autopilot_checkpoint(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        try:
+            preview = self._autopilot_runner().preview_git_checkpoint()
+        except Exception as exc:
+            messagebox.showerror("Git checkpoint preview failed", str(exc))
+            return
+        self._replace_text(self.autopilot_status_text, self._format_git_checkpoint_preview(preview))
+
+    def _format_git_checkpoint_preview(self, preview: Dict[str, Any]) -> str:
+        lines = [
+            "# Git Checkpoint Preview",
+            "",
+            f"Status: {preview.get('status')}",
+            f"Commit requested: {preview.get('commit_requested')}",
+            f"Tag requested: {preview.get('tag_requested')}",
+            f"Decision assumed: {preview.get('decision_status')}",
+            "",
+            "Safe paths:",
+        ]
+        paths = preview.get("paths") or []
+        if paths:
+            lines.extend(f"- {item}" for item in paths)
+        else:
+            lines.append("- (none)")
+        lines.append("")
+        lines.append("Changed paths under safe paths:")
+        changed = preview.get("changed_paths") or []
+        if changed:
+            lines.extend(f"- {item}" for item in changed)
+        else:
+            lines.append("- (none)")
+        rejected = preview.get("rejected_paths") or []
+        if rejected:
+            lines.extend(["", "Rejected paths:"])
+            for item in rejected:
+                lines.append(f"- {item.get('path')}: {item.get('error')}")
+        if preview.get("tag"):
+            lines.extend(["", f"Tag: {preview.get('tag')}"])
+        if preview.get("details"):
+            lines.extend(["", "Details:"])
+            lines.extend(f"- {item}" for item in preview.get("details") or [])
+        if preview.get("error"):
+            lines.extend(["", f"Error: {preview.get('error')}"])
+        return "\n".join(lines).rstrip()
 
     def _autopilot_runner(self) -> PhoenixAutopilot:
         self._with_runtime_keys()

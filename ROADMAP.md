@@ -113,3 +113,21 @@ Acceptance criteria:
 - Rollback points are preserved through git tags and per-slice commits.
 - The UI makes the current stage, next action, and blocking condition understandable without reading raw logs.
 - Autopilot loop scheduling and stop/resume controls after the one-cycle controller is stable.
+
+## v1.1 - Self-Iteration Practical Layer
+
+Goal: make Phoenix's autonomous loop resilient enough to use Phoenix itself as the first real codebase under review.
+
+Core outcomes:
+- Autopilot cycles survive non-critical local record-write failures and surface them as runtime issues.
+- Stage-plan and loop-state write failures become readable blockers instead of uncaught crashes.
+- Git checkpoint preview shows safe paths, changed paths, rejected private paths, and tag availability without staging or writing.
+- Committee review prompts explicitly frame Phoenix as a self-iterating project with configured source files and goals.
+- Local tests cover checkpoint preview, no-write preview behavior, runtime error visibility, and self-iteration review-file selection.
+
+Acceptance criteria:
+- Local compile and full unittest verification pass.
+- Preview Git Checkpoint never stages files.
+- Private files such as `committee_config.json` remain blocked from checkpoint paths.
+- A cycle with an Autopilot record-write failure still returns a readable result and runtime issue.
+- A live DeepSeek gate is run before promoting v1.1 from candidate to released.

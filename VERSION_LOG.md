@@ -12,6 +12,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v0.6 | Released | 2026-06-20 | `v0.6` | Cognitive R&D System: research projects, hypotheses, evidence, decisions, failed attempts, evaluation assets, prompt versions, routing comparisons, and debate records. | `docs/verification/v0.6.md` | `docs/committee_reviews/v0.6.md` |
 | v0.7 | Released | 2026-06-20 | `v0.7` | Multi-Brain Expansion: provider-neutral profiles, capability/cost/context/modality metadata, routing explanations, reliability history, model recommendations, and graceful degradation. | `docs/verification/v0.7.md` | `docs/committee_reviews/v0.7.md` |
 | v1.0 | Released | 2026-06-20 | `v1.0` | Autonomous R&D Loop: local stage plans, staged Autopilot cycles, DeepSeek-gated verification, stop/resume controls, controlled git checkpoints/tags, release records, rollback-safe versioning, and user-controlled autonomy. | `docs/verification/v1.0.md` | `docs/committee_reviews/v1.0-final.md` |
+| v1.1 | Candidate | 2026-06-20 | `(pending)` | Self-Iteration Practical Layer: no-write git checkpoint preview, Autopilot runtime-error visibility, resilient local record/loop/stage-plan writes, and explicit Phoenix self-review context. | `docs/verification/v1.1-draft.md` | `docs/committee_reviews/v1.1-draft.md` |
 
 ## Current Working Notes
 
@@ -19,3 +20,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - Phoenix should later use local models, DeepSeek, and GPT providers as its own committee members.
 - Official acceptance includes DeepSeek when the API key is configured and reachable.
 - Runtime folders such as `runs/`, `captures/`, and `chat_sessions/` are intentionally not versioned.
+- v1.1 local implementation and tests are passing; live DeepSeek release gate is still required before tag/release.

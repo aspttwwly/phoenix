@@ -290,6 +290,99 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertTrue(result["commit"])
         self.assertEqual(log.stdout.strip(), "test: checkpoint")
 
+    def test_git_checkpoint_preview_reports_changes_without_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True, text=True)
+            (root / "tracked.txt").write_text("checkpoint\n", encoding="utf-8")
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "allow_git_commit": True,
+                    "git_checkpoint_paths": ["tracked.txt"],
+                },
+            )
+
+            preview = autopilot.preview_git_checkpoint()
+            staged = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=root, check=False)
+
+        self.assertEqual(preview["status"], "READY")
+        self.assertIn("tracked.txt", preview["paths"])
+        self.assertIn("tracked.txt", preview["changed_paths"])
+        self.assertEqual(staged.returncode, 0)
+
+    def test_git_checkpoint_preview_rejects_private_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True, text=True)
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "allow_git_commit": True,
+                    "git_checkpoint_paths": ["committee_config.json"],
+                },
+            )
+
+            preview = autopilot.preview_git_checkpoint()
+
+        self.assertEqual(preview["status"], "ERROR")
+        self.assertEqual(preview["rejected_paths"][0]["path"], "committee_config.json")
+
+    def test_run_cycle_survives_record_write_failure(self):
+        class RecordFailingAutopilot(PhoenixAutopilot):
+            def _ensure_stage_plan(self, stage, target):
+                return {}
+
+            def _provider_health(self, selected_models):
+                return [{"provider": "local", "ok": True, "selected": True}]
+
+            def _run_verification(self):
+                return [{"command": ["python", "-m", "compileall"], "ok": True}]
+
+            def _run_committee_review(self, stage, target, cycle_id, models, health, verification):
+                return {"ok": True, "deepseek_ok": False, "dry_run": True, "report_path": "", "models": models, "error": ""}
+
+            def _write_records(self, *args, **kwargs):
+                raise OSError("disk is full")
+
+            def _git_checkpoint(self, cycle_id, decision):
+                return {"status": "SKIPPED", "details": [], "error": ""}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            autopilot = RecordFailingAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {"require_deepseek": False},
+            )
+
+            result = autopilot.run_cycle()
+
+        self.assertIn("Autopilot record write failed", result["runtime_errors"][0])
+        self.assertEqual(result["decision"]["status"], "PASS")
+        self.assertIn("Runtime issues", result["text"])
+
+    def test_review_files_include_configured_self_iteration_files_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "custom.py").write_text("print('phoenix')\n", encoding="utf-8")
+            (root / "README.md").write_text("# Phoenix\n", encoding="utf-8")
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {"self_iteration_files": ["custom.py"]},
+            )
+
+            files = autopilot._review_files("v1.1")
+
+        self.assertEqual(files[0], str(root / "custom.py"))
+
 
 if __name__ == "__main__":
     unittest.main()

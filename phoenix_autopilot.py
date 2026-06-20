@@ -6,7 +6,7 @@ import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 try:
     from .model_committee import CommitteeRunner, explain_provider_error
@@ -36,6 +36,20 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "git_commit_message": "chore: phoenix autopilot checkpoint",
     "git_tag_name": "",
     "git_tag_message": "",
+    "self_iteration_goal": (
+        "Improve Phoenix itself through small rollback-safe slices: inspect the local codebase, "
+        "propose focused changes, verify locally, ask the committee to review, and preserve git checkpoints."
+    ),
+    "self_iteration_files": [
+        "phoenix_autopilot.py",
+        "model_committee_gui.py",
+        "model_committee_patch.py",
+        "phoenix_stage_plan.py",
+        "tests/test_phoenix_autopilot.py",
+        "README.md",
+        "ROADMAP.md",
+        "VERSION_LOG.md",
+    ],
     "review_max_file_chars": 12000,
     "review_max_total_context_chars": 45000,
     "review_max_context_files": 14,
@@ -144,15 +158,39 @@ class PhoenixAutopilot:
         target = str(self.autopilot_config.get("target_version") or "v1.0")
         cycle_id = _dt.datetime.now().strftime("autopilot_%Y%m%d_%H%M%S")
         selected_models = self._selected_models()
-        stage_plan = self._ensure_stage_plan(stage, target)
+        runtime_errors: List[str] = []
+        try:
+            stage_plan = self._ensure_stage_plan(stage, target)
+        except Exception as exc:
+            stage_plan = {}
+            runtime_errors.append(f"Stage-plan initialization failed: {exc}")
 
-        health = self._provider_health(selected_models)
-        self.reliability_store.record_health(cycle_id, health)
+        try:
+            health = self._provider_health(selected_models)
+        except Exception as exc:
+            health = [
+                {
+                    "provider": "autopilot_provider_health",
+                    "base_url": "",
+                    "local": False,
+                    "key_source": "",
+                    "selected": True,
+                    "ok": False,
+                    "error": str(exc),
+                    "diagnosis": explain_provider_error(str(exc)),
+                    "model_count": 0,
+                }
+            ]
+            runtime_errors.append(f"Provider health check failed: {exc}")
+        try:
+            self.reliability_store.record_health(cycle_id, health)
+        except Exception as exc:
+            runtime_errors.append(f"Provider health history write failed: {exc}")
         verification = self._run_verification()
         committee = self._run_committee_review(stage, target, cycle_id, selected_models, health, verification)
         decision = self._decision(verification, committee)
 
-        records = self._write_records(
+        records, record_errors = self._safe_write_records(
             cycle_id=cycle_id,
             stage=stage,
             target=target,
@@ -162,8 +200,9 @@ class PhoenixAutopilot:
             committee=committee,
             decision=decision,
         )
+        runtime_errors.extend(record_errors)
         checkpoint = self._git_checkpoint(cycle_id, decision)
-        stage_plan_state = self._record_stage_plan_cycle(
+        stage_plan_state = self._safe_record_stage_plan_cycle(
             plan=stage_plan,
             stage=stage,
             target=target,
@@ -175,6 +214,7 @@ class PhoenixAutopilot:
             decision=decision,
             records=records,
             checkpoint=checkpoint,
+            runtime_errors=runtime_errors,
         )
         payload = {
             "cycle_id": cycle_id,
@@ -188,7 +228,17 @@ class PhoenixAutopilot:
             "records": records.to_dict(),
             "checkpoint": checkpoint,
             "stage_plan": stage_plan_state,
-            "text": self._format_status(records, health, verification, committee, decision, stage_plan_state, checkpoint),
+            "runtime_errors": runtime_errors,
+            "text": self._format_status(
+                records,
+                health,
+                verification,
+                committee,
+                decision,
+                stage_plan_state,
+                checkpoint,
+                runtime_errors,
+            ),
         }
         return payload
 
@@ -309,11 +359,17 @@ class PhoenixAutopilot:
 
     def _write_loop_state(self, state: Dict[str, Any]) -> Dict[str, Any]:
         path = self._loop_state_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
         state = dict(state)
         state.setdefault("schema", "phoenix_autopilot_loop_v1")
         state["state_path"] = str(path)
-        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:
+            state["status"] = "error"
+            state["requested_stop"] = True
+            state["write_error"] = str(exc)
+            state.setdefault("stop_reason", "Loop state could not be written; stop requested for safety.")
         return state
 
     def _loop_state_path(self) -> Path:
@@ -377,6 +433,7 @@ class PhoenixAutopilot:
         decision: Dict[str, Any],
         records: AutopilotRecord,
         checkpoint: Optional[Dict[str, Any]] = None,
+        runtime_errors: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         if not plan:
             return {}
@@ -400,6 +457,8 @@ class PhoenixAutopilot:
         checkpoint = checkpoint or {}
         if checkpoint.get("status") == "ERROR":
             blockers.append(str(checkpoint.get("error") or "Git checkpoint failed."))
+        for item in runtime_errors or []:
+            blockers.append(str(item))
         if str(decision.get("status") or "") == "BLOCKED" and not blockers:
             blockers.append(str(decision.get("summary") or "Autopilot cycle is blocked."))
 
@@ -443,6 +502,50 @@ class PhoenixAutopilot:
         )
         return self.stage_plan_store.current_state(plan_id)
 
+    def _safe_record_stage_plan_cycle(
+        self,
+        plan: Dict[str, Any],
+        stage: str,
+        target: str,
+        cycle_id: str,
+        selected_models: List[str],
+        health: List[Dict[str, Any]],
+        verification: List[Dict[str, Any]],
+        committee: Dict[str, Any],
+        decision: Dict[str, Any],
+        records: AutopilotRecord,
+        checkpoint: Optional[Dict[str, Any]] = None,
+        runtime_errors: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        try:
+            return self._record_stage_plan_cycle(
+                plan=plan,
+                stage=stage,
+                target=target,
+                cycle_id=cycle_id,
+                selected_models=selected_models,
+                health=health,
+                verification=verification,
+                committee=committee,
+                decision=decision,
+                records=records,
+                checkpoint=checkpoint,
+                runtime_errors=runtime_errors,
+            )
+        except Exception as exc:
+            if runtime_errors is not None:
+                runtime_errors.append(f"Stage-plan progress write failed: {exc}")
+            plan_id = str((plan or {}).get("plan_id") or self.autopilot_config.get("stage_plan_id") or "")
+            return {
+                "plan_id": plan_id,
+                "status": "error",
+                "active_stage": {"id": stage, "title": f"{stage} Autonomous R&D Loop", "status": "blocked"},
+                "progress_count": 0,
+                "open_blockers": [{"summary": f"Stage-plan progress write failed: {exc}"}],
+                "next_action": "Repair stage-plan storage and rerun the Autopilot cycle.",
+                "plan_path": "",
+            }
+
     def _git_checkpoint(self, cycle_id: str, decision: Dict[str, Any]) -> Dict[str, Any]:
         allow_commit = bool(self.autopilot_config.get("allow_git_commit", False))
         allow_tag = bool(self.autopilot_config.get("allow_git_tag", False))
@@ -480,6 +583,80 @@ class PhoenixAutopilot:
             result["status"] = "ERROR"
             result["error"] = str(exc)
             return result
+
+    def preview_git_checkpoint(self, decision_status: str = "PASS") -> Dict[str, Any]:
+        allow_commit = bool(self.autopilot_config.get("allow_git_commit", False))
+        allow_tag = bool(self.autopilot_config.get("allow_git_tag", False))
+        result: Dict[str, Any] = {
+            "status": "READY",
+            "decision_status": decision_status,
+            "commit_requested": allow_commit,
+            "tag_requested": allow_tag,
+            "paths": [],
+            "changed_paths": [],
+            "rejected_paths": [],
+            "tag": "",
+            "details": [],
+            "error": "",
+        }
+        if not allow_commit and not allow_tag:
+            result["status"] = "SKIPPED"
+            result["details"].append("Git checkpoint is disabled: commit and tag controls are both off.")
+            return result
+        if decision_status != "PASS":
+            result["status"] = "SKIPPED"
+            result["details"].append("Git checkpoint would be skipped because the cycle decision is not PASS.")
+            return result
+
+        raw_paths = self._raw_git_checkpoint_path_items()
+        for raw in raw_paths:
+            try:
+                safe = self._safe_git_checkpoint_path(raw)
+                if safe not in result["paths"]:
+                    result["paths"].append(safe)
+            except Exception as exc:
+                result["rejected_paths"].append({"path": raw, "error": str(exc)})
+
+        if allow_commit:
+            if not raw_paths:
+                result["details"].append("Commit would be skipped: no git checkpoint paths configured.")
+            elif result["paths"]:
+                status_result = self._run_git(["status", "--short", "--", *result["paths"]])
+                if status_result["returncode"] == 0:
+                    changed = []
+                    for line in (status_result["stdout"] or "").splitlines():
+                        if line.strip():
+                            changed.append(line[3:].strip() if len(line) > 3 else line.strip())
+                    result["changed_paths"] = changed
+                    if changed:
+                        result["details"].append(f"Commit-ready changed paths: {len(changed)}.")
+                    else:
+                        result["details"].append("Commit would be skipped: selected safe paths have no changes.")
+                else:
+                    result["status"] = "ERROR"
+                    result["error"] = status_result["stderr"] or status_result["stdout"] or "git status failed."
+            if result["rejected_paths"]:
+                result["status"] = "ERROR"
+
+        if allow_tag:
+            tag_name = str(self.autopilot_config.get("git_tag_name") or "").strip()
+            result["tag"] = tag_name
+            if not tag_name:
+                result["details"].append("Tag would be skipped: no git tag name configured.")
+            elif not self._valid_tag_name(tag_name):
+                result["status"] = "ERROR"
+                result["error"] = f"Invalid git tag name: {tag_name}"
+            else:
+                existing = self._run_git(["tag", "--list", tag_name])
+                if existing["returncode"] != 0:
+                    result["status"] = "ERROR"
+                    result["error"] = existing["stderr"] or "git tag --list failed."
+                elif (existing["stdout"] or "").strip():
+                    result["status"] = "ERROR"
+                    result["error"] = f"Git tag already exists: {tag_name}"
+                else:
+                    result["details"].append(f"Tag is available: {tag_name}.")
+        return result
 
     def _git_commit_checkpoint(self, result: Dict[str, Any]) -> bool:
         paths = self._git_checkpoint_paths()
@@ -533,19 +710,20 @@ class PhoenixAutopilot:
         result["details"].append(f"Created tag: {tag_name}")
 
     def _git_checkpoint_paths(self) -> List[str]:
-        raw = self.autopilot_config.get("git_checkpoint_paths") or []
-        if isinstance(raw, str):
-            items = [part.strip() for part in raw.replace(";", "\n").replace(",", "\n").splitlines()]
-        else:
-            items = [str(part).strip() for part in raw]
         paths: List[str] = []
-        for item in items:
+        for item in self._raw_git_checkpoint_path_items():
             if not item:
                 continue
             safe = self._safe_git_checkpoint_path(item)
             if safe not in paths:
                 paths.append(safe)
         return paths
+
+    def _raw_git_checkpoint_path_items(self) -> List[str]:
+        raw = self.autopilot_config.get("git_checkpoint_paths") or []
+        if isinstance(raw, str):
+            return [part.strip() for part in raw.replace(";", "\n").replace(",", "\n").splitlines() if part.strip()]
+        return [str(part).strip() for part in raw if str(part).strip()]
 
     def _safe_git_checkpoint_path(self, raw: str) -> str:
         path = self._safe_root_path(raw)
@@ -866,6 +1044,8 @@ class PhoenixAutopilot:
             "Do not reject the cycle merely because the current-cycle review file does not exist yet.\n"
             f"Active stage: {stage}\n"
             f"Target version: {target}\n\n"
+            "Phoenix self-iteration goal:\n"
+            f"{self.autopilot_config.get('self_iteration_goal') or DEFAULT_AUTOPILOT_CONFIG['self_iteration_goal']}\n\n"
             "Current cycle provider health:\n"
             + "\n".join(health_lines)
             + "\n\n"
@@ -909,7 +1089,20 @@ class PhoenixAutopilot:
             "docs/schemas/research_memory_v1.md",
             "docs/schemas/stage_plan_v1.md",
         ]
-        return [str(self.root / item) for item in candidates if (self.root / item).exists()]
+        configured = []
+        for item in self.autopilot_config.get("self_iteration_files") or []:
+            try:
+                safe = self._safe_root_path(str(item))
+            except Exception:
+                continue
+            if safe.is_file():
+                configured.append(str(safe))
+        default_files = [str(self.root / item) for item in candidates if (self.root / item).exists()]
+        merged: List[str] = []
+        for item in configured + default_files:
+            if item not in merged:
+                merged.append(item)
+        return merged
 
     def _deepseek_ok(self, payload: Dict[str, Any]) -> bool:
         deepseek_provider_ids = self._deepseek_provider_ids()
@@ -1005,6 +1198,48 @@ class PhoenixAutopilot:
             state_path=str(state_path),
             report_path=str(committee.get("report_path") or ""),
         )
+
+    def _safe_write_records(
+        self,
+        cycle_id: str,
+        stage: str,
+        target: str,
+        selected_models: List[str],
+        health: List[Dict[str, Any]],
+        verification: List[Dict[str, Any]],
+        committee: Dict[str, Any],
+        decision: Dict[str, Any],
+    ) -> Tuple[AutopilotRecord, List[str]]:
+        try:
+            return (
+                self._write_records(
+                    cycle_id=cycle_id,
+                    stage=stage,
+                    target=target,
+                    selected_models=selected_models,
+                    health=health,
+                    verification=verification,
+                    committee=committee,
+                    decision=decision,
+                ),
+                [],
+            )
+        except Exception as exc:
+            error = f"Autopilot record write failed: {exc}"
+            return (
+                AutopilotRecord(
+                    cycle_id=cycle_id,
+                    stage=stage,
+                    target_version=target,
+                    status=str(decision.get("status") or "BLOCKED"),
+                    summary=f"{decision.get('summary') or 'Cycle completed with record-write failure.'} {error}",
+                    verification_path="",
+                    committee_review_path="",
+                    state_path="",
+                    report_path=str(committee.get("report_path") or ""),
+                ),
+                [error],
+            )
 
     def _verification_markdown(
         self,
@@ -1109,6 +1344,7 @@ class PhoenixAutopilot:
         decision: Dict[str, Any],
         stage_plan: Optional[Dict[str, Any]] = None,
         checkpoint: Optional[Dict[str, Any]] = None,
+        runtime_errors: Optional[List[str]] = None,
     ) -> str:
         lines = [
             "# Phoenix Autopilot Cycle",
@@ -1157,6 +1393,10 @@ class PhoenixAutopilot:
                 lines.append(f"- {detail}")
             if checkpoint.get("error"):
                 lines.append(f"- Error: {checkpoint.get('error')}")
+        if runtime_errors:
+            lines.extend(["", "Runtime issues:"])
+            for item in runtime_errors:
+                lines.append(f"- {item}")
         failed_health = [item for item in health if not item.get("ok")]
         if failed_health:
             lines.extend(["", "Provider issues:"])
