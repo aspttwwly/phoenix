@@ -25,7 +25,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.1 | Released | 2026-06-20 | `v2.1` | Semantic Review Gate Slice: Autopilot controlled apply now requires a second-model semantic APPROVE verdict before writing files. | `docs/verification/v2.1.md` | `docs/committee_reviews/v2.1-final.md` |
 | v2.2 | Released | 2026-06-20 | `v2.2` | Semantic Gate Visualization Slice: GUI surfaces second-model verdict, reason, models, evidence files, and apply-block status for Autopilot patch loops. | `docs/verification/v2.2.md` | `docs/committee_reviews/v2.2-final.md` |
 | v2.3 | Released | 2026-06-20 | `v2.3` | Automatic Repair Retry Slice: verification failure can trigger bounded repair diff, semantic review, apply, and verify attempts. | `docs/verification/v2.3.md` | `docs/committee_reviews/v2.3-final.md` |
-| v2.4 | Candidate | 2026-06-20 | `(pending)` | Work Order Queue Slice: multiple Patch Work Orders can be queued with task status, blockers, and evidence chains. | `docs/verification/v2.4-draft.md` | `docs/committee_reviews/v2.4-draft.md` |
+| v2.4 | Released | 2026-06-20 | `v2.4` | Work Order Queue Slice: multiple Patch Work Orders can be queued with task status, blockers, and evidence chains. | `docs/verification/v2.4.md` | `docs/committee_reviews/v2.4-final.md` |
 
 ## Current Working Notes
 
@@ -60,3 +60,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.3 candidate adds bounded automatic repair attempts after Autopilot patch-loop verification failure.
 - v2.3 released after live DeepSeek gate `autopilot_20260620_235039`.
 - v2.4 candidate adds queued Work Order execution with per-task state, blockers, and evidence chains.
+- v2.4 released after live DeepSeek gate `autopilot_20260621_000424`.
