@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v0.6 is the latest official milestone; v0.7 is the next Multi-Brain Expansion upgrade.
+Current state: v0.6 is the latest official milestone; v0.7 Multi-Brain Expansion is in progress.
 
 ## Start
 
@@ -33,7 +33,7 @@ python model_committee_gui.py
 - Use Patch Lab for controlled script rewrites: plan, patch proposal, review, approve, apply, verify, and rollback.
 - Use Autopilot to run one staged provider-health, verification, committee-review, and DeepSeek-gate cycle.
 - Use Provider Health Check to diagnose API-key, endpoint, timeout, Ollama, quota, and model-list failures.
-- Follow `ROADMAP.md` for staged v0.4/v0.5/v0.6 goals and acceptance criteria.
+- Follow `ROADMAP.md` for staged goals and acceptance criteria.
 
 ## Autonomous Iteration
 

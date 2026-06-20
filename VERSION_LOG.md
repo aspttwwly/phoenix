@@ -10,6 +10,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v0.4 | Released | 2026-06-20 | `v0.4` | Reliable Research Workbench: provider health diagnostics, report indexing, explicit warning details, autonomous iteration records, and one-cycle Autopilot controller. | `docs/verification/v0.4.md` | `docs/committee_reviews/v0.4.md` |
 | v0.5 | Released | 2026-06-20 | `v0.5` | Controlled Code Agent: folder review, patch proposal, proposal review, approval, apply, verify, rollback, editable-file enforcement, and patch session records. | `docs/verification/v0.5.md` | `docs/committee_reviews/v0.5.md` |
 | v0.6 | Released | 2026-06-20 | `v0.6` | Cognitive R&D System: research projects, hypotheses, evidence, decisions, failed attempts, evaluation assets, prompt versions, routing comparisons, and debate records. | `docs/verification/v0.6.md` | `docs/committee_reviews/v0.6.md` |
+| v0.7 | In progress | 2026-06-20 | Not tagged | Multi-Brain Expansion: provider-neutral profiles, capability/cost/context/modality metadata, routing explanations, GPT-provider readiness, and graceful degradation. | `docs/verification/v0.7-draft.md` | `docs/committee_reviews/v0.7-draft.md` |
 
 ## Current Working Notes
 
