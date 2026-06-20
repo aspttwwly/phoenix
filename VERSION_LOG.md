@@ -20,7 +20,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v1.6 | Released | 2026-06-20 | `v1.6` | Autopilot Patch Work Order Layer: stage-plan objectives become local Patch Lab work orders with editable paths, rejected private paths, acceptance criteria, and safety workflow. | `docs/verification/v1.6.md` | `docs/committee_reviews/v1.6-final.md` |
 | v1.7 | Released | 2026-06-20 | `v1.7` | Work Order Driven Patch Proposal Layer: Patch Lab can load the latest work order and generate a controlled patch proposal with session evidence linking back to the work order. | `docs/verification/v1.7.md` | `docs/committee_reviews/v1.7-final.md` |
 | v1.8 | Released | 2026-06-20 | `v1.8` | Work Order Patch Pipeline Layer: work-order diffs write pipeline evidence and can flow through manifest, review, approved apply, and verification. | `docs/verification/v1.8.md` | `docs/committee_reviews/v1.8-final.md` |
-| v1.9 | Candidate | 2026-06-20 | pending | Verification Failure Repair Loop Layer: failed verification creates a failure sample, repair Work Order, and model-ready repair diff request. | `docs/verification/v1.9-draft.md` | `docs/committee_reviews/v1.9-draft.md` |
+| v1.9 | Released | 2026-06-20 | `v1.9` | Verification Failure Repair Loop Layer: failed verification creates a failure sample, repair Work Order, and model-ready repair diff request. | `docs/verification/v1.9.md` | `docs/committee_reviews/v1.9-final.md` |
 
 ## Current Working Notes
 
@@ -45,3 +45,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v1.8 candidate adds durable patch pipeline evidence and approved Apply + Verify orchestration for Work Order patches.
 - v1.8 released after live DeepSeek gate `autopilot_20260620_211049`.
 - v1.9 candidate turns failed verification into failure samples and repair Work Orders for follow-up repair diffs.
+- v1.9 released after live DeepSeek gate `autopilot_20260620_213243`.
