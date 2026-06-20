@@ -15,7 +15,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v1.1 | Released | 2026-06-20 | `v1.1` | Self-Iteration Practical Layer: no-write git checkpoint preview, Autopilot runtime-error visibility, resilient local record/loop/stage-plan writes, and explicit Phoenix self-review context. | `docs/verification/v1.1.md` | `docs/committee_reviews/v1.1-final.md` |
 | v1.2 | Released | 2026-06-20 | `v1.2` | Multi-File Patch Safety Layer: structured diff analysis, private-config blocking, risky-line warnings, and model-visible patch safety evidence. | `docs/verification/v1.2.md` | `docs/committee_reviews/v1.2-final.md` |
 | v1.3 | Released | 2026-06-20 | `v1.3` | Patch Manifest Evidence Layer: durable patch manifests with approval state, apply readiness, risk reasons, verification plan, and committee-visible evidence. | `docs/verification/v1.3.md` | `docs/committee_reviews/v1.3-final.md` |
-| v1.4 | Candidate | 2026-06-20 | pending | Release Integrity Preflight Layer: GUI and release-gate preflight for committed candidate code, draft docs, tag availability, and complete rollback points. | `docs/verification/v1.4-draft.md` | `docs/committee_reviews/v1.4-draft.md` |
+| v1.4 | Released | 2026-06-20 | `v1.4` | Release Integrity Preflight Layer: GUI and release-gate preflight for committed candidate code, draft docs, tag availability, and complete rollback points. | `docs/verification/v1.4.md` | `docs/committee_reviews/v1.4-final.md` |
 
 ## Current Working Notes
 
@@ -30,3 +30,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v1.3 candidate adds patch manifests; release requires the GUI or `release_gate.py v1.3` live DeepSeek gate.
 - v1.3 released after live DeepSeek gate `autopilot_20260620_185311`.
 - v1.4 candidate adds release preflight to prevent incomplete release tags.
+- v1.4 released after live DeepSeek gate `autopilot_20260620_192031`.
