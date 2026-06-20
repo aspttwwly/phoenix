@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from phoenix_autopilot import PhoenixAutopilot
+from phoenix_autopilot import AutopilotRecord, PhoenixAutopilot
 
 
 def sample_config():
@@ -132,6 +132,53 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertEqual(len(checks), 1)
         self.assertFalse(checks[0]["ok"])
         self.assertIn("Invalid verification command type", checks[0]["stderr"])
+
+    def test_autopilot_records_cycle_in_stage_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {"stage_plan_id": "test-v1-plan"},
+            )
+            plan = autopilot._ensure_stage_plan("v1.0", "v1.0")
+            records = AutopilotRecord(
+                cycle_id="autopilot_test",
+                stage="v1.0",
+                target_version="v1.0",
+                status="PASS",
+                summary="Verification and committee gates passed.",
+                verification_path=str(root / "docs" / "verification" / "v1.0.md"),
+                committee_review_path=str(root / "docs" / "committee_reviews" / "v1.0.md"),
+                state_path=str(root / "docs" / "autopilot" / "autopilot_test.json"),
+                report_path=str(root / "runs" / "autopilot_test" / "report.md"),
+            )
+
+            state = autopilot._record_stage_plan_cycle(
+                plan=plan,
+                stage="v1.0",
+                target="v1.0",
+                cycle_id="autopilot_test",
+                selected_models=["deepseek_v4_pro_remote"],
+                health=[{"provider": "deepseek_main", "ok": True, "selected": True}],
+                verification=[{"ok": True, "command": ["python", "-m", "unittest"]}],
+                committee={"ok": True, "deepseek_ok": True, "error": ""},
+                decision={
+                    "status": "PASS",
+                    "summary": "Verification and committee gates passed.",
+                    "verification_ok": True,
+                    "deepseek_required": True,
+                    "deepseek_ok": True,
+                    "committee_ok": True,
+                },
+                records=records,
+            )
+
+        self.assertEqual(state["plan_id"], "test-v1-plan")
+        self.assertEqual(state["progress_count"], 1)
+        self.assertFalse(state["open_blockers"])
+        self.assertIn("Continue v1.0 Autonomous R&D Loop", state["next_action"])
 
 
 if __name__ == "__main__":

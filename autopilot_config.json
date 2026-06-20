@@ -6,6 +6,8 @@
   "require_deepseek": true,
   "allow_git_commit": false,
   "allow_git_tag": false,
+  "auto_stage_plan": true,
+  "stage_plan_id": "v1.0-autonomous-rd-loop",
   "deepseek_key_file": "deepseek_api_key.txt",
   "deepseek_provider_ids": [
     "deepseek_main"
@@ -24,7 +26,8 @@
       "phoenix_autopilot.py",
       "phoenix_reliability.py",
       "phoenix_research.py",
-      "phoenix_routing.py"
+      "phoenix_routing.py",
+      "phoenix_stage_plan.py"
     ],
     [
       "python",
@@ -34,7 +37,8 @@
       "tests.test_phoenix_autopilot",
       "tests.test_phoenix_reliability",
       "tests.test_phoenix_research",
-      "tests.test_phoenix_routing"
+      "tests.test_phoenix_routing",
+      "tests.test_phoenix_stage_plan"
     ]
   ]
 }

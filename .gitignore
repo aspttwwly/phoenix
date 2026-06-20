@@ -6,6 +6,7 @@ captures/
 chat_sessions/
 patch_sessions/
 research_projects/
+stage_plans/
 provider_health/
 .model_committee_backups/
 docs/autopilot/autopilot_*.json

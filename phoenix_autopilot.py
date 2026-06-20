@@ -11,9 +11,11 @@ from typing import Any, Dict, Iterable, List, Optional
 try:
     from .model_committee import CommitteeRunner, explain_provider_error
     from .phoenix_reliability import ProviderReliabilityStore
+    from .phoenix_stage_plan import PhoenixStagePlanStore
 except ImportError:  # pragma: no cover - supports running as a script.
     from model_committee import CommitteeRunner, explain_provider_error
     from phoenix_reliability import ProviderReliabilityStore
+    from phoenix_stage_plan import PhoenixStagePlanStore
 
 
 DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
@@ -24,6 +26,8 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "require_deepseek": True,
     "allow_git_commit": False,
     "allow_git_tag": False,
+    "auto_stage_plan": True,
+    "stage_plan_id": "",
     "deepseek_key_file": "deepseek_api_key.txt",
     "deepseek_provider_ids": [],
     "models": [],
@@ -36,6 +40,7 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
             "model_committee_gui.py",
             "model_committee_patch.py",
             "phoenix_autopilot.py",
+            "phoenix_stage_plan.py",
         ]
     ],
 }
@@ -106,12 +111,14 @@ class PhoenixAutopilot:
         if isinstance(autopilot_config, dict):
             self.autopilot_config.update(autopilot_config)
         self.reliability_store = ProviderReliabilityStore(self.root)
+        self.stage_plan_store = PhoenixStagePlanStore(self.root)
 
     def run_cycle(self) -> Dict[str, Any]:
         stage = str(self.autopilot_config.get("active_stage") or "v0.4")
         target = str(self.autopilot_config.get("target_version") or "v1.0")
         cycle_id = _dt.datetime.now().strftime("autopilot_%Y%m%d_%H%M%S")
         selected_models = self._selected_models()
+        stage_plan = self._ensure_stage_plan(stage, target)
 
         health = self._provider_health(selected_models)
         self.reliability_store.record_health(cycle_id, health)
@@ -129,6 +136,18 @@ class PhoenixAutopilot:
             committee=committee,
             decision=decision,
         )
+        stage_plan_state = self._record_stage_plan_cycle(
+            plan=stage_plan,
+            stage=stage,
+            target=target,
+            cycle_id=cycle_id,
+            selected_models=selected_models,
+            health=health,
+            verification=verification,
+            committee=committee,
+            decision=decision,
+            records=records,
+        )
         payload = {
             "cycle_id": cycle_id,
             "stage": stage,
@@ -139,9 +158,127 @@ class PhoenixAutopilot:
             "committee": committee,
             "decision": decision,
             "records": records.to_dict(),
-            "text": self._format_status(records, health, verification, committee, decision),
+            "stage_plan": stage_plan_state,
+            "text": self._format_status(records, health, verification, committee, decision, stage_plan_state),
         }
         return payload
+
+    def _ensure_stage_plan(self, stage: str, target: str) -> Dict[str, Any]:
+        if not bool(self.autopilot_config.get("auto_stage_plan", True)):
+            return {}
+        configured_id = str(self.autopilot_config.get("stage_plan_id") or "").strip()
+        plan_id = configured_id or f"{target}-autonomous-rd-loop"
+        stage_title = f"{stage} Autonomous R&D Loop"
+        return self.stage_plan_store.ensure_plan(
+            plan_id=plan_id,
+            title=f"Phoenix {target} Autonomous R&D Loop",
+            objective=(
+                "Turn Phoenix into a rollback-safe autonomous research and development loop "
+                "with explicit goals, staged work, verification gates, committee review, and release evidence."
+            ),
+            target_version=target,
+            scope=[
+                "Record objectives, stages, acceptance criteria, blockers, and completion status locally.",
+                "Connect Autopilot cycles to stage-plan progress evidence.",
+                "Keep runtime records local while versioning schemas and code.",
+            ],
+            acceptance_criteria=[
+                "Phoenix can load the current plan state without reading release notes.",
+                "Each Autopilot cycle records verification, committee, blocker, and artifact links.",
+                "Blocked stages expose the concrete reason and next action.",
+            ],
+            safety_limits=[
+                "No secrets are written to versioned files.",
+                "Stage-plan runtime data stays ignored under stage_plans/.",
+                "Passing a stage-plan update does not apply patches or tag releases by itself.",
+            ],
+            stages=[
+                {
+                    "id": stage,
+                    "title": stage_title,
+                    "objective": f"Build and verify Phoenix {target} as small rollback-safe slices.",
+                    "status": "in_progress",
+                    "acceptance_criteria": [
+                        "Local verification passes.",
+                        "DeepSeek participates in required gates.",
+                        "Stage progress and blockers are recorded in the local plan.",
+                    ],
+                }
+            ],
+        )
+
+    def _record_stage_plan_cycle(
+        self,
+        plan: Dict[str, Any],
+        stage: str,
+        target: str,
+        cycle_id: str,
+        selected_models: List[str],
+        health: List[Dict[str, Any]],
+        verification: List[Dict[str, Any]],
+        committee: Dict[str, Any],
+        decision: Dict[str, Any],
+        records: AutopilotRecord,
+    ) -> Dict[str, Any]:
+        if not plan:
+            return {}
+        plan_id = str(plan.get("plan_id") or "")
+        if not plan_id:
+            return {}
+        verification_total = len(verification)
+        verification_passed = sum(1 for item in verification if item.get("ok"))
+        blockers: List[str] = []
+        failed_checks = [
+            " ".join(item.get("command") or [])
+            for item in verification
+            if not item.get("ok")
+        ]
+        if failed_checks:
+            blockers.append("Failed verification: " + "; ".join(failed_checks))
+        if decision.get("deepseek_required") and not decision.get("deepseek_ok"):
+            blockers.append("Required DeepSeek gate did not pass.")
+        if committee.get("error"):
+            blockers.append(str(committee.get("diagnosis") or committee.get("error")))
+        if str(decision.get("status") or "") == "BLOCKED" and not blockers:
+            blockers.append(str(decision.get("summary") or "Autopilot cycle is blocked."))
+
+        self.stage_plan_store.record_progress(
+            plan_id=plan_id,
+            stage_id=stage,
+            event_type="autopilot_cycle",
+            summary=f"{cycle_id}: {decision.get('status')} - {decision.get('summary')}",
+            details={
+                "cycle_id": cycle_id,
+                "target_version": target,
+                "selected_models": selected_models,
+                "verification_passed": verification_passed,
+                "verification_total": verification_total,
+                "deepseek_required": bool(decision.get("deepseek_required")),
+                "deepseek_ok": bool(decision.get("deepseek_ok")),
+                "committee_ok": bool(decision.get("committee_ok")),
+                "provider_health": [
+                    {
+                        "provider": item.get("provider"),
+                        "ok": bool(item.get("ok")),
+                        "selected": bool(item.get("selected")),
+                        "diagnosis": item.get("diagnosis") or item.get("error") or "",
+                    }
+                    for item in health
+                ],
+            },
+            blockers=blockers,
+            completed_work=[
+                f"Verification passed {verification_passed}/{verification_total}.",
+                f"Committee decision: {decision.get('status')}.",
+            ],
+            artifacts=[
+                records.verification_path,
+                records.committee_review_path,
+                records.state_path,
+                records.report_path,
+            ],
+        )
+        return self.stage_plan_store.current_state(plan_id)
 
     def _config_with_deepseek_key_file(self) -> Dict[str, Any]:
         config = json.loads(json.dumps(self.committee_config))
@@ -416,6 +553,7 @@ class PhoenixAutopilot:
             "phoenix_reliability.py",
             "phoenix_research.py",
             "phoenix_routing.py",
+            "phoenix_stage_plan.py",
             "model_committee_patch.py",
             "model_committee_gui.py",
             "tests/test_model_committee_patch.py",
@@ -423,7 +561,9 @@ class PhoenixAutopilot:
             "tests/test_phoenix_reliability.py",
             "tests/test_phoenix_research.py",
             "tests/test_phoenix_routing.py",
+            "tests/test_phoenix_stage_plan.py",
             "docs/schemas/research_memory_v1.md",
+            "docs/schemas/stage_plan_v1.md",
         ]
         return [str(self.root / item) for item in candidates if (self.root / item).exists()]
 
@@ -623,6 +763,7 @@ class PhoenixAutopilot:
         verification: List[Dict[str, Any]],
         committee: Dict[str, Any],
         decision: Dict[str, Any],
+        stage_plan: Optional[Dict[str, Any]] = None,
     ) -> str:
         lines = [
             "# Phoenix Autopilot Cycle",
@@ -645,6 +786,17 @@ class PhoenixAutopilot:
         ]
         if record.report_path:
             lines.append(f"- {record.report_path}")
+        if stage_plan:
+            lines.extend(
+                [
+                    "",
+                    "Stage plan:",
+                    f"- Plan: {stage_plan.get('plan_id')}",
+                    f"- Status: {stage_plan.get('status')}",
+                    f"- Next action: {stage_plan.get('next_action')}",
+                    f"- Path: {stage_plan.get('plan_path')}",
+                ]
+            )
         failed_health = [item for item in health if not item.get("ok")]
         if failed_health:
             lines.extend(["", "Provider issues:"])
