@@ -33,6 +33,12 @@ try:
         save_config,
     )
     from .model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
+    from .phoenix_autopilot import (
+        PhoenixAutopilot,
+        default_autopilot_config_path,
+        load_autopilot_config,
+        save_autopilot_config,
+    )
 except ImportError:  # pragma: no cover - supports running this file directly.
     from model_committee import (
         CommitteeRunner,
@@ -48,6 +54,12 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         save_config,
     )
     from model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
+    from phoenix_autopilot import (
+        PhoenixAutopilot,
+        default_autopilot_config_path,
+        load_autopilot_config,
+        save_autopilot_config,
+    )
 
 
 class CommitteeApp(tk.Tk):
@@ -60,6 +72,8 @@ class CommitteeApp(tk.Tk):
         self.config_path = default_config_path()
         self.config_data = load_config(self.config_path)
         self.config_mtime = self._config_file_mtime(self.config_path)
+        self.autopilot_config_path = default_autopilot_config_path(self.config_path.parent)
+        self.autopilot_config = load_autopilot_config(self.autopilot_config_path)
         self.runtime_api_keys: Dict[str, str] = {}
         self.provider_model_cache: Dict[str, List[str]] = {}
         self.latest_report_path: Optional[Path] = None
@@ -289,6 +303,7 @@ class CommitteeApp(tk.Tk):
         self._build_command_tab()
         self._build_chat_tab()
         self._build_patch_tab()
+        self._build_autopilot_tab()
         self._build_actions_tab()
         self._build_trace_tab()
         self._build_lab_tab()
@@ -354,7 +369,7 @@ class CommitteeApp(tk.Tk):
         height = max(c.winfo_height(), 420)
         item_height = 38
         top = 0
-        action_row = next((row for row, (_label, index) in enumerate(self.nav_items) if index == 3), 3)
+        action_row = next((row for row, (label, _index) in enumerate(self.nav_items) if label == "Actions"), 3)
         eye_y = top + action_row * item_height + item_height // 2
         c.delete("all")
         image = self._phoenix_sidebar_image(width, height, eye_y)
@@ -402,15 +417,16 @@ class CommitteeApp(tk.Tk):
             ("Home", 0),
             ("Command Chat", 1),
             ("Patch Lab", 2),
-            ("Actions", 3),
-            ("Evidence", 4),
-            ("Optimize", 5),
-            ("Providers", 6),
-            ("Models", 7),
-            ("Roles", 8),
-            ("Run Task", 9),
-            ("Settings", 10),
-            ("Log", 11),
+            ("Autopilot", 3),
+            ("Actions", 4),
+            ("Evidence", 5),
+            ("Optimize", 6),
+            ("Providers", 7),
+            ("Models", 8),
+            ("Roles", 9),
+            ("Run Task", 10),
+            ("Settings", 11),
+            ("Log", 12),
         ]
         self.nav_items = labels
         self._draw_sidebar_nav()
@@ -745,6 +761,85 @@ class CommitteeApp(tk.Tk):
         self.patch_status_text.pack(fill=tk.BOTH, expand=True)
         self._style_text(self.patch_status_text)
         self._replace_text(self.patch_status_text, self.patch_status_var.get())
+
+    def _build_autopilot_tab(self) -> None:
+        tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
+        self.tabs.add(tab, text="Autopilot")
+        self._remember_tab(
+            tab,
+            "Autopilot",
+            "Run staged verification, provider checks, committee review, and DeepSeek acceptance records.",
+        )
+
+        shell = ttk.Frame(tab, style="Surface.TFrame")
+        shell.pack(fill=tk.BOTH, expand=True)
+
+        left = ttk.Frame(shell, padding=16, style="Panel.TFrame")
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        right = ttk.Frame(shell, padding=16, style="Panel.TFrame")
+        right.pack(side=tk.LEFT, fill=tk.Y, padx=(14, 0))
+
+        ttk.Label(left, text="Autopilot Controller", style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Label(
+            left,
+            text="One cycle: provider health -> local verification -> committee review -> DeepSeek gate -> records.",
+            style="Muted.TLabel",
+        ).pack(anchor=tk.W, pady=(2, 12))
+
+        self.autopilot_stage_var = tk.StringVar()
+        self.autopilot_target_var = tk.StringVar()
+        self.autopilot_max_cycles_var = tk.StringVar()
+        self.autopilot_deepseek_key_file_var = tk.StringVar()
+        self.autopilot_allow_remote_var = tk.BooleanVar()
+        self.autopilot_require_deepseek_var = tk.BooleanVar()
+        self.autopilot_allow_git_commit_var = tk.BooleanVar()
+        self.autopilot_allow_git_tag_var = tk.BooleanVar()
+
+        grid = ttk.Frame(left, style="Panel.TFrame")
+        grid.pack(fill=tk.X, pady=(0, 12))
+        ttk.Label(grid, text="Active stage").grid(row=0, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_stage_var).grid(row=0, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        ttk.Label(grid, text="Target version").grid(row=1, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_target_var).grid(row=1, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        ttk.Label(grid, text="Max cycles per start").grid(row=2, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_max_cycles_var).grid(row=2, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        ttk.Label(grid, text="DeepSeek key file").grid(row=3, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_deepseek_key_file_var).grid(row=3, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        grid.columnconfigure(1, weight=1)
+
+        checks = ttk.Frame(left, style="Panel.TFrame")
+        checks.pack(fill=tk.X, pady=(0, 12))
+        ttk.Checkbutton(checks, text="Allow remote model calls", variable=self.autopilot_allow_remote_var).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(checks, text="Require DeepSeek gate", variable=self.autopilot_require_deepseek_var).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(checks, text="Allow git commit", variable=self.autopilot_allow_git_commit_var).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(checks, text="Allow git tag", variable=self.autopilot_allow_git_tag_var).pack(side=tk.LEFT)
+
+        ttk.Label(left, text="Autopilot Status").pack(anchor=tk.W)
+        self.autopilot_status_text = tk.Text(left, height=22, wrap=tk.WORD)
+        self.autopilot_status_text.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        self._style_text(self.autopilot_status_text)
+
+        ttk.Label(right, text="Committee Models", style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Label(right, text="Leave empty for auto: DeepSeek first, then local reviewers.", style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(2, 8))
+        self.autopilot_models_list = tk.Listbox(right, width=38, height=12, selectmode=tk.MULTIPLE, exportselection=False)
+        self.autopilot_models_list.pack(fill=tk.X)
+        self._style_listbox(self.autopilot_models_list)
+
+        ttk.Label(right, text="Controls", style="Section.TLabel").pack(anchor=tk.W, pady=(18, 4))
+        ttk.Button(right, text="Run One Autopilot Cycle", command=self._run_autopilot_cycle, style="Accent.TButton").pack(fill=tk.X, pady=(6, 0))
+        ttk.Button(right, text="Set DeepSeek Runtime Key", command=self._set_deepseek_runtime_key).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Test DeepSeek Gate", command=self._test_deepseek_gate).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Save Autopilot Settings", command=self._save_autopilot_settings).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Reload Autopilot Settings", command=self._load_autopilot_fields).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Open Latest Records", command=self._open_latest_autopilot_records).pack(fill=tk.X, pady=(8, 0))
+
+        self.autopilot_record_var = tk.StringVar(value=f"Config: {self.autopilot_config_path}")
+        ttk.Label(right, textvariable=self.autopilot_record_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(14, 0))
+        self._load_autopilot_fields()
+        self._replace_text(
+            self.autopilot_status_text,
+            "Ready.\n\nAutopilot will run one controlled cycle and write records under docs/autopilot, docs/verification, and docs/committee_reviews.",
+        )
 
     def _build_actions_tab(self) -> None:
         tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
@@ -1480,6 +1575,7 @@ class CommitteeApp(tk.Tk):
         self._refresh_models()
         self._refresh_task_models()
         self._refresh_chat_models()
+        self._refresh_autopilot_models()
         self._load_settings_fields()
         self._update_dashboard_state()
         self._refresh_action_queue()
@@ -1535,6 +1631,17 @@ class CommitteeApp(tk.Tk):
         for idx in range(self.chat_models_list.size()):
             if not default_models or self.chat_models_list.get(idx) in default_models:
                 self.chat_models_list.selection_set(idx)
+
+    def _refresh_autopilot_models(self) -> None:
+        if not hasattr(self, "autopilot_models_list"):
+            return
+        selected = set(self.autopilot_config.get("models") or [])
+        self.autopilot_models_list.delete(0, tk.END)
+        for name in sorted(self.config_data.get("models", {})):
+            self.autopilot_models_list.insert(tk.END, name)
+        for idx in range(self.autopilot_models_list.size()):
+            if self.autopilot_models_list.get(idx) in selected:
+                self.autopilot_models_list.selection_set(idx)
 
     def _update_dashboard_state(self) -> None:
         if not hasattr(self, "provider_health_value_var"):
@@ -1898,6 +2005,189 @@ class CommitteeApp(tk.Tk):
             f"timeout_seconds={timeout_seconds}, "
             f"max_workers={max_workers}"
         )
+
+    def _load_autopilot_fields(self) -> None:
+        if not hasattr(self, "autopilot_stage_var"):
+            return
+        self.autopilot_config = load_autopilot_config(self.autopilot_config_path)
+        self.autopilot_stage_var.set(str(self.autopilot_config.get("active_stage") or "v0.4"))
+        self.autopilot_target_var.set(str(self.autopilot_config.get("target_version") or "v1.0"))
+        self.autopilot_max_cycles_var.set(str(self.autopilot_config.get("max_cycles_per_start") or 1))
+        self.autopilot_deepseek_key_file_var.set(str(self.autopilot_config.get("deepseek_key_file") or "deepseek_api_key.txt"))
+        self.autopilot_allow_remote_var.set(bool(self.autopilot_config.get("allow_remote_calls", True)))
+        self.autopilot_require_deepseek_var.set(bool(self.autopilot_config.get("require_deepseek", True)))
+        self.autopilot_allow_git_commit_var.set(bool(self.autopilot_config.get("allow_git_commit", False)))
+        self.autopilot_allow_git_tag_var.set(bool(self.autopilot_config.get("allow_git_tag", False)))
+        self._refresh_autopilot_models()
+        if hasattr(self, "autopilot_record_var"):
+            self.autopilot_record_var.set(f"Config: {self.autopilot_config_path}")
+        if hasattr(self, "autopilot_status_text"):
+            stamp = _dt.datetime.now().strftime("%H:%M:%S")
+            self._replace_text(self.autopilot_status_text, f"Autopilot settings reloaded at {stamp}.")
+
+    def _autopilot_selected_models(self) -> List[str]:
+        if not hasattr(self, "autopilot_models_list"):
+            return []
+        return [self.autopilot_models_list.get(idx) for idx in self.autopilot_models_list.curselection()]
+
+    def _save_autopilot_settings(self) -> bool:
+        try:
+            max_cycles = self._positive_int_from_setting(self.autopilot_max_cycles_var, "Max cycles per start")
+        except ValueError as exc:
+            messagebox.showerror("Invalid autopilot settings", str(exc))
+            return False
+        config = dict(self.autopilot_config)
+        config["active_stage"] = self.autopilot_stage_var.get().strip() or "v0.4"
+        config["target_version"] = self.autopilot_target_var.get().strip() or "v1.0"
+        config["max_cycles_per_start"] = max_cycles
+        config["deepseek_key_file"] = self.autopilot_deepseek_key_file_var.get().strip() or "deepseek_api_key.txt"
+        config["allow_remote_calls"] = bool(self.autopilot_allow_remote_var.get())
+        config["require_deepseek"] = bool(self.autopilot_require_deepseek_var.get())
+        config["allow_git_commit"] = bool(self.autopilot_allow_git_commit_var.get())
+        config["allow_git_tag"] = bool(self.autopilot_allow_git_tag_var.get())
+        config["models"] = self._autopilot_selected_models()
+        save_autopilot_config(config, self.autopilot_config_path)
+        self.autopilot_config = load_autopilot_config(self.autopilot_config_path)
+        stamp = _dt.datetime.now().strftime("%H:%M:%S")
+        self._replace_text(
+            self.autopilot_status_text,
+            f"Autopilot settings saved at {stamp}.\n\n"
+            f"Stage: {config['active_stage']}\n"
+            f"Target: {config['target_version']}\n"
+            f"DeepSeek key file: {config['deepseek_key_file']}\n"
+            f"Require DeepSeek: {config['require_deepseek']}\n"
+            f"Allow remote calls: {config['allow_remote_calls']}\n"
+            f"Models: {', '.join(config['models']) or 'auto'}",
+        )
+        self._log(f"Saved autopilot settings: {self.autopilot_config_path}")
+        return True
+
+    def _autopilot_runner(self) -> PhoenixAutopilot:
+        self._with_runtime_keys()
+        return PhoenixAutopilot(
+            root=Path(__file__).resolve().parent,
+            committee_config=self._config_with_runtime_keys(),
+            committee_config_path=self.config_path,
+            autopilot_config=dict(self.autopilot_config),
+        )
+
+    def _deepseek_provider_ids(self) -> List[str]:
+        providers = self.config_data.get("providers", {})
+        ids: List[str] = []
+        for name, provider in providers.items():
+            marker = f"{name} {provider.get('base_url', '')}".lower()
+            if "deepseek" in marker:
+                ids.append(name)
+        return ids
+
+    def _deepseek_model_aliases(self) -> List[str]:
+        aliases: List[str] = []
+        providers = self.config_data.get("providers", {})
+        for alias, model in self.config_data.get("models", {}).items():
+            provider_id = str(model.get("provider") or "")
+            marker = f"{alias} {provider_id} {model.get('model', '')} {providers.get(provider_id, {}).get('base_url', '')}".lower()
+            if "deepseek" in marker:
+                aliases.append(alias)
+        return aliases
+
+    def _set_deepseek_runtime_key(self) -> None:
+        key = simpledialog.askstring(
+            "DeepSeek runtime key",
+            "Paste a temporary DeepSeek API key for this Phoenix session.\nIt will stay in memory only and will not be saved to config.",
+            show="*",
+            parent=self,
+        )
+        if not key:
+            return
+        provider_ids = self._deepseek_provider_ids()
+        if not provider_ids:
+            messagebox.showerror("DeepSeek provider missing", "No DeepSeek provider is configured.")
+            return
+        for provider_id in provider_ids:
+            self.runtime_api_keys[provider_id] = key.strip()
+        self._replace_text(
+            self.autopilot_status_text,
+            "DeepSeek runtime key loaded for this GUI session.\n\nIt was not saved to config and will not be committed.",
+        )
+        self._log(f"Loaded DeepSeek runtime key for provider(s): {', '.join(provider_ids)}")
+
+    def _test_deepseek_gate(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        aliases = self._deepseek_model_aliases()
+        if not aliases:
+            messagebox.showerror("DeepSeek model missing", "No DeepSeek model alias is configured.")
+            return
+        config = dict(self.autopilot_config)
+        config["allow_remote_calls"] = True
+        config["require_deepseek"] = True
+        config["models"] = aliases[:1]
+
+        def work() -> Dict[str, Any]:
+            self._with_runtime_keys()
+            runner = PhoenixAutopilot(
+                root=Path(__file__).resolve().parent,
+                committee_config=self._config_with_runtime_keys(),
+                committee_config_path=self.config_path,
+                autopilot_config=config,
+            )
+            return runner.run_cycle()
+
+        self._replace_text(
+            self.autopilot_status_text,
+            f"Testing DeepSeek gate with {aliases[0]}...\n\nThis will make a real DeepSeek API call.",
+        )
+        self._run_background(
+            "DeepSeek gate test",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_autopilot_cycle,
+        )
+
+    def _run_autopilot_cycle(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        if not self.autopilot_allow_remote_var.get() and self.autopilot_require_deepseek_var.get():
+            messagebox.showwarning(
+                "Autopilot gate conflict",
+                "DeepSeek is required, but remote model calls are disabled. Enable remote calls or disable the DeepSeek gate.",
+            )
+            return
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().run_cycle()
+
+        self._replace_text(self.autopilot_status_text, "Autopilot cycle running...\n\nDeepSeek may be called if selected and remote calls are enabled.")
+        self._run_background(
+            "Autopilot cycle",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_autopilot_cycle,
+        )
+
+    def _after_autopilot_cycle(self, result: Any) -> None:
+        if isinstance(result, dict):
+            records = result.get("records") or {}
+            report_path = records.get("report_path") or result.get("committee", {}).get("report_path")
+            if report_path:
+                self._show_report(Path(report_path))
+            self._refresh_report_index()
+            self._update_dashboard_state()
+            self._refresh_action_queue()
+
+    def _open_latest_autopilot_records(self) -> None:
+        latest = Path(__file__).resolve().parent / "docs" / "autopilot" / "latest.md"
+        if not latest.exists():
+            messagebox.showinfo("Autopilot records", "No Autopilot record has been written yet.")
+            return
+        try:
+            text = latest.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            messagebox.showerror("Open Autopilot record failed", str(exc))
+            return
+        if hasattr(self, "autopilot_status_text"):
+            self._replace_text(self.autopilot_status_text, f"Record: {latest}\n\n{text}")
+        self._log(f"Loaded Autopilot record: {latest}")
 
     def _patch_workflow(self) -> ControlledPatchWorkflow:
         return ControlledPatchWorkflow(self.patch_root_var.get().strip() or Path.cwd())

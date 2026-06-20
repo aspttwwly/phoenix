@@ -30,6 +30,7 @@ python model_committee_gui.py
 - Control context budgets from the Settings page.
 - Inspect reports, raw prompts, model outputs, and trace files.
 - Use Patch Lab for controlled script rewrites: plan, patch proposal, review, approve, apply, verify, and rollback.
+- Use Autopilot to run one staged provider-health, verification, committee-review, and DeepSeek-gate cycle.
 - Use Provider Health Check to diagnose API-key, endpoint, timeout, Ollama, quota, and model-list failures.
 - Follow `ROADMAP.md` for staged v0.4/v0.5/v0.6 goals and acceptance criteria.
 
@@ -84,11 +85,13 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_gui.py`: Tkinter command center.
 - `model_committee_mcp.py`: MCP-facing helpers.
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
+- `phoenix_autopilot.py`: staged Autopilot controller for health checks, verification, committee review, and records.
+- `autopilot_config.json`: local Autopilot stage, target, model, and gate configuration.
 - `assets/`: Phoenix logo artwork used by the GUI.
 - `ROADMAP.md`: staged Phoenix development goals and acceptance criteria.
 - `AUTONOMOUS_PROTOCOL.md`: autonomous development and acceptance contract.
 - `VERSION_LOG.md`: milestone and candidate history.
-- `docs/`: release notes, verification records, and committee review records.
+- `docs/`: release notes, Autopilot records, verification records, and committee review records.
 - `committee_config.json`: active model/provider/role/tag configuration.
 - `committee_config.example.json`: example configuration.
 

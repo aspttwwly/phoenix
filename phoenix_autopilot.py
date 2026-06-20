@@ -1,0 +1,601 @@
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional
+
+try:
+    from .model_committee import CommitteeRunner, explain_provider_error
+except ImportError:  # pragma: no cover - supports running as a script.
+    from model_committee import CommitteeRunner, explain_provider_error
+
+
+DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
+    "active_stage": "v0.4",
+    "target_version": "v1.0",
+    "max_cycles_per_start": 1,
+    "allow_remote_calls": True,
+    "require_deepseek": True,
+    "allow_git_commit": False,
+    "allow_git_tag": False,
+    "deepseek_key_file": "deepseek_api_key.txt",
+    "models": [],
+    "verification_commands": [
+        [
+            "python",
+            "-m",
+            "py_compile",
+            "model_committee.py",
+            "model_committee_gui.py",
+            "model_committee_patch.py",
+            "phoenix_autopilot.py",
+        ]
+    ],
+}
+
+
+def default_autopilot_config_path(root: Optional[Path] = None) -> Path:
+    base = Path(root) if root else Path(__file__).resolve().parent
+    return base / "autopilot_config.json"
+
+
+def load_autopilot_config(path: Path) -> Dict[str, Any]:
+    config = json.loads(json.dumps(DEFAULT_AUTOPILOT_CONFIG))
+    if path.exists():
+        with path.open("r", encoding="utf-8") as fh:
+            incoming = json.load(fh)
+        if isinstance(incoming, dict):
+            config.update(incoming)
+    return config
+
+
+def save_autopilot_config(config: Dict[str, Any], path: Path) -> None:
+    merged = json.loads(json.dumps(DEFAULT_AUTOPILOT_CONFIG))
+    merged.update(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        json.dump(merged, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+
+
+@dataclass
+class AutopilotRecord:
+    cycle_id: str
+    stage: str
+    target_version: str
+    status: str
+    summary: str
+    verification_path: str
+    committee_review_path: str
+    state_path: str
+    report_path: str = ""
+
+    def to_dict(self) -> Dict[str, str]:
+        return {
+            "cycle_id": self.cycle_id,
+            "stage": self.stage,
+            "target_version": self.target_version,
+            "status": self.status,
+            "summary": self.summary,
+            "verification_path": self.verification_path,
+            "committee_review_path": self.committee_review_path,
+            "state_path": self.state_path,
+            "report_path": self.report_path,
+        }
+
+
+class PhoenixAutopilot:
+    def __init__(
+        self,
+        root: Path,
+        committee_config: Dict[str, Any],
+        committee_config_path: Path,
+        autopilot_config: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        self.root = Path(root).resolve()
+        self.committee_config = committee_config
+        self.committee_config_path = committee_config_path
+        self.autopilot_config = json.loads(json.dumps(DEFAULT_AUTOPILOT_CONFIG))
+        if isinstance(autopilot_config, dict):
+            self.autopilot_config.update(autopilot_config)
+
+    def run_cycle(self) -> Dict[str, Any]:
+        stage = str(self.autopilot_config.get("active_stage") or "v0.4")
+        target = str(self.autopilot_config.get("target_version") or "v1.0")
+        cycle_id = _dt.datetime.now().strftime("autopilot_%Y%m%d_%H%M%S")
+        selected_models = self._selected_models()
+
+        health = self._provider_health(selected_models)
+        verification = self._run_verification()
+        committee = self._run_committee_review(stage, target, cycle_id, selected_models, health, verification)
+        decision = self._decision(verification, committee)
+
+        records = self._write_records(
+            cycle_id=cycle_id,
+            stage=stage,
+            target=target,
+            selected_models=selected_models,
+            health=health,
+            verification=verification,
+            committee=committee,
+            decision=decision,
+        )
+        payload = {
+            "cycle_id": cycle_id,
+            "stage": stage,
+            "target_version": target,
+            "selected_models": selected_models,
+            "health": health,
+            "verification": verification,
+            "committee": committee,
+            "decision": decision,
+            "records": records.to_dict(),
+            "text": self._format_status(records, health, verification, committee, decision),
+        }
+        return payload
+
+    def _config_with_deepseek_key_file(self) -> Dict[str, Any]:
+        config = json.loads(json.dumps(self.committee_config))
+        raw_key_file = str(self.autopilot_config.get("deepseek_key_file") or "").strip()
+        if not raw_key_file:
+            return config
+        key_path = Path(raw_key_file).expanduser()
+        if not key_path.is_absolute():
+            key_path = self.root / key_path
+        if not key_path.exists():
+            return config
+        for provider_name, provider in config.get("providers", {}).items():
+            marker = f"{provider_name} {provider.get('base_url', '')}".lower()
+            if "deepseek" in marker:
+                provider["api_key_file"] = str(key_path)
+        return config
+
+    def _selected_models(self) -> List[str]:
+        configured = [str(item).strip() for item in self.autopilot_config.get("models", []) if str(item).strip()]
+        models = self.committee_config.get("models", {})
+        if configured:
+            return [alias for alias in configured if alias in models]
+
+        deepseek = []
+        local = []
+        providers = self.committee_config.get("providers", {})
+        for alias, model_cfg in sorted(models.items()):
+            provider_id = str(model_cfg.get("provider") or "")
+            provider = providers.get(provider_id, {})
+            model_name = str(model_cfg.get("model") or "")
+            marker = f"{alias} {provider_id} {model_name}".lower()
+            if "deepseek" in marker:
+                deepseek.append(alias)
+            elif provider.get("local"):
+                local.append(alias)
+        return (deepseek[:4] + local[:2]) or sorted(models)[:4]
+
+    def _provider_health(self, selected_models: List[str]) -> List[Dict[str, Any]]:
+        results: List[Dict[str, Any]] = []
+        effective_config = self._config_with_deepseek_key_file()
+        runner = CommitteeRunner(effective_config, self.committee_config_path)
+        allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
+        selected_provider_ids = {
+            str(effective_config.get("models", {}).get(alias, {}).get("provider") or "")
+            for alias in selected_models
+        }
+        for name, provider in sorted(effective_config.get("providers", {}).items()):
+            base_url = str(provider.get("base_url") or "").strip()
+            local = bool(provider.get("local"))
+            key_source = self._key_source(provider)
+            entry: Dict[str, Any] = {
+                "provider": name,
+                "base_url": base_url,
+                "local": local,
+                "key_source": key_source,
+                "selected": name in selected_provider_ids,
+                "ok": False,
+                "error": "",
+                "diagnosis": "",
+                "model_count": 0,
+            }
+            if not base_url:
+                entry["error"] = "Provider has no base_url."
+                entry["diagnosis"] = explain_provider_error(entry["error"])
+                results.append(entry)
+                continue
+            if not local and not allow_remote:
+                entry["error"] = "Remote calls disabled by autopilot_config."
+                entry["diagnosis"] = "Enable allow_remote_calls before requiring remote provider acceptance."
+                results.append(entry)
+                continue
+            try:
+                models = runner.list_provider_models(name)
+                entry["ok"] = True
+                entry["model_count"] = len(models)
+                entry["sample_models"] = models[:6]
+            except Exception as exc:
+                entry["error"] = str(exc)
+                entry["diagnosis"] = explain_provider_error(str(exc))
+            results.append(entry)
+        return results
+
+    def _key_source(self, provider: Dict[str, Any]) -> str:
+        if provider.get("local"):
+            return "not required"
+        if str(provider.get("api_key") or "").strip():
+            return "runtime/config key present"
+        key_file = str(provider.get("api_key_file") or "").strip()
+        if key_file and Path(key_file).expanduser().exists():
+            return f"file:{key_file}"
+        env_name = str(provider.get("api_key_env") or "").strip()
+        if env_name and os.environ.get(env_name):
+            return f"env:{env_name}"
+        if env_name:
+            return f"missing env:{env_name}"
+        return "missing key"
+
+    def _run_verification(self) -> List[Dict[str, Any]]:
+        checks: List[Dict[str, Any]] = []
+        for raw in self.autopilot_config.get("verification_commands", []):
+            args = [str(part) for part in raw] if isinstance(raw, list) else str(raw).split()
+            if not args:
+                continue
+            try:
+                completed = subprocess.run(
+                    args,
+                    cwd=self.root,
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                    check=False,
+                )
+                checks.append(
+                    {
+                        "command": args,
+                        "returncode": completed.returncode,
+                        "ok": completed.returncode == 0,
+                        "stdout": completed.stdout[-4000:],
+                        "stderr": completed.stderr[-4000:],
+                    }
+                )
+            except Exception as exc:
+                checks.append(
+                    {
+                        "command": args,
+                        "returncode": -1,
+                        "ok": False,
+                        "stdout": "",
+                        "stderr": str(exc),
+                    }
+                )
+        return checks
+
+    def _run_committee_review(
+        self,
+        stage: str,
+        target: str,
+        cycle_id: str,
+        models: List[str],
+        health: List[Dict[str, Any]],
+        verification: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
+        task = self._committee_task(stage, target, health, verification)
+        files = self._review_files()
+        try:
+            runner = CommitteeRunner(self._committee_config_for_models(models), self.committee_config_path)
+            payload = runner.run(
+                task=task,
+                mode="review",
+                model_aliases=models or None,
+                files=files,
+                out_dir=self.root / "runs" / cycle_id,
+                dry_run=not allow_remote,
+                max_workers=1,
+            )
+            report_path = str(payload.get("report_path") or "")
+            deepseek_ok = self._deepseek_ok(payload)
+            all_results_ok = all(bool(item.get("ok")) for item in payload.get("results", []))
+            return {
+                "ok": all_results_ok,
+                "deepseek_ok": deepseek_ok,
+                "dry_run": not allow_remote,
+                "report_path": report_path,
+                "models": models,
+                "error": "",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "deepseek_ok": False,
+                "dry_run": not allow_remote,
+                "report_path": "",
+                "models": models,
+                "error": str(exc),
+                "diagnosis": explain_provider_error(str(exc)),
+            }
+
+    def _committee_config_for_models(self, models: List[str]) -> Dict[str, Any]:
+        config = json.loads(json.dumps(self._config_with_deepseek_key_file()))
+        if not models:
+            return config
+        configured_models = config.get("models", {})
+        planner_alias = ""
+        for alias in models:
+            if "planner" in (configured_models.get(alias, {}).get("roles") or []):
+                planner_alias = alias
+                break
+        if not planner_alias:
+            planner_alias = models[0]
+        config.setdefault("settings", {})["orchestrator_model"] = planner_alias
+        return config
+
+    def _committee_task(
+        self,
+        stage: str,
+        target: str,
+        health: List[Dict[str, Any]],
+        verification: List[Dict[str, Any]],
+    ) -> str:
+        health_lines = []
+        for item in health:
+            status = "OK" if item.get("ok") else "ERROR"
+            scope = "selected" if item.get("selected") else "optional"
+            detail = item.get("diagnosis") or f"{item.get('model_count', 0)} model(s)"
+            health_lines.append(f"- {item.get('provider')}: {status}; scope={scope}; key={item.get('key_source')}; {detail}")
+        verification_lines = []
+        for item in verification:
+            status = "PASS" if item.get("ok") else "FAIL"
+            verification_lines.append(f"- {status}: {' '.join(item.get('command') or [])}")
+        return (
+            "You are the Phoenix release acceptance committee. Review the current Autopilot cycle evidence.\n"
+            f"Active stage: {stage}\n"
+            f"Target version: {target}\n\n"
+            "Current cycle provider health:\n"
+            + "\n".join(health_lines)
+            + "\n\n"
+            "Current cycle local verification:\n"
+            + "\n".join(verification_lines)
+            + "\n\n"
+            "Important: the current cycle evidence above is authoritative. Older draft notes may describe prior failed key attempts and must not override the current health results. Optional/non-selected provider failures are not blocking for this cycle unless the selected committee models depend on them.\n\n"
+            "Judge whether this stage is moving safely toward the roadmap. Focus on:\n"
+            "1. Whether the implementation matches AUTONOMOUS_PROTOCOL.md.\n"
+            "2. Whether DeepSeek is truly participating when required.\n"
+            "3. Whether local verification evidence is sufficient.\n"
+            "4. Whether the system should proceed, pause, or require a fix.\n\n"
+            "Return: Key judgment, evidence, risks, required fixes, and acceptance decision."
+        )
+
+    def _review_files(self) -> List[str]:
+        candidates = [
+            "README.md",
+            "ROADMAP.md",
+            "AUTONOMOUS_PROTOCOL.md",
+            "VERSION_LOG.md",
+            "docs/verification/v0.4-draft.md",
+            "docs/committee_reviews/v0.4-draft.md",
+            "docs/releases/v0.4-draft.md",
+            "phoenix_autopilot.py",
+        ]
+        return [str(self.root / item) for item in candidates if (self.root / item).exists()]
+
+    def _deepseek_ok(self, payload: Dict[str, Any]) -> bool:
+        for item in payload.get("results", []):
+            marker = " ".join(
+                str(item.get(key) or "")
+                for key in ("alias", "provider", "model")
+            ).lower()
+            if "deepseek" in marker and item.get("ok"):
+                return True
+        return False
+
+    def _decision(self, verification: List[Dict[str, Any]], committee: Dict[str, Any]) -> Dict[str, Any]:
+        verification_ok = all(item.get("ok") for item in verification) if verification else False
+        require_deepseek = bool(self.autopilot_config.get("require_deepseek", True))
+        deepseek_ok = bool(committee.get("deepseek_ok"))
+        if verification_ok and (not require_deepseek or deepseek_ok) and committee.get("ok"):
+            status = "PASS"
+            summary = "Verification and committee gates passed."
+        elif verification_ok and (not require_deepseek or deepseek_ok):
+            status = "NEEDS_ATTENTION"
+            summary = "Core gates passed, but at least one committee participant reported an issue."
+        else:
+            status = "BLOCKED"
+            summary = "Required verification or DeepSeek acceptance did not pass."
+        return {
+            "status": status,
+            "summary": summary,
+            "verification_ok": verification_ok,
+            "deepseek_required": require_deepseek,
+            "deepseek_ok": deepseek_ok,
+            "committee_ok": bool(committee.get("ok")),
+        }
+
+    def _write_records(
+        self,
+        cycle_id: str,
+        stage: str,
+        target: str,
+        selected_models: List[str],
+        health: List[Dict[str, Any]],
+        verification: List[Dict[str, Any]],
+        committee: Dict[str, Any],
+        decision: Dict[str, Any],
+    ) -> AutopilotRecord:
+        autopilot_dir = self.root / "docs" / "autopilot"
+        verification_dir = self.root / "docs" / "verification"
+        review_dir = self.root / "docs" / "committee_reviews"
+        for folder in (autopilot_dir, verification_dir, review_dir):
+            folder.mkdir(parents=True, exist_ok=True)
+
+        state_path = autopilot_dir / f"{cycle_id}.json"
+        verification_path = verification_dir / f"{stage}-{cycle_id}.md"
+        review_path = review_dir / f"{stage}-{cycle_id}.md"
+
+        state = {
+            "cycle_id": cycle_id,
+            "stage": stage,
+            "target_version": target,
+            "selected_models": selected_models,
+            "health": health,
+            "verification": verification,
+            "committee": committee,
+            "decision": decision,
+        }
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        verification_path.write_text(
+            self._verification_markdown(cycle_id, stage, target, verification),
+            encoding="utf-8",
+        )
+        review_path.write_text(
+            self._review_markdown(cycle_id, stage, target, selected_models, health, committee, decision),
+            encoding="utf-8",
+        )
+        latest_path = autopilot_dir / "latest.md"
+        latest_path.write_text(
+            self._cycle_markdown(cycle_id, stage, target, selected_models, health, verification, committee, decision),
+            encoding="utf-8",
+        )
+        return AutopilotRecord(
+            cycle_id=cycle_id,
+            stage=stage,
+            target_version=target,
+            status=str(decision.get("status")),
+            summary=str(decision.get("summary")),
+            verification_path=str(verification_path),
+            committee_review_path=str(review_path),
+            state_path=str(state_path),
+            report_path=str(committee.get("report_path") or ""),
+        )
+
+    def _verification_markdown(
+        self,
+        cycle_id: str,
+        stage: str,
+        target: str,
+        verification: List[Dict[str, Any]],
+    ) -> str:
+        lines = [
+            f"# Phoenix {stage} Autopilot Verification",
+            "",
+            f"- Cycle: `{cycle_id}`",
+            f"- Target: `{target}`",
+            "",
+            "## Checks",
+            "",
+        ]
+        for item in verification:
+            status = "PASS" if item.get("ok") else "FAIL"
+            command = " ".join(item.get("command") or [])
+            lines.append(f"### {status}: `{command}`")
+            if item.get("stdout"):
+                lines.append("\n```text\n" + str(item.get("stdout")).strip() + "\n```")
+            if item.get("stderr"):
+                lines.append("\n```text\n" + str(item.get("stderr")).strip() + "\n```")
+            lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
+
+    def _review_markdown(
+        self,
+        cycle_id: str,
+        stage: str,
+        target: str,
+        models: List[str],
+        health: List[Dict[str, Any]],
+        committee: Dict[str, Any],
+        decision: Dict[str, Any],
+    ) -> str:
+        lines = [
+            f"# Phoenix {stage} Autopilot Committee Review",
+            "",
+            f"- Cycle: `{cycle_id}`",
+            f"- Target: `{target}`",
+            f"- Models: `{', '.join(models) or 'auto'}`",
+            f"- Decision: `{decision.get('status')}`",
+            f"- DeepSeek OK: `{decision.get('deepseek_ok')}`",
+            f"- Report: `{committee.get('report_path') or '(not generated)'}`",
+            "",
+            "## Provider Health",
+            "",
+        ]
+        for item in health:
+            status = "OK" if item.get("ok") else "ERROR"
+            scope = "selected" if item.get("selected") else "optional"
+            lines.append(f"- `{item.get('provider')}`: {status}; {scope}; {item.get('diagnosis') or item.get('model_count')}")
+        lines.extend(["", "## Summary", "", str(decision.get("summary") or "")])
+        if committee.get("error"):
+            lines.extend(["", "## Committee Error", "", str(committee.get("error"))])
+            if committee.get("diagnosis"):
+                lines.extend(["", "Diagnosis: " + str(committee.get("diagnosis"))])
+        return "\n".join(lines).rstrip() + "\n"
+
+    def _cycle_markdown(
+        self,
+        cycle_id: str,
+        stage: str,
+        target: str,
+        models: List[str],
+        health: List[Dict[str, Any]],
+        verification: List[Dict[str, Any]],
+        committee: Dict[str, Any],
+        decision: Dict[str, Any],
+    ) -> str:
+        return "\n".join(
+            [
+                f"# Phoenix Autopilot Cycle `{cycle_id}`",
+                "",
+                f"- Stage: `{stage}`",
+                f"- Target: `{target}`",
+                f"- Status: `{decision.get('status')}`",
+                f"- Summary: {decision.get('summary')}",
+                f"- Models: `{', '.join(models) or 'auto'}`",
+                f"- Verification checks: `{sum(1 for item in verification if item.get('ok'))}/{len(verification)}`",
+                f"- DeepSeek OK: `{decision.get('deepseek_ok')}`",
+                f"- Committee report: `{committee.get('report_path') or '(not generated)'}`",
+                "",
+                "## Provider Health",
+                "",
+                *[
+                    f"- `{item.get('provider')}`: {'OK' if item.get('ok') else 'ERROR'}; {'selected' if item.get('selected') else 'optional'}; {item.get('diagnosis') or str(item.get('model_count')) + ' model(s)'}"
+                    for item in health
+                ],
+            ]
+        ).rstrip() + "\n"
+
+    def _format_status(
+        self,
+        record: AutopilotRecord,
+        health: List[Dict[str, Any]],
+        verification: List[Dict[str, Any]],
+        committee: Dict[str, Any],
+        decision: Dict[str, Any],
+    ) -> str:
+        lines = [
+            "# Phoenix Autopilot Cycle",
+            "",
+            f"Cycle: {record.cycle_id}",
+            f"Stage: {record.stage}",
+            f"Target: {record.target_version}",
+            f"Decision: {record.status}",
+            f"Summary: {record.summary}",
+            "",
+            f"Verification: {sum(1 for item in verification if item.get('ok'))}/{len(verification)} passed",
+            f"DeepSeek required: {decision.get('deepseek_required')}",
+            f"DeepSeek OK: {decision.get('deepseek_ok')}",
+            f"Committee OK: {decision.get('committee_ok')}",
+            "",
+            "Records:",
+            f"- {record.verification_path}",
+            f"- {record.committee_review_path}",
+            f"- {record.state_path}",
+        ]
+        if record.report_path:
+            lines.append(f"- {record.report_path}")
+        failed_health = [item for item in health if not item.get("ok")]
+        if failed_health:
+            lines.extend(["", "Provider issues:"])
+            for item in failed_health:
+                lines.append(f"- {item.get('provider')}: {item.get('diagnosis') or item.get('error')}")
+        if committee.get("error"):
+            lines.extend(["", "Committee error:", str(committee.get("error"))])
+        return "\n".join(lines).rstrip()

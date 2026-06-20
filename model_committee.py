@@ -80,6 +80,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "base_url": "http://127.0.0.1:11434/v1",
             "api_key_env": "",
             "api_key": "",
+            "api_key_file": "",
             "local": True,
             "timeout_seconds": 120,
         },
@@ -88,6 +89,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "base_url": "https://api.deepseek.com",
             "api_key_env": "DEEPSEEK_API_KEY",
             "api_key": "",
+            "api_key_file": "",
             "local": False,
             "timeout_seconds": 120,
         },
@@ -409,6 +411,13 @@ class OpenAICompatibleClient:
         explicit_value = str(self.provider.get("api_key") or "").strip()
         if explicit_value:
             return explicit_value
+        key_file = str(self.provider.get("api_key_file") or "").strip()
+        if key_file:
+            path = Path(key_file).expanduser()
+            if path.exists():
+                file_value = path.read_text(encoding="utf-8", errors="replace").strip()
+                if file_value:
+                    return file_value
         env_name = str(self.provider.get("api_key_env") or "").strip()
         if env_name:
             env_value = os.environ.get(env_name, "")

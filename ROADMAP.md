@@ -24,12 +24,14 @@ Core outcomes:
 - Reports and raw traces are easier to find after many runs.
 - Settings changes give clear success/failure feedback.
 - Patch Lab file/folder review flow is understandable and stable.
+- Autopilot can run a single staged cycle and write health, verification, committee, and DeepSeek-gate records.
 
 Acceptance criteria:
 - A user can run one command/button to check all configured providers.
 - Failed providers show a concrete cause and next action.
 - A failed committee run points to the affected provider/model instead of a vague warning.
 - The latest reports can be loaded and inspected without hunting through folders.
+- A user can click one Autopilot control to produce a dated local evidence bundle.
 - No secrets are committed into git.
 
 ## v0.5 - Controlled Code Agent
@@ -92,3 +94,4 @@ Acceptance criteria:
 - Model routing presets for review, debug, patch, vision, and research tasks.
 - Cost/remote-call guardrails for API providers.
 - Local knowledge notes connected to reports.
+- Autopilot loop scheduling and stop/resume controls after the one-cycle controller is stable.

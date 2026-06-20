@@ -1,0 +1,24 @@
+{
+  "active_stage": "v0.4",
+  "target_version": "v1.0",
+  "max_cycles_per_start": 1,
+  "allow_remote_calls": true,
+  "require_deepseek": true,
+  "allow_git_commit": false,
+  "allow_git_tag": false,
+  "deepseek_key_file": "deepseek_api_key.txt",
+  "models": [
+    "deepseek_v4_pro_remote"
+  ],
+  "verification_commands": [
+    [
+      "python",
+      "-m",
+      "py_compile",
+      "model_committee.py",
+      "model_committee_gui.py",
+      "model_committee_patch.py",
+      "phoenix_autopilot.py"
+    ]
+  ]
+}

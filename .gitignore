@@ -5,10 +5,16 @@ runs/
 captures/
 chat_sessions/
 .model_committee_backups/
+docs/autopilot/autopilot_*.json
+docs/autopilot/latest.md
+docs/verification/v*-autopilot_*.md
+docs/committee_reviews/v*-autopilot_*.md
 *.log
 
 .env
 .env.*
+.secrets/
+deepseek_api_key.txt
 committee_config.local.json
 
 .venv/
