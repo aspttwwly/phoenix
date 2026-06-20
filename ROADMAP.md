@@ -243,3 +243,22 @@ Acceptance criteria:
 - Session evidence makes it clear which work order produced a proposal.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v1.7 from candidate to released.
+
+## v1.8 - Work Order Patch Pipeline Layer
+
+Goal: make work-order-generated patch drafts move through a visible Review -> Manifest -> Approve -> Apply -> Verify pipeline with durable evidence at each step.
+
+Core outcomes:
+- Patch sessions write a `patch_pipeline.json` and Markdown summary alongside the patch manifest.
+- The pipeline records Check Diff, Patch Manifest, Review, Approval, Apply Patch, Verify, and Rollback stage status.
+- Patch Lab includes `Work Order Review Pipeline` to turn an existing work-order diff into manifest + review evidence.
+- Patch Lab includes `Apply + Verify Approved` to apply only explicitly approved work-order patches and immediately run verification.
+- Pipeline evidence records work order id, target version, active stage, manifest summary, apply result, verify result, and next action.
+
+Acceptance criteria:
+- Work-order review pipeline refuses to run without an active Work Order and a patch proposal.
+- Blocked diffs produce manifest and pipeline evidence but do not request review or apply.
+- Apply + Verify refuses to run without explicit approval.
+- After apply, verification status is recorded in the pipeline.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v1.8 from candidate to released.

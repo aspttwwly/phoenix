@@ -434,6 +434,150 @@ class ControlledPatchWorkflow:
         self.record_event(session_id, "patch_manifest_written", payload)
         return payload
 
+    def build_patch_pipeline_plan(
+        self,
+        manifest: Dict[str, Any],
+        *,
+        review_status: str = "not_requested",
+        work_order: Optional[Dict[str, Any]] = None,
+        apply_result: Optional[Dict[str, Any]] = None,
+        verify_result: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        check = manifest.get("check") or {}
+        check_ok = bool(check.get("ok"))
+        approved = bool(manifest.get("approved"))
+        can_apply = bool(manifest.get("can_apply"))
+        apply_ok = bool((apply_result or {}).get("ok"))
+        verify_ok = bool((verify_result or {}).get("ok"))
+        stages = [
+            {
+                "name": "check_diff",
+                "status": "done" if check_ok else "blocked",
+                "summary": check.get("message") or "",
+            },
+            {
+                "name": "patch_manifest",
+                "status": "done",
+                "summary": f"Risk={manifest.get('risk_level')}; can_apply={manifest.get('can_apply')}",
+            },
+            {
+                "name": "review",
+                "status": review_status if check_ok else "blocked",
+                "summary": "Committee review requested or completed for the current diff.",
+            },
+            {
+                "name": "approval",
+                "status": "done" if approved else "waiting",
+                "summary": "Explicit approval is required before Patch Lab can write files.",
+            },
+            {
+                "name": "apply_patch",
+                "status": "done" if apply_ok else ("ready" if can_apply else ("blocked" if not check_ok else "waiting")),
+                "summary": (apply_result or {}).get("message") or "Apply is available only after check and approval.",
+            },
+            {
+                "name": "verify",
+                "status": "done" if verify_ok else ("blocked" if verify_result and not verify_ok else ("ready" if apply_ok else "waiting")),
+                "summary": (verify_result or {}).get("command") or "Run verification after apply.",
+            },
+            {
+                "name": "rollback",
+                "status": "available" if apply_ok else "waiting",
+                "summary": "Rollback is available after apply creates a backup.",
+            },
+        ]
+        if not check_ok:
+            next_action = "Fix the diff until Check Diff passes; do not review or apply this patch."
+        elif review_status not in {"completed", "approved", "accepted"}:
+            next_action = "Complete committee review, then decide whether to approve the patch."
+        elif not approved:
+            next_action = "Read the review and manifest, then explicitly approve or revise the patch."
+        elif not apply_result:
+            next_action = "Apply the approved patch, then run verification."
+        elif not apply_ok:
+            next_action = "Inspect apply failure; revise the diff or keep the patch blocked."
+        elif not verify_result:
+            next_action = "Run verification for touched files."
+        elif verify_ok:
+            next_action = "Patch pipeline completed; preserve evidence before release."
+        else:
+            next_action = "Verification failed; fix forward or rollback from the recorded backup."
+        return {
+            "schema": "phoenix_patch_pipeline_v1",
+            "created_at": _dt.datetime.now().isoformat(timespec="seconds"),
+            "allowed_root": str(self.workspace_root),
+            "work_order": work_order or {},
+            "manifest": {
+                "risk_level": manifest.get("risk_level"),
+                "can_apply": manifest.get("can_apply"),
+                "approved": manifest.get("approved"),
+                "touched_files": list(manifest.get("touched_files") or []),
+                "manifest_files": manifest.get("manifest_files") or {},
+            },
+            "review_status": review_status,
+            "apply_result": apply_result or {},
+            "verify_result": verify_result or {},
+            "stages": stages,
+            "next_action": next_action,
+        }
+
+    def format_patch_pipeline_markdown(self, pipeline: Dict[str, Any]) -> str:
+        lines = [
+            "# Phoenix Patch Pipeline",
+            "",
+            f"- Schema: `{pipeline.get('schema')}`",
+            f"- Created: `{pipeline.get('created_at')}`",
+            f"- Allowed root: `{pipeline.get('allowed_root')}`",
+            f"- Review status: `{pipeline.get('review_status')}`",
+            f"- Next action: {pipeline.get('next_action')}",
+            "",
+            "## Work Order",
+            "",
+        ]
+        work_order = pipeline.get("work_order") or {}
+        if work_order:
+            lines.extend(
+                [
+                    f"- ID: `{work_order.get('work_order_id', '')}`",
+                    f"- Target: `{work_order.get('target_version', '')}`",
+                    f"- Stage: `{work_order.get('active_stage', '')}`",
+                ]
+            )
+        else:
+            lines.append("- none")
+        lines.extend(["", "## Stages", ""])
+        for stage in pipeline.get("stages") or []:
+            lines.append(f"- `{stage.get('name')}`: `{stage.get('status')}` - {stage.get('summary')}")
+        lines.extend(["", "## Manifest Summary", "", "```json"])
+        lines.append(json.dumps(pipeline.get("manifest") or {}, ensure_ascii=False, indent=2))
+        lines.append("```")
+        if pipeline.get("apply_result"):
+            lines.extend(["", "## Apply Result", "", "```json"])
+            lines.append(json.dumps(pipeline.get("apply_result") or {}, ensure_ascii=False, indent=2))
+            lines.append("```")
+        if pipeline.get("verify_result"):
+            lines.extend(["", "## Verify Result", "", "```json"])
+            lines.append(json.dumps(pipeline.get("verify_result") or {}, ensure_ascii=False, indent=2))
+            lines.append("```")
+        return "\n".join(lines).rstrip() + "\n"
+
+    def write_patch_pipeline_plan(self, session_id: str, pipeline: Dict[str, Any]) -> Dict[str, str]:
+        if not session_id:
+            raise ValueError("Patch session ID is required.")
+        session_dir = (self.session_root / session_id).resolve()
+        try:
+            session_dir.relative_to(self.session_root.resolve())
+        except ValueError as exc:
+            raise ValueError("Patch session path is outside managed session root.") from exc
+        session_dir.mkdir(parents=True, exist_ok=True)
+        json_path = session_dir / "patch_pipeline.json"
+        md_path = session_dir / "patch_pipeline.md"
+        json_path.write_text(json.dumps(pipeline, ensure_ascii=False, indent=2), encoding="utf-8")
+        md_path.write_text(self.format_patch_pipeline_markdown(pipeline), encoding="utf-8")
+        payload = {"pipeline_path": str(json_path), "summary_path": str(md_path), "next_action": pipeline.get("next_action")}
+        self.record_event(session_id, "patch_pipeline_written", payload)
+        return payload
+
     def create_backup(self, relative_paths: Iterable[str]) -> str:
         stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_dir = self.backup_root / stamp

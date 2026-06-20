@@ -923,6 +923,8 @@ class CommitteeApp(tk.Tk):
         ttk.Label(right, textvariable=self.patch_session_id_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(4, 0))
         ttk.Button(right, text="Load Work Order", command=self._patch_load_latest_work_order).pack(fill=tk.X, pady=(12, 0))
         ttk.Button(right, text="Generate From Work Order", command=self._patch_generate_from_work_order, style="Accent.TButton").pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Work Order Review Pipeline", command=self._patch_work_order_review_pipeline).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Apply + Verify Approved", command=self._patch_apply_verify_approved).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="1. Plan / Patch Proposal", command=self._patch_generate_proposal).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="2. Check Diff", command=self._patch_check_diff).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="3. Patch Manifest", command=self._patch_write_manifest).pack(fill=tk.X, pady=(8, 0))
@@ -3115,6 +3117,7 @@ class CommitteeApp(tk.Tk):
         self.patch_approved_var.set(False)
         self.patch_backup_dir_var.set("")
         self.patch_last_touched_files = []
+        self.patch_last_apply_result = {}
         self.patch_allowed_relative_paths = list(inputs.get("editable_paths") or [])
         self.patch_active_work_order = dict(work_order)
         self.patch_active_work_order_inputs = dict(inputs)
@@ -3276,6 +3279,56 @@ class CommitteeApp(tk.Tk):
         lines.extend(["", "---", json.dumps(manifest, ensure_ascii=False, indent=2)])
         return "\n".join(lines)
 
+    def _active_patch_work_order_summary(self) -> Dict[str, str]:
+        work_order = getattr(self, "patch_active_work_order", {}) or {}
+        if not work_order:
+            return {}
+        return {
+            "work_order_id": str(work_order.get("work_order_id") or ""),
+            "target_version": str(work_order.get("target_version") or ""),
+            "active_stage": str(work_order.get("active_stage") or ""),
+            "source": str(work_order.get("source") or ""),
+        }
+
+    def _patch_write_pipeline_plan(
+        self,
+        manifest: Dict[str, Any],
+        *,
+        review_status: str = "not_requested",
+        apply_result: Optional[Dict[str, Any]] = None,
+        verify_result: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        session_id = self._patch_ensure_session(
+            requirement=self.patch_requirement_text.get("1.0", tk.END).strip(),
+            selected_paths=manifest.get("touched_files") or self._patch_allowed_target_list(),
+        )
+        workflow = self._patch_workflow()
+        pipeline = workflow.build_patch_pipeline_plan(
+            manifest,
+            review_status=review_status,
+            work_order=self._active_patch_work_order_summary(),
+            apply_result=apply_result,
+            verify_result=verify_result,
+        )
+        paths = workflow.write_patch_pipeline_plan(session_id, pipeline)
+        pipeline["pipeline_files"] = paths
+        self.patch_last_pipeline = pipeline
+        return pipeline
+
+    def _patch_pipeline_status(self, pipeline: Dict[str, Any]) -> str:
+        lines = [
+            "# Patch Pipeline",
+            "",
+            f"Review status: {pipeline.get('review_status')}",
+            f"Next action: {pipeline.get('next_action')}",
+            f"Pipeline: {(pipeline.get('pipeline_files') or {}).get('pipeline_path', '')}",
+            "",
+            "Stages:",
+        ]
+        for stage in pipeline.get("stages") or []:
+            lines.append(f"- {stage.get('name')}: {stage.get('status')} - {stage.get('summary')}")
+        return "\n".join(lines)
+
     def _patch_write_manifest(self) -> None:
         diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
         if not diff_text:
@@ -3290,8 +3343,9 @@ class CommitteeApp(tk.Tk):
             manifest = self._patch_build_and_write_manifest(
                 diff_text,
                 allowed,
-                approved=self.patch_approved_var.get(),
+                approved=False,
             )
+            pipeline = self._patch_write_pipeline_plan(manifest, review_status="not_requested")
         except Exception as exc:
             messagebox.showerror("Patch manifest failed", str(exc))
             return
@@ -3300,7 +3354,7 @@ class CommitteeApp(tk.Tk):
         else:
             self.patch_approved_var.set(False)
             self.patch_last_touched_files = []
-        self._patch_set_status(self._patch_manifest_status(manifest))
+        self._patch_set_status(self._patch_manifest_status(manifest) + "\n\n---\n" + self._patch_pipeline_status(pipeline))
 
     def _patch_enforce_allowed_targets(self, result: PatchApplyResult) -> PatchApplyResult:
         allowed = self._patch_allowed_target_set()
@@ -3374,6 +3428,7 @@ class CommitteeApp(tk.Tk):
         self.patch_approved_var.set(False)
         self.patch_backup_dir_var.set("")
         self.patch_last_touched_files = []
+        self.patch_last_apply_result = {}
         self.patch_allowed_relative_paths = list(relative_files)
         active_work_order = dict(getattr(self, "patch_active_work_order", {}) or {})
         metadata: Dict[str, Any] = {"models": models, "source": "work_order" if active_work_order else "proposal"}
@@ -3519,13 +3574,47 @@ class CommitteeApp(tk.Tk):
                 allowed,
                 approved=self.patch_approved_var.get(),
             )
-            self._patch_set_status(self._patch_manifest_status(manifest))
+            pipeline = self._patch_write_pipeline_plan(manifest, review_status="not_requested")
         except Exception as exc:
             self._patch_set_status(
                 json.dumps(result.to_dict(), ensure_ascii=False, indent=2)
                 + f"\n\nPatch manifest could not be written: {exc}"
             )
+        else:
+            self._patch_set_status(self._patch_manifest_status(manifest) + "\n\n---\n" + self._patch_pipeline_status(pipeline))
         self._patch_record_event("diff_checked", result.to_dict())
+
+    def _patch_work_order_review_pipeline(self) -> None:
+        if not getattr(self, "patch_active_work_order", None):
+            messagebox.showerror("Missing Work Order", "Load or generate from a Patch Work Order before running this pipeline.")
+            return
+        diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
+        if not diff_text:
+            messagebox.showerror("Missing patch", "Generate or paste a patch proposal before running the review pipeline.")
+            return
+        try:
+            allowed = self._patch_prepare_allowed_targets()
+            manifest = self._patch_build_and_write_manifest(
+                diff_text,
+                allowed,
+                approved=self.patch_approved_var.get(),
+            )
+            review_status = "requested" if manifest.get("check", {}).get("ok") else "blocked"
+            pipeline = self._patch_write_pipeline_plan(manifest, review_status=review_status)
+        except Exception as exc:
+            messagebox.showerror("Patch pipeline failed", str(exc))
+            return
+        self._patch_set_status(
+            self._patch_manifest_status(manifest)
+            + "\n\n---\n"
+            + self._patch_pipeline_status(pipeline)
+            + "\n\nReview pipeline is starting..."
+        )
+        if not manifest.get("check", {}).get("ok"):
+            self.patch_approved_var.set(False)
+            self._patch_record_event("work_order_pipeline_blocked", pipeline)
+            return
+        self._patch_review_proposal()
 
     def _patch_review_proposal(self) -> None:
         diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
@@ -3544,7 +3633,9 @@ class CommitteeApp(tk.Tk):
             self.patch_last_touched_files = []
             try:
                 manifest = self._patch_build_and_write_manifest(diff_text, allowed, approved=False)
+                pipeline = self._patch_write_pipeline_plan(manifest, review_status="blocked")
                 detail = self._patch_manifest_status(manifest)
+                detail += "\n\n---\n" + self._patch_pipeline_status(pipeline)
             except Exception:
                 detail = json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
             self._patch_set_status("Review blocked because diff check failed:\n" + detail)
@@ -3553,12 +3644,14 @@ class CommitteeApp(tk.Tk):
         self.patch_last_touched_files = list(check_result.touched_files or [])
         analysis = check_result.analysis or {}
         manifest = self._patch_build_and_write_manifest(diff_text, allowed, approved=False)
+        pipeline = self._patch_write_pipeline_plan(manifest, review_status="requested")
         self._patch_record_event(
             "review_requested",
             {
                 "touched_files": self.patch_last_touched_files,
                 "analysis": analysis,
                 "manifest_path": manifest.get("manifest_files", {}).get("manifest_path", ""),
+                "pipeline_path": pipeline.get("pipeline_files", {}).get("pipeline_path", ""),
             },
         )
         task = (
@@ -3572,6 +3665,8 @@ class CommitteeApp(tk.Tk):
             f"```json\n{json.dumps(analysis, ensure_ascii=False, indent=2)}\n```\n\n"
             "Patch manifest:\n"
             f"```json\n{json.dumps(manifest, ensure_ascii=False, indent=2)}\n```\n\n"
+            "Patch pipeline:\n"
+            f"```json\n{json.dumps(pipeline, ensure_ascii=False, indent=2)}\n```\n\n"
             f"Patch proposal:\n```diff\n{diff_text}\n```"
         )
 
@@ -3592,39 +3687,53 @@ class CommitteeApp(tk.Tk):
                 "ok": not (isinstance(result, str) and result.startswith("ERROR:")),
             },
         )
+        manifest = getattr(self, "patch_last_manifest", None)
+        if isinstance(manifest, dict):
+            try:
+                self._patch_write_pipeline_plan(manifest, review_status="completed")
+            except Exception as exc:
+                self._log(f"Patch pipeline update after review failed: {exc}")
 
-    def _patch_apply(self) -> None:
+    def _patch_apply(self) -> Optional[PatchApplyResult]:
         diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
         if not diff_text:
             messagebox.showerror("Missing patch", "Paste a unified diff before applying.")
-            return
+            return None
         if not self.patch_approved_var.get():
             messagebox.showerror("Approval required", "Check `Approve patch` before applying.")
-            return
+            return None
         workflow = self._patch_workflow()
         try:
             allowed = self._patch_prepare_allowed_targets()
         except ValueError as exc:
             messagebox.showerror("Missing editable scope", str(exc))
-            return
+            return None
         self._patch_ensure_session(selected_paths=allowed)
         check_result = workflow.check_patch(diff_text, allowed_paths=allowed)
         if not check_result.ok:
             self.patch_approved_var.set(False)
             try:
                 manifest = self._patch_build_and_write_manifest(diff_text, allowed, approved=False)
+                pipeline = self._patch_write_pipeline_plan(manifest, review_status="blocked")
                 detail = self._patch_manifest_status(manifest)
+                detail += "\n\n---\n" + self._patch_pipeline_status(pipeline)
             except Exception:
                 detail = json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
             self._patch_set_status("Apply blocked because diff check failed:\n" + detail)
             self._patch_record_event("apply_blocked", check_result.to_dict())
-            return
+            return None
         manifest = self._patch_build_and_write_manifest(diff_text, allowed, approved=True)
         if not manifest.get("can_apply"):
             self.patch_approved_var.set(False)
-            self._patch_set_status("Apply blocked by patch manifest:\n" + self._patch_manifest_status(manifest))
+            pipeline = self._patch_write_pipeline_plan(manifest, review_status="completed")
             self._patch_record_event("apply_blocked_by_manifest", manifest)
-            return
+            self._patch_set_status(
+                "Apply blocked by patch manifest:\n"
+                + self._patch_manifest_status(manifest)
+                + "\n\n---\n"
+                + self._patch_pipeline_status(pipeline)
+            )
+            return None
         self._patch_record_event(
             "apply_approved",
             {
@@ -3633,15 +3742,22 @@ class CommitteeApp(tk.Tk):
             },
         )
         result = workflow.apply_patch(diff_text, approved=True, allowed_paths=allowed)
+        self.patch_last_apply_result = result.to_dict()
         if result.ok:
             self.patch_backup_dir_var.set(result.backup_dir)
             self.patch_last_touched_files = list(result.touched_files or [])
             self.patch_approved_var.set(False)
-        self._patch_set_status(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        pipeline = self._patch_write_pipeline_plan(manifest, review_status="completed", apply_result=result.to_dict())
+        self._patch_set_status(
+            json.dumps(result.to_dict(), ensure_ascii=False, indent=2)
+            + "\n\n---\n"
+            + self._patch_pipeline_status(pipeline)
+        )
         self._patch_record_event("patch_applied", result.to_dict())
         self._update_dashboard_state()
+        return result
 
-    def _patch_verify(self) -> None:
+    def _patch_verify(self) -> Dict[str, Any]:
         workflow = self._patch_workflow()
         touched = getattr(self, "patch_last_touched_files", [])
         if not touched:
@@ -3656,6 +3772,52 @@ class CommitteeApp(tk.Tk):
         result = workflow.verify(touched, self.patch_verify_command_var.get().strip())
         self._patch_set_status(json.dumps(result, ensure_ascii=False, indent=2))
         self._patch_record_event("verified", result)
+        manifest = getattr(self, "patch_last_manifest", None)
+        if isinstance(manifest, dict):
+            try:
+                pipeline = self._patch_write_pipeline_plan(
+                    manifest,
+                    review_status="completed",
+                    apply_result=getattr(self, "patch_last_apply_result", {}) or None,
+                    verify_result=result,
+                )
+                self._patch_set_status(
+                    json.dumps(result, ensure_ascii=False, indent=2)
+                    + "\n\n---\n"
+                    + self._patch_pipeline_status(pipeline)
+                )
+            except Exception as exc:
+                self._log(f"Patch pipeline update after verify failed: {exc}")
+        return result
+
+    def _patch_apply_verify_approved(self) -> None:
+        if not getattr(self, "patch_active_work_order", None):
+            messagebox.showerror("Missing Work Order", "Load or generate from a Patch Work Order before running this pipeline.")
+            return
+        apply_result = self._patch_apply()
+        if not apply_result or not apply_result.ok:
+            return
+        verify_result = self._patch_verify()
+        manifest = getattr(self, "patch_last_manifest", None)
+        if isinstance(manifest, dict):
+            try:
+                pipeline = self._patch_write_pipeline_plan(
+                    manifest,
+                    review_status="completed",
+                    apply_result=apply_result.to_dict(),
+                    verify_result=verify_result,
+                )
+                self._patch_set_status(
+                    "# Apply + Verify Pipeline\n\n"
+                    + "Apply result:\n"
+                    + json.dumps(apply_result.to_dict(), ensure_ascii=False, indent=2)
+                    + "\n\nVerify result:\n"
+                    + json.dumps(verify_result, ensure_ascii=False, indent=2)
+                    + "\n\n---\n"
+                    + self._patch_pipeline_status(pipeline)
+                )
+            except Exception as exc:
+                self._log(f"Patch pipeline final update failed: {exc}")
 
     def _patch_rollback(self) -> None:
         backup_dir = self.patch_backup_dir_var.get().strip()

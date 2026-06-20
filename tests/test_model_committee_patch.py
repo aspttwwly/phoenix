@@ -257,6 +257,75 @@ deleted file mode 100644
 
         self.assertTrue(any("py_compile" in command for command in commands))
 
+    def test_patch_pipeline_plan_tracks_review_and_approval_state(self) -> None:
+        self.write_file("a.py", "print('a')\n")
+        patch = """diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1 +1 @@
+-print('a')
++print('changed')
+"""
+        manifest = self.workflow.build_patch_manifest(patch, requirement="change a", allowed_paths=["a.py"])
+
+        pipeline = self.workflow.build_patch_pipeline_plan(
+            manifest,
+            review_status="requested",
+            work_order={"work_order_id": "wo-1", "target_version": "v1.8", "active_stage": "v1.8"},
+        )
+
+        statuses = {stage["name"]: stage["status"] for stage in pipeline["stages"]}
+        self.assertEqual(pipeline["schema"], "phoenix_patch_pipeline_v1")
+        self.assertEqual(pipeline["work_order"]["work_order_id"], "wo-1")
+        self.assertEqual(statuses["check_diff"], "done")
+        self.assertEqual(statuses["review"], "requested")
+        self.assertEqual(statuses["approval"], "waiting")
+        self.assertEqual(statuses["apply_patch"], "waiting")
+        self.assertIn("Complete committee review", pipeline["next_action"])
+
+    def test_patch_pipeline_plan_ready_for_verify_after_apply(self) -> None:
+        self.write_file("a.py", "print('a')\n")
+        patch = """diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1 +1 @@
+-print('a')
++print('changed')
+"""
+        manifest = self.workflow.build_patch_manifest(patch, requirement="change a", allowed_paths=["a.py"], approved=True)
+        apply_result = {"ok": True, "message": "Patch applied.", "backup_dir": "backup", "touched_files": ["a.py"]}
+
+        pipeline = self.workflow.build_patch_pipeline_plan(
+            manifest,
+            review_status="completed",
+            apply_result=apply_result,
+        )
+
+        statuses = {stage["name"]: stage["status"] for stage in pipeline["stages"]}
+        self.assertEqual(statuses["apply_patch"], "done")
+        self.assertEqual(statuses["verify"], "ready")
+        self.assertEqual(statuses["rollback"], "available")
+        self.assertIn("Run verification", pipeline["next_action"])
+
+    def test_patch_pipeline_plan_written_to_session(self) -> None:
+        self.write_file("a.py", "print('a')\n")
+        patch = """diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1 +1 @@
+-print('a')
++print('changed')
+"""
+        session_id = self.workflow.start_session("change a", selected_paths=["a.py"])
+        manifest = self.workflow.build_patch_manifest(patch, requirement="change a", allowed_paths=["a.py"])
+        pipeline = self.workflow.build_patch_pipeline_plan(manifest, review_status="requested")
+
+        paths = self.workflow.write_patch_pipeline_plan(session_id, pipeline)
+
+        self.assertTrue(Path(paths["pipeline_path"]).exists())
+        self.assertTrue(Path(paths["summary_path"]).exists())
+        self.assertIn("Patch Pipeline", Path(paths["summary_path"]).read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
