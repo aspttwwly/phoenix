@@ -64,6 +64,8 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "patch_loop_require_approval": True,
     "patch_loop_verify_command": "",
     "patch_loop_models": [],
+    "patch_loop_semantic_review_required": True,
+    "patch_loop_semantic_review_models": [],
     "review_max_file_chars": 12000,
     "review_max_total_context_chars": 45000,
     "review_max_context_files": 14,
@@ -786,7 +788,11 @@ class PhoenixAutopilot:
         )
         return "\n".join(lines).rstrip()
 
-    def run_patch_repair_loop(self, proposal_diff: str = "") -> Dict[str, Any]:
+    def run_patch_repair_loop(
+        self,
+        proposal_diff: str = "",
+        semantic_review: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         stage = str(self.autopilot_config.get("active_stage") or "v0.4")
         target = str(self.autopilot_config.get("target_version") or "v1.0")
         loop_id = _dt.datetime.now().strftime("patch_loop_%Y%m%d_%H%M%S")
@@ -794,6 +800,7 @@ class PhoenixAutopilot:
         allow_apply = bool(self.autopilot_config.get("patch_loop_allow_apply", False))
         require_approval = bool(self.autopilot_config.get("patch_loop_require_approval", True))
         approved_for_apply = bool(allow_apply and not require_approval)
+        semantic_review_required = bool(self.autopilot_config.get("patch_loop_semantic_review_required", True))
         verify_command = str(self.autopilot_config.get("patch_loop_verify_command") or "").strip()
         workflow = ControlledPatchWorkflow(self.root)
         iterations: List[Dict[str, Any]] = []
@@ -840,6 +847,7 @@ class PhoenixAutopilot:
                         "work_order_id": current_work_order.get("work_order_id", ""),
                         "allow_apply": allow_apply,
                         "require_approval": require_approval,
+                        "semantic_review_required": semantic_review_required,
                     },
                 )
                 iteration["session_id"] = session_id
@@ -925,6 +933,39 @@ class PhoenixAutopilot:
                 )
                 break
 
+            semantic_gate = self._normalize_patch_semantic_review(semantic_review)
+            if semantic_gate is None:
+                semantic_gate = self._run_patch_semantic_review(
+                    loop_id=loop_id,
+                    iteration=index,
+                    work_order=current_work_order,
+                    inputs=inputs,
+                    diff_text=diff_text,
+                    manifest=manifest,
+                )
+            semantic_files = self._write_patch_semantic_review(session_id, semantic_gate)
+            iteration["semantic_review"] = {
+                "required": semantic_review_required,
+                "ok": bool(semantic_gate.get("ok")),
+                "verdict": semantic_gate.get("verdict"),
+                "reason": semantic_gate.get("reason") or semantic_gate.get("error") or "",
+                "models": semantic_gate.get("models") or [],
+                "dry_run": bool(semantic_gate.get("dry_run")),
+            }
+            iteration["artifacts"]["semantic_review"] = semantic_files
+            if semantic_review_required and not semantic_gate.get("ok"):
+                message = (
+                    "Semantic review gate blocked apply: "
+                    f"{semantic_gate.get('verdict') or 'NO_VERDICT'} - "
+                    f"{semantic_gate.get('reason') or semantic_gate.get('error') or 'No explicit approval.'}"
+                )
+                iteration["status"] = "semantic_review_blocked"
+                iteration["blockers"].append(message)
+                blockers.append(message)
+                status = "semantic_review_blocked"
+                next_action = "Revise the diff or obtain an explicit semantic APPROVE before controlled apply."
+                break
+
             apply_result = workflow.apply_patch(diff_text, approved=True, allowed_paths=target_files).to_dict()
             iteration["apply_result"] = apply_result
             pipeline = workflow.build_patch_pipeline_plan(
@@ -1005,13 +1046,12 @@ class PhoenixAutopilot:
             "allow_apply": allow_apply,
             "require_approval": require_approval,
             "approved_for_apply": approved_for_apply,
+            "semantic_review_required": semantic_review_required,
             "verify_command": verify_command,
             "iterations": iterations,
             "blockers": blockers,
             "next_action": next_action,
         }
-        record_paths = self._write_patch_loop_record(result)
-        result["records"] = record_paths
         record_paths = self._write_patch_loop_record(result)
         result["records"] = record_paths
         self._record_patch_loop_stage_progress(result)
@@ -1029,6 +1069,7 @@ class PhoenixAutopilot:
             f"Iterations: {len(result.get('iterations') or [])}/{result.get('max_iterations')}",
             f"Apply allowed: {result.get('allow_apply')}",
             f"Require approval: {result.get('require_approval')}",
+            f"Semantic review required: {result.get('semantic_review_required')}",
             "",
             "Next action:",
             str(result.get("next_action") or ""),
@@ -1055,6 +1096,12 @@ class PhoenixAutopilot:
                     f"  manifest: check={manifest.get('check_ok')} risk={manifest.get('risk_level')} "
                     f"touched={len(manifest.get('touched_files') or [])}"
                 )
+            semantic = item.get("semantic_review") or {}
+            if semantic:
+                lines.append(
+                    f"  semantic review: ok={semantic.get('ok')} verdict={semantic.get('verdict')} "
+                    f"models={', '.join(semantic.get('models') or []) or 'none'}"
+                )
             for blocker in item.get("blockers") or []:
                 lines.append(f"  blocker: {blocker}")
         return "\n".join(lines).rstrip()
@@ -1078,6 +1125,26 @@ class PhoenixAutopilot:
             candidates = [str(item).strip() for item in configured if str(item).strip()]
         if not candidates:
             candidates = self._selected_models()
+        models = self.committee_config.get("models", {})
+        return [alias for alias in candidates if alias in models]
+
+    def _patch_loop_semantic_review_models(self) -> List[str]:
+        configured = self.autopilot_config.get("patch_loop_semantic_review_models") or []
+        if isinstance(configured, str):
+            candidates = [
+                item.strip()
+                for item in configured.replace(";", "\n").replace(",", "\n").splitlines()
+                if item.strip()
+            ]
+        else:
+            candidates = [str(item).strip() for item in configured if str(item).strip()]
+        if not candidates:
+            candidates = self._selected_models()
+            generator_models = self._patch_loop_models()
+            if len(candidates) > 1 and generator_models:
+                primary = generator_models[0]
+                filtered = [alias for alias in candidates if alias != primary]
+                candidates = filtered or candidates
         models = self.committee_config.get("models", {})
         return [alias for alias in candidates if alias in models]
 
@@ -1145,6 +1212,157 @@ class PhoenixAutopilot:
             + "\n\nReturn sections: findings, repair plan, ```diff patch proposal```, risks, verification command."
         )
 
+    def _run_patch_semantic_review(
+        self,
+        *,
+        loop_id: str,
+        iteration: int,
+        work_order: Dict[str, Any],
+        inputs: Dict[str, Any],
+        diff_text: str,
+        manifest: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        models = self._patch_loop_semantic_review_models()
+        allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
+        if not models:
+            return self._normalize_patch_semantic_review(
+                {
+                    "ok": False,
+                    "verdict": "BLOCK",
+                    "reason": "No semantic review models are configured.",
+                    "models": [],
+                    "dry_run": not allow_remote,
+                }
+            ) or {}
+        task = self._patch_semantic_review_task(work_order, inputs, diff_text, manifest)
+        try:
+            runner = CommitteeRunner(self._committee_config_for_models(models), self.committee_config_path)
+            payload = runner.run(
+                task=task,
+                mode="review",
+                model_aliases=models,
+                files=inputs.get("target_files") or [],
+                out_dir=self.root / "runs" / loop_id / f"iteration_{iteration}_semantic_review",
+                dry_run=not allow_remote,
+                max_workers=1,
+            )
+            report_path = Path(str(payload.get("report_path") or ""))
+            report = report_path.read_text(encoding="utf-8", errors="replace") if report_path.exists() else ""
+            review = self._semantic_review_from_payload(payload, report, dry_run=not allow_remote)
+            review["report_path"] = str(report_path) if report_path else ""
+            review["models"] = models
+            return review
+        except Exception as exc:
+            return self._normalize_patch_semantic_review(
+                {
+                    "ok": False,
+                    "verdict": "BLOCK",
+                    "reason": str(exc),
+                    "error": str(exc),
+                    "diagnosis": explain_provider_error(str(exc)),
+                    "models": models,
+                    "dry_run": not allow_remote,
+                }
+            ) or {}
+
+    def _patch_semantic_review_task(
+        self,
+        work_order: Dict[str, Any],
+        inputs: Dict[str, Any],
+        diff_text: str,
+        manifest: Dict[str, Any],
+    ) -> str:
+        manifest_summary = {
+            "risk_level": manifest.get("risk_level"),
+            "risk_reasons": manifest.get("risk_reasons") or [],
+            "touched_files": manifest.get("touched_files") or [],
+            "check_ok": bool((manifest.get("check") or {}).get("ok")),
+            "approval_state": manifest.get("approval_state"),
+        }
+        return (
+            "You are the second-model semantic review gate for Phoenix Autopilot.\n"
+            "Your job is to decide whether this patch is safe to apply, not to generate a new patch.\n\n"
+            "Return the first line exactly as one of:\n"
+            "VERDICT: APPROVE\n"
+            "VERDICT: BLOCK\n"
+            "VERDICT: NEEDS_CHANGES\n\n"
+            "Approve only if the diff is semantically aligned with the Work Order, stays inside the editable scope, "
+            "does not broaden behavior unexpectedly, and the verification plan is adequate. Block if there is any "
+            "scope, safety, data-loss, secret, runtime, or unclear behavior risk.\n\n"
+            f"Work order: {work_order.get('work_order_id')}\n"
+            f"Allowed root: {inputs.get('allowed_root')}\n"
+            "Editable files:\n"
+            + "".join(f"- {path}\n" for path in inputs.get("editable_paths") or [])
+            + "\nManifest summary:\n"
+            + json.dumps(manifest_summary, ensure_ascii=False, indent=2)
+            + "\n\nRequirement:\n"
+            + str(inputs.get("requirement") or "")
+            + "\n\nPatch proposal:\n```diff\n"
+            + diff_text.strip()
+            + "\n```\n\n"
+            "After the VERDICT line, include: key evidence, semantic risks, scope check, and required fixes."
+        )
+
+    def _semantic_review_from_payload(self, payload: Dict[str, Any], report: str, *, dry_run: bool) -> Dict[str, Any]:
+        outputs = []
+        verdicts = []
+        for item in payload.get("results") or []:
+            text = str(item.get("output") or "")
+            if text.strip():
+                outputs.append(text)
+                verdicts.append(self._parse_semantic_verdict(text))
+        verdict = "BLOCK"
+        if any(item == "BLOCK" for item in verdicts):
+            verdict = "BLOCK"
+        elif any(item == "NEEDS_CHANGES" for item in verdicts):
+            verdict = "NEEDS_CHANGES"
+        elif any(item == "APPROVE" for item in verdicts):
+            verdict = "APPROVE"
+        elif report:
+            verdict = self._parse_semantic_verdict(report)
+        reason = self._semantic_review_reason(outputs or [report])
+        ok = bool(verdict == "APPROVE" and not dry_run)
+        if dry_run:
+            reason = "Semantic review was dry-run; apply cannot be approved without a live model verdict."
+        return self._normalize_patch_semantic_review(
+            {
+                "ok": ok,
+                "verdict": verdict,
+                "reason": reason,
+                "dry_run": dry_run,
+            }
+        ) or {}
+
+    def _parse_semantic_verdict(self, text: str) -> str:
+        match = re.search(r"(?im)^\s*VERDICT\s*:\s*(APPROVE|BLOCK|NEEDS_CHANGES)\b", text)
+        if match:
+            return match.group(1).upper()
+        return "BLOCK"
+
+    def _semantic_review_reason(self, outputs: List[str]) -> str:
+        for output in outputs:
+            for line in str(output or "").splitlines():
+                clean = line.strip()
+                if clean and not clean.upper().startswith("VERDICT:"):
+                    return clean[:500]
+        return "No semantic review rationale was provided."
+
+    def _normalize_patch_semantic_review(self, review: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if review is None:
+            return None
+        verdict = str(review.get("verdict") or ("APPROVE" if review.get("ok") else "BLOCK")).strip().upper()
+        if verdict not in {"APPROVE", "BLOCK", "NEEDS_CHANGES"}:
+            verdict = "BLOCK"
+        normalized = dict(review)
+        normalized.setdefault("schema", "phoenix_patch_semantic_review_v1")
+        normalized.setdefault("created_at", _utc_now())
+        normalized["verdict"] = verdict
+        normalized["ok"] = bool(normalized.get("ok") and verdict == "APPROVE" and not normalized.get("dry_run"))
+        normalized.setdefault("reason", "")
+        normalized.setdefault("models", [])
+        normalized.setdefault("dry_run", False)
+        return normalized
+
     def _extract_patch_diff(self, text: str) -> str:
         for pattern in (
             r"```(?:diff|patch)\s*\n(.*?)```",
@@ -1168,6 +1386,39 @@ class PhoenixAutopilot:
         path = session_dir / "proposal.diff"
         path.write_text(diff_text.rstrip() + "\n", encoding="utf-8")
         return str(path)
+
+    def _write_patch_semantic_review(self, session_id: str, review: Dict[str, Any]) -> Dict[str, str]:
+        session_dir = (self.root / "patch_sessions" / session_id).resolve()
+        try:
+            session_dir.relative_to((self.root / "patch_sessions").resolve())
+        except ValueError as exc:
+            raise ValueError("Semantic review path escapes managed patch_sessions.") from exc
+        session_dir.mkdir(parents=True, exist_ok=True)
+        json_path = session_dir / "semantic_review.json"
+        md_path = session_dir / "semantic_review.md"
+        json_path.write_text(json.dumps(review, ensure_ascii=False, indent=2), encoding="utf-8")
+        md_path.write_text(self._format_patch_semantic_review_markdown(review), encoding="utf-8")
+        return {"review_path": str(json_path), "summary_path": str(md_path)}
+
+    def _format_patch_semantic_review_markdown(self, review: Dict[str, Any]) -> str:
+        lines = [
+            "# Phoenix Patch Semantic Review Gate",
+            "",
+            f"- Schema: `{review.get('schema')}`",
+            f"- Created: `{review.get('created_at')}`",
+            f"- Verdict: `{review.get('verdict')}`",
+            f"- OK: `{review.get('ok')}`",
+            f"- Dry run: `{review.get('dry_run')}`",
+            f"- Models: `{', '.join(review.get('models') or [])}`",
+            f"- Report: `{review.get('report_path', '')}`",
+            "",
+            "## Reason",
+            "",
+            str(review.get("reason") or review.get("error") or "(none)"),
+        ]
+        if review.get("diagnosis"):
+            lines.extend(["", "## Diagnosis", "", str(review.get("diagnosis"))])
+        return "\n".join(lines).rstrip() + "\n"
 
     def _write_patch_loop_record(self, result: Dict[str, Any]) -> Dict[str, str]:
         root = self.root / "patch_sessions" / "autopilot_loops"
@@ -1210,10 +1461,11 @@ class PhoenixAutopilot:
                     "max_iterations": result.get("max_iterations"),
                     "allow_apply": result.get("allow_apply"),
                     "require_approval": result.get("require_approval"),
+                    "semantic_review_required": result.get("semantic_review_required"),
                 },
                 blockers=result.get("blockers") or [],
                 completed_work=[
-                    "Autopilot connected Patch Work Order, manifest, pipeline, apply/verify, and repair-loop evidence.",
+                    "Autopilot connected Patch Work Order, semantic review gate, manifest, pipeline, apply/verify, and repair-loop evidence.",
                     f"Patch loop status: {result.get('status')}.",
                 ],
                 artifacts=list((result.get("records") or {}).values()),

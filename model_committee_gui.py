@@ -993,6 +993,7 @@ class CommitteeApp(tk.Tk):
         self.autopilot_patch_loop_max_var = tk.StringVar()
         self.autopilot_patch_loop_allow_apply_var = tk.BooleanVar()
         self.autopilot_patch_loop_require_approval_var = tk.BooleanVar()
+        self.autopilot_patch_loop_semantic_review_var = tk.BooleanVar()
         self.autopilot_patch_loop_verify_var = tk.StringVar()
 
         grid = ttk.Frame(left, style="Panel.TFrame")
@@ -1027,7 +1028,8 @@ class CommitteeApp(tk.Tk):
         patch_checks.pack(fill=tk.X, pady=(0, 12))
         ttk.Checkbutton(patch_checks, text="Patch loop enabled", variable=self.autopilot_patch_loop_enabled_var).pack(side=tk.LEFT, padx=(0, 16))
         ttk.Checkbutton(patch_checks, text="Allow controlled apply", variable=self.autopilot_patch_loop_allow_apply_var).pack(side=tk.LEFT, padx=(0, 16))
-        ttk.Checkbutton(patch_checks, text="Require patch approval", variable=self.autopilot_patch_loop_require_approval_var).pack(side=tk.LEFT)
+        ttk.Checkbutton(patch_checks, text="Require patch approval", variable=self.autopilot_patch_loop_require_approval_var).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(patch_checks, text="Require semantic review", variable=self.autopilot_patch_loop_semantic_review_var).pack(side=tk.LEFT)
 
         ttk.Label(left, text="Autopilot Status").pack(anchor=tk.W)
         self.autopilot_status_text = tk.Text(left, height=22, wrap=tk.WORD)
@@ -2447,6 +2449,7 @@ class CommitteeApp(tk.Tk):
         self.autopilot_patch_loop_max_var.set(str(self.autopilot_config.get("patch_loop_max_iterations") or 1))
         self.autopilot_patch_loop_allow_apply_var.set(bool(self.autopilot_config.get("patch_loop_allow_apply", False)))
         self.autopilot_patch_loop_require_approval_var.set(bool(self.autopilot_config.get("patch_loop_require_approval", True)))
+        self.autopilot_patch_loop_semantic_review_var.set(bool(self.autopilot_config.get("patch_loop_semantic_review_required", True)))
         self.autopilot_patch_loop_verify_var.set(str(self.autopilot_config.get("patch_loop_verify_command") or ""))
         checkpoint_paths = self.autopilot_config.get("git_checkpoint_paths") or []
         if isinstance(checkpoint_paths, str):
@@ -2488,6 +2491,7 @@ class CommitteeApp(tk.Tk):
         config["patch_loop_max_iterations"] = min(max(patch_loop_max, 1), 5)
         config["patch_loop_allow_apply"] = bool(self.autopilot_patch_loop_allow_apply_var.get())
         config["patch_loop_require_approval"] = bool(self.autopilot_patch_loop_require_approval_var.get())
+        config["patch_loop_semantic_review_required"] = bool(self.autopilot_patch_loop_semantic_review_var.get())
         config["patch_loop_verify_command"] = self.autopilot_patch_loop_verify_var.get().strip()
         config["git_checkpoint_paths"] = self._split_setting_list(self.autopilot_git_paths_var.get())
         config["git_commit_message"] = self.autopilot_git_commit_message_var.get().strip() or "chore: phoenix autopilot checkpoint"
@@ -2510,7 +2514,8 @@ class CommitteeApp(tk.Tk):
             f"Allow git commit: {config['allow_git_commit']} ({', '.join(config['git_checkpoint_paths']) or 'no paths'})\n"
             f"Allow git tag: {config['allow_git_tag']} ({config['git_tag_name'] or 'no tag'})\n"
             f"Patch loop: enabled={config['patch_loop_enabled']}; max={config['patch_loop_max_iterations']}; "
-            f"allow_apply={config['patch_loop_allow_apply']}; require_approval={config['patch_loop_require_approval']}\n"
+            f"allow_apply={config['patch_loop_allow_apply']}; require_approval={config['patch_loop_require_approval']}; "
+            f"semantic_review={config['patch_loop_semantic_review_required']}\n"
             f"Models: {', '.join(config['models']) or 'auto'}",
         )
         self._log(f"Saved autopilot settings: {self.autopilot_config_path}")

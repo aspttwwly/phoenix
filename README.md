@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v1.9 is the latest official milestone, with v2.0 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, and the first bounded Autopilot patch/repair loop.
+Current state: v2.0 is the latest official milestone, with v2.1 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, and an apply-time semantic review gate.
 
 ## Start
 
@@ -38,13 +38,13 @@ python release_gate.py v1.9
 
 You can also run this from the Phoenix GUI: open `Autopilot`, set `Target version`, then click `Run Release Gate`. Version-specific BAT files remain available as a fallback, such as `run_v1_2_release_gate.bat` and `run_v1_3_release_gate.bat`.
 
-For v2.0 specifically, run this first if the candidate implementation has not been committed yet:
+For v2.1 specifically, run this first if the candidate implementation has not been committed yet:
 
 ```text
-commit_v2_0_candidate.bat
+commit_v2_1_candidate.bat
 ```
 
-Then run the release gate from the GUI or `run_v2_0_release_gate.bat`.
+Then run the release gate from the GUI or `run_v2_1_release_gate.bat`.
 
 For older v1.3 local repairs only, if `v1.3` was tagged before the candidate implementation commit, run:
 
@@ -75,6 +75,7 @@ This verifies locally, commits the v1.3 implementation files, and moves the loca
 - Write Patch Pipeline evidence that tracks review, approval, apply, verify, rollback, and next action for a work-order diff.
 - Capture failed verification as a reusable failure sample and repair Work Order, then request a repair diff.
 - Run a bounded Autopilot patch/repair loop that can generate or accept a diff, write manifest/pipeline evidence, wait for approval by default, and create repair Work Orders after verification failure.
+- Require a second-model semantic review gate before Autopilot controlled apply can write files.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Preview release readiness before running a live release gate.
 - Commit release candidates from Autopilot after local verification.
@@ -111,6 +112,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - Autopilot patch work orders are written into ignored local `patch_sessions/work_orders/` folders and do not apply patches.
 - Autopilot patch/repair loop records are written into ignored local `patch_sessions/autopilot_loops/` folders.
 - Autopilot patch/repair loop waits for approval by default and only applies when controlled apply is explicitly enabled and approval gating is disabled.
+- Autopilot controlled apply requires a semantic review verdict of `APPROVE` when `Require semantic review` is enabled.
 - Loading a Patch Work Order into Patch Lab is read-only; generating a proposal still does not apply the patch.
 - Work-order Apply + Verify still requires the `Approve patch` checkbox before any file write.
 - Release Gate refuses to tag a release when release-relevant candidate files are still uncommitted.
@@ -136,7 +138,7 @@ Folder targets are expanded into supported text/code files using the current Set
 
 When Autopilot has created a Patch Work Order, open `Patch Lab` and click `Load Work Order` to fill the allowed root, target files, and requirement. Click `Generate From Work Order` when you want the patch models to produce a diff proposal from that work order. After a diff exists, click `Work Order Review Pipeline` to write manifest/pipeline evidence and request review. Use `Apply + Verify Approved` only after reading the review and checking `Approve patch`. If verification fails, Phoenix writes a failure sample and repair Work Order; click `Generate Repair Diff` to ask the patch models for a minimal follow-up fix.
 
-From `Autopilot`, enable `Patch loop enabled` and click `Run Patch/Repair Loop` to let Phoenix run this same flow as a bounded loop. The default loop stops at `waiting_for_approval`; controlled file writes require explicit patch-loop settings.
+From `Autopilot`, enable `Patch loop enabled` and click `Run Patch/Repair Loop` to let Phoenix run this same flow as a bounded loop. The default loop stops at `waiting_for_approval`; controlled file writes require explicit patch-loop settings plus a semantic review `APPROVE` verdict when the review gate is enabled.
 
 ## API Keys
 

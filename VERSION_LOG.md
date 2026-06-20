@@ -22,6 +22,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v1.8 | Released | 2026-06-20 | `v1.8` | Work Order Patch Pipeline Layer: work-order diffs write pipeline evidence and can flow through manifest, review, approved apply, and verification. | `docs/verification/v1.8.md` | `docs/committee_reviews/v1.8-final.md` |
 | v1.9 | Released | 2026-06-20 | `v1.9` | Verification Failure Repair Loop Layer: failed verification creates a failure sample, repair Work Order, and model-ready repair diff request. | `docs/verification/v1.9.md` | `docs/committee_reviews/v1.9-final.md` |
 | v2.0 | Released | 2026-06-20 | `v2.0` | Autopilot Patch/Repair Loop Slice: bounded loop for diff proposal, manifest/pipeline evidence, approval stop, controlled apply/verify, and repair Work Order generation. | `docs/verification/v2.0.md` | `docs/committee_reviews/v2.0-final.md` |
+| v2.1 | Candidate | 2026-06-20 | pending | Semantic Review Gate Slice: Autopilot controlled apply now requires a second-model semantic APPROVE verdict before writing files. | `docs/verification/v2.1-draft.md` | `docs/committee_reviews/v2.1-draft.md` |
 
 ## Current Working Notes
 
@@ -49,3 +50,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v1.9 released after live DeepSeek gate `autopilot_20260620_213243`.
 - v2.0 candidate connects the patch/repair workflow to Autopilot with bounded iterations, approval-first defaults, and controlled apply/verify/repair behavior.
 - v2.0 released after live DeepSeek gate `autopilot_20260620_223236`.
+- v2.1 candidate adds an apply-time semantic review gate that blocks controlled apply unless a second model returns an explicit APPROVE verdict.

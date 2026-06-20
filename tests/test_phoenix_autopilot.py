@@ -451,7 +451,15 @@ class PhoenixAutopilotTests(unittest.TestCase):
             )
             autopilot.create_patch_work_order("Introduce a controlled compile failure.")
 
-            result = autopilot.run_patch_repair_loop(proposal_diff=diff)
+            result = autopilot.run_patch_repair_loop(
+                proposal_diff=diff,
+                semantic_review={
+                    "ok": True,
+                    "verdict": "APPROVE",
+                    "reason": "Test semantic gate approval.",
+                    "models": ["semantic_test_model"],
+                },
+            )
             latest = autopilot.patch_plan_store.read_latest_work_order()
             failure_exists = Path(result["iterations"][0]["artifacts"]["verification_failure"]["failure_path"]).exists()
             target_text = target.read_text(encoding="utf-8")
@@ -463,6 +471,53 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertTrue(failure_exists)
         self.assertEqual(latest["source"], "verification_failure_repair")
         self.assertIn("def value(:", target_text)
+
+    def test_patch_loop_semantic_review_blocks_apply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True, text=True)
+            target = root / "app.py"
+            target.write_text("print('old')\n", encoding="utf-8")
+            diff = (
+                "diff --git a/app.py b/app.py\n"
+                "--- a/app.py\n"
+                "+++ b/app.py\n"
+                "@@ -1,1 +1,1 @@\n"
+                "-print('old')\n"
+                "+print('new')\n"
+            )
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "auto_stage_plan": False,
+                    "patch_work_order_files": ["app.py"],
+                    "patch_loop_allow_apply": True,
+                    "patch_loop_require_approval": False,
+                    "patch_loop_semantic_review_required": True,
+                },
+            )
+            autopilot.create_patch_work_order("Change app.py output.")
+
+            result = autopilot.run_patch_repair_loop(
+                proposal_diff=diff,
+                semantic_review={
+                    "ok": False,
+                    "verdict": "BLOCK",
+                    "reason": "Semantic risk was found.",
+                    "models": ["semantic_test_model"],
+                },
+            )
+            target_text = target.read_text(encoding="utf-8")
+            review_exists = Path(result["iterations"][0]["artifacts"]["semantic_review"]["review_path"]).exists()
+
+        self.assertEqual(result["status"], "semantic_review_blocked")
+        iteration = result["iterations"][0]
+        self.assertEqual(iteration["status"], "semantic_review_blocked")
+        self.assertEqual(target_text, "print('old')\n")
+        self.assertNotIn("apply_result", iteration)
+        self.assertTrue(review_exists)
 
 
 if __name__ == "__main__":
