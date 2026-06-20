@@ -41,6 +41,7 @@ class ControlledPatchWorkflow:
     def __init__(self, workspace_root: str | Path) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.backup_root = self.workspace_root / ".model_committee_backups"
+        self.session_root = self.workspace_root / "patch_sessions"
 
     def relative_path(self, path: str | Path) -> str:
         item = Path(path).expanduser()
@@ -83,16 +84,28 @@ class ControlledPatchWorkflow:
                 clean.append(value)
         return clean
 
-    def validate_patch_paths(self, patch_text: str) -> Tuple[bool, List[str], str]:
+    def normalize_allowed_paths(self, allowed_paths: Optional[Iterable[str | Path]]) -> List[str]:
+        if not allowed_paths:
+            return []
+        return self.relative_paths(allowed_paths)
+
+    def validate_patch_paths(
+        self,
+        patch_text: str,
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+    ) -> Tuple[bool, List[str], str]:
         paths = self.extract_patch_paths(patch_text)
         if not paths:
             return False, [], "No file paths found in patch."
+        allowed = set(self.normalize_allowed_paths(allowed_paths))
         for rel in paths:
             if Path(rel).is_absolute() or re.match(r"^[A-Za-z]:", rel):
                 return False, paths, f"Patch must use paths relative to allowed root, not absolute path: {rel}"
             parts = Path(rel).parts
             if parts and parts[0] in self.blocked_top_level_paths:
                 return False, paths, f"Patch cannot modify managed/system directory: {parts[0]}"
+            if allowed and rel not in allowed:
+                return False, paths, f"Patch touches file outside selected editable set: {rel}"
             target = (self.workspace_root / rel).resolve()
             try:
                 target.relative_to(self.workspace_root)
@@ -100,8 +113,12 @@ class ControlledPatchWorkflow:
                 return False, paths, f"Patch path escapes allowed root: {rel}"
         return True, paths, "Patch paths are inside allowed root."
 
-    def check_patch(self, patch_text: str) -> PatchApplyResult:
-        ok, paths, message = self.validate_patch_paths(patch_text)
+    def check_patch(
+        self,
+        patch_text: str,
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+    ) -> PatchApplyResult:
+        ok, paths, message = self.validate_patch_paths(patch_text, allowed_paths=allowed_paths)
         if not ok:
             return PatchApplyResult(False, message, touched_files=paths)
         with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False, encoding="utf-8") as handle:
@@ -146,10 +163,67 @@ class ControlledPatchWorkflow:
         (backup_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         return str(backup_dir)
 
-    def apply_patch(self, patch_text: str, approved: bool) -> PatchApplyResult:
+    def start_session(
+        self,
+        requirement: str,
+        selected_paths: Optional[Iterable[str | Path]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        stamp = _dt.datetime.now().strftime("patch_%Y%m%d_%H%M%S")
+        session_dir = self.session_root / stamp
+        counter = 1
+        while session_dir.exists():
+            counter += 1
+            session_dir = self.session_root / f"{stamp}_{counter}"
+        session_dir.mkdir(parents=True, exist_ok=True)
+        selected = self.normalize_allowed_paths(selected_paths)
+        payload = {
+            "session_id": session_dir.name,
+            "created_at": _dt.datetime.now().isoformat(timespec="seconds"),
+            "allowed_root": str(self.workspace_root),
+            "requirement": requirement,
+            "selected_paths": selected,
+            "metadata": metadata or {},
+        }
+        (session_dir / "session.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.record_event(session_dir.name, "session_started", payload)
+        return session_dir.name
+
+    def record_event(self, session_id: str, event: str, payload: Optional[Dict[str, Any]] = None) -> str:
+        if not session_id:
+            return ""
+        session_dir = (self.session_root / session_id).resolve()
+        try:
+            session_dir.relative_to(self.session_root.resolve())
+        except ValueError:
+            raise ValueError("Patch session path is outside managed session root.")
+        session_dir.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "time": _dt.datetime.now().isoformat(timespec="seconds"),
+            "event": event,
+            "payload": payload or {},
+        }
+        events_path = session_dir / "events.jsonl"
+        with events_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        summary_path = session_dir / "summary.md"
+        with summary_path.open("a", encoding="utf-8") as handle:
+            handle.write(f"## {entry['time']} - {event}\n\n")
+            if payload:
+                handle.write("```json\n")
+                handle.write(json.dumps(payload, ensure_ascii=False, indent=2))
+                handle.write("\n```\n\n")
+        return str(session_dir)
+
+    def apply_patch(
+        self,
+        patch_text: str,
+        approved: bool,
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+    ) -> PatchApplyResult:
         if not approved:
             return PatchApplyResult(False, "Patch is not approved.")
-        check_result = self.check_patch(patch_text)
+        check_result = self.check_patch(patch_text, allowed_paths=allowed_paths)
         if not check_result.ok:
             return check_result
         paths = list(check_result.touched_files or [])

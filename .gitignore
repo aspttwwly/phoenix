@@ -4,6 +4,7 @@ __pycache__/
 runs/
 captures/
 chat_sessions/
+patch_sessions/
 .model_committee_backups/
 docs/autopilot/autopilot_*.json
 docs/autopilot/latest.md

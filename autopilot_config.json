@@ -19,6 +19,12 @@
       "model_committee_gui.py",
       "model_committee_patch.py",
       "phoenix_autopilot.py"
+    ],
+    [
+      "python",
+      "-m",
+      "unittest",
+      "tests.test_model_committee_patch"
     ]
   ]
 }

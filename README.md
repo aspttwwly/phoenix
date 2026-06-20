@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v0.3 is the latest official milestone; v0.4 is in progress as a reliability and governance upgrade.
+Current state: v0.4 is the latest official milestone; v0.5 is in progress as the controlled code-agent upgrade.
 
 ## Start
 
@@ -48,7 +48,9 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 
 - Patch Lab only applies a unified diff after explicit approval.
 - Patch application is restricted to the selected allowed root.
+- Patch application is restricted to the selected editable file set.
 - Patch paths must be relative to the allowed root and pass `git apply --check`.
+- Patch Lab records plan, check, review, apply, verify, and rollback events in ignored local `patch_sessions/` folders.
 - Managed folders such as `.git`, `runs/`, `captures/`, `chat_sessions/`, and `.model_committee_backups/` are blocked from patch edits.
 - A backup is created before patch application and can be rolled back.
 - Camera capture and voice recording are started only by explicit button clicks; they do not run in the background.

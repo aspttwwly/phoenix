@@ -281,7 +281,7 @@ class PhoenixAutopilot:
     ) -> Dict[str, Any]:
         allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
         task = self._committee_task(stage, target, health, verification)
-        files = self._review_files()
+        files = self._review_files(stage)
         try:
             runner = CommitteeRunner(self._committee_config_for_models(models), self.committee_config_path)
             payload = runner.run(
@@ -366,16 +366,22 @@ class PhoenixAutopilot:
             "Return: Key judgment, evidence, risks, required fixes, and acceptance decision."
         )
 
-    def _review_files(self) -> List[str]:
+    def _review_files(self, stage: str) -> List[str]:
         candidates = [
             "README.md",
             "ROADMAP.md",
             "AUTONOMOUS_PROTOCOL.md",
             "VERSION_LOG.md",
-            "docs/verification/v0.4-draft.md",
-            "docs/committee_reviews/v0.4-draft.md",
-            "docs/releases/v0.4-draft.md",
+            f"docs/verification/{stage}-draft.md",
+            f"docs/committee_reviews/{stage}-draft.md",
+            f"docs/releases/{stage}-draft.md",
+            f"docs/verification/{stage}.md",
+            f"docs/committee_reviews/{stage}.md",
+            f"docs/releases/{stage}.md",
             "phoenix_autopilot.py",
+            "model_committee_patch.py",
+            "model_committee_gui.py",
+            "tests/test_model_committee_patch.py",
         ]
         return [str(self.root / item) for item in candidates if (self.root / item).exists()]
 

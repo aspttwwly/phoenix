@@ -744,8 +744,11 @@ class CommitteeApp(tk.Tk):
         self.patch_approved_var = tk.BooleanVar(value=False)
         self.patch_backup_dir_var = tk.StringVar(value="")
         self.patch_verify_command_var = tk.StringVar(value="")
+        self.patch_session_id_var = tk.StringVar(value="Session: none")
         self.patch_status_var = tk.StringVar(value="Ready. No patch has been applied.")
+        self.patch_session_id = ""
 
+        ttk.Label(right, textvariable=self.patch_session_id_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(4, 0))
         ttk.Button(right, text="1. Plan / Patch Proposal", command=self._patch_generate_proposal, style="Accent.TButton").pack(fill=tk.X, pady=(12, 0))
         ttk.Button(right, text="2. Check Diff", command=self._patch_check_diff).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="3. Review Proposal", command=self._patch_review_proposal).pack(fill=tk.X, pady=(8, 0))
@@ -2209,8 +2212,61 @@ class CommitteeApp(tk.Tk):
         expanded, notes = collect_context_paths(files, max_files=self._max_context_files())
         return expanded, notes
 
+    def _patch_allowed_target_list(self) -> List[str]:
+        return list(getattr(self, "patch_allowed_relative_paths", []) or [])
+
     def _patch_allowed_target_set(self) -> set[str]:
-        return set(getattr(self, "patch_allowed_relative_paths", []) or [])
+        return set(self._patch_allowed_target_list())
+
+    def _patch_prepare_allowed_targets(self) -> List[str]:
+        allowed = self._patch_allowed_target_list()
+        if allowed:
+            return allowed
+        files = self._patch_target_files()
+        if not files:
+            raise ValueError("Select target files or folders before checking, reviewing, or applying a patch.")
+        context_files, context_notes = self._patch_context_files(files)
+        for note in context_notes:
+            self._log(note)
+        if context_files:
+            allowed = self._patch_relative_target_files(context_files)
+        else:
+            folder_targets = [path for path in files if Path(path).expanduser().is_dir()]
+            if folder_targets:
+                raise ValueError("No supported text/code files were found in the selected folder target.")
+            allowed = self._patch_relative_target_files(files)
+        self.patch_allowed_relative_paths = list(allowed)
+        return allowed
+
+    def _patch_ensure_session(self, requirement: str = "", selected_paths: Optional[Iterable[str]] = None) -> str:
+        current = str(getattr(self, "patch_session_id", "") or "")
+        if current:
+            return current
+        allowed = list(selected_paths or self._patch_allowed_target_list())
+        if not requirement:
+            requirement = self.patch_requirement_text.get("1.0", tk.END).strip() or "Manual patch session"
+        session_id = self._patch_workflow().start_session(
+            requirement=requirement,
+            selected_paths=allowed,
+            metadata={"source": "phoenix_gui"},
+        )
+        self.patch_session_id = session_id
+        if hasattr(self, "patch_session_id_var"):
+            self.patch_session_id_var.set(f"Session: {session_id}")
+        return session_id
+
+    def _patch_record_event(self, event: str, payload: Optional[Dict[str, Any]] = None) -> None:
+        session_id = str(getattr(self, "patch_session_id", "") or "")
+        if not session_id:
+            return
+        try:
+            session_dir = self._patch_workflow().record_event(session_id, event, payload or {})
+            if hasattr(self, "patch_session_id_var"):
+                self.patch_session_id_var.set(f"Session: {session_id}")
+            if session_dir:
+                self._log(f"Patch session event `{event}` recorded: {session_dir}")
+        except Exception as exc:
+            self._log(f"Patch session event failed: {exc}")
 
     def _patch_enforce_allowed_targets(self, result: PatchApplyResult) -> PatchApplyResult:
         allowed = self._patch_allowed_target_set()
@@ -2281,6 +2337,20 @@ class CommitteeApp(tk.Tk):
         self.patch_backup_dir_var.set("")
         self.patch_last_touched_files = []
         self.patch_allowed_relative_paths = list(relative_files)
+        self.patch_session_id = self._patch_workflow().start_session(
+            requirement=requirement,
+            selected_paths=relative_files,
+            metadata={"models": models, "source": "proposal"},
+        )
+        self.patch_session_id_var.set(f"Session: {self.patch_session_id}")
+        self._patch_record_event(
+            "proposal_requested",
+            {
+                "models": models,
+                "allowed_root": self.patch_root_var.get().strip(),
+                "editable_files": relative_files,
+            },
+        )
         for note in context_notes:
             self._log(note)
         task = (
@@ -2315,7 +2385,10 @@ class CommitteeApp(tk.Tk):
         diff_text = self._extract_patch_diff(result_text)
         if diff_text:
             self._replace_text(self.patch_diff_text, diff_text)
-            check_result = self._patch_enforce_allowed_targets(self._patch_workflow().check_patch(diff_text))
+            check_result = self._patch_workflow().check_patch(
+                diff_text,
+                allowed_paths=self._patch_allowed_target_list(),
+            )
             if check_result.ok:
                 self.patch_last_touched_files = list(check_result.touched_files or [])
                 check_note = "\n\n---\nDiff check: PASS. Review it before approval."
@@ -2327,12 +2400,27 @@ class CommitteeApp(tk.Tk):
                 + "\n\n---\nPatch diff was extracted into the editable proposal box."
                 + check_note
             )
+            self._patch_record_event(
+                "proposal_received",
+                {
+                    "diff_found": True,
+                    "report_path": result.get("report_path") if isinstance(result, dict) else "",
+                    "check": check_result.to_dict(),
+                },
+            )
         else:
             self._replace_text(self.patch_diff_text, "")
             self.patch_last_touched_files = []
             self._patch_set_status(
                 result_text
                 + "\n\n---\nNo fenced diff block was found. Ask the models again or paste a unified diff manually."
+            )
+            self._patch_record_event(
+                "proposal_received",
+                {
+                    "diff_found": False,
+                    "report_path": result.get("report_path") if isinstance(result, dict) else "",
+                },
             )
 
     def _extract_patch_diff(self, text: str) -> str:
@@ -2353,27 +2441,41 @@ class CommitteeApp(tk.Tk):
         if not diff_text:
             messagebox.showerror("Missing patch", "Paste or generate a unified diff first.")
             return
-        result = self._patch_workflow().check_patch(diff_text)
-        result = self._patch_enforce_allowed_targets(result)
+        try:
+            allowed = self._patch_prepare_allowed_targets()
+        except ValueError as exc:
+            messagebox.showerror("Missing editable scope", str(exc))
+            return
+        self._patch_ensure_session(selected_paths=allowed)
+        result = self._patch_workflow().check_patch(diff_text, allowed_paths=allowed)
         if result.ok:
             self.patch_last_touched_files = list(result.touched_files or [])
         else:
             self.patch_approved_var.set(False)
             self.patch_last_touched_files = []
         self._patch_set_status(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        self._patch_record_event("diff_checked", result.to_dict())
 
     def _patch_review_proposal(self) -> None:
         diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
         if not diff_text:
             messagebox.showerror("Missing patch", "Paste or generate a patch proposal first.")
             return
-        check_result = self._patch_enforce_allowed_targets(self._patch_workflow().check_patch(diff_text))
+        try:
+            allowed = self._patch_prepare_allowed_targets()
+        except ValueError as exc:
+            messagebox.showerror("Missing editable scope", str(exc))
+            return
+        self._patch_ensure_session(selected_paths=allowed)
+        check_result = self._patch_workflow().check_patch(diff_text, allowed_paths=allowed)
         if not check_result.ok:
             self.patch_approved_var.set(False)
             self.patch_last_touched_files = []
             self._patch_set_status("Review blocked because diff check failed:\n" + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2))
+            self._patch_record_event("review_blocked", check_result.to_dict())
             return
         self.patch_last_touched_files = list(check_result.touched_files or [])
+        self._patch_record_event("review_requested", {"touched_files": self.patch_last_touched_files})
         task = (
             "Review this patch proposal for safety, path risk, regression risk, and missing verification. "
             "Do not apply it. Give a concise approve/block recommendation.\n\n"
@@ -2389,9 +2491,18 @@ class CommitteeApp(tk.Tk):
             payload = runner.run(task=task, mode="review", model_aliases=self._patch_models() or None, dry_run=False)
             report_path = Path(payload["report_path"])
             report = report_path.read_text(encoding="utf-8", errors="replace")
-            return {"text": f"Report: {report_path}\n\n{report}"}
+            return {"text": f"Report: {report_path}\n\n{report}", "report_path": str(report_path)}
 
-        self._run_background("Patch review", work, target_text=self.patch_status_text)
+        self._run_background("Patch review", work, target_text=self.patch_status_text, on_finish=self._after_patch_review)
+
+    def _after_patch_review(self, result: Any) -> None:
+        self._patch_record_event(
+            "review_completed",
+            {
+                "report_path": result.get("report_path") if isinstance(result, dict) else "",
+                "ok": not (isinstance(result, str) and result.startswith("ERROR:")),
+            },
+        )
 
     def _patch_apply(self) -> None:
         diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
@@ -2402,17 +2513,26 @@ class CommitteeApp(tk.Tk):
             messagebox.showerror("Approval required", "Check `Approve patch` before applying.")
             return
         workflow = self._patch_workflow()
-        check_result = self._patch_enforce_allowed_targets(workflow.check_patch(diff_text))
+        try:
+            allowed = self._patch_prepare_allowed_targets()
+        except ValueError as exc:
+            messagebox.showerror("Missing editable scope", str(exc))
+            return
+        self._patch_ensure_session(selected_paths=allowed)
+        check_result = workflow.check_patch(diff_text, allowed_paths=allowed)
         if not check_result.ok:
             self.patch_approved_var.set(False)
             self._patch_set_status("Apply blocked because diff check failed:\n" + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2))
+            self._patch_record_event("apply_blocked", check_result.to_dict())
             return
-        result = workflow.apply_patch(diff_text, approved=True)
+        self._patch_record_event("apply_approved", {"touched_files": list(check_result.touched_files or [])})
+        result = workflow.apply_patch(diff_text, approved=True, allowed_paths=allowed)
         if result.ok:
             self.patch_backup_dir_var.set(result.backup_dir)
             self.patch_last_touched_files = list(result.touched_files or [])
             self.patch_approved_var.set(False)
         self._patch_set_status(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        self._patch_record_event("patch_applied", result.to_dict())
         self._update_dashboard_state()
 
     def _patch_verify(self) -> None:
@@ -2421,10 +2541,15 @@ class CommitteeApp(tk.Tk):
         if not touched:
             diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
             if diff_text:
-                check_result = workflow.check_patch(diff_text)
+                try:
+                    allowed = self._patch_prepare_allowed_targets()
+                except ValueError:
+                    allowed = []
+                check_result = workflow.check_patch(diff_text, allowed_paths=allowed or None)
                 touched = list(check_result.touched_files or [])
         result = workflow.verify(touched, self.patch_verify_command_var.get().strip())
         self._patch_set_status(json.dumps(result, ensure_ascii=False, indent=2))
+        self._patch_record_event("verified", result)
 
     def _patch_rollback(self) -> None:
         backup_dir = self.patch_backup_dir_var.get().strip()
@@ -2435,6 +2560,7 @@ class CommitteeApp(tk.Tk):
             return
         result = self._patch_workflow().rollback(backup_dir)
         self._patch_set_status(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        self._patch_record_event("rollback", result.to_dict())
 
     def _new_provider(self) -> None:
         self.provider_id_var.set("new_provider")
