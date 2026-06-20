@@ -31,6 +31,9 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "deepseek_key_file": "deepseek_api_key.txt",
     "deepseek_provider_ids": [],
     "models": [],
+    "review_max_file_chars": 12000,
+    "review_max_total_context_chars": 45000,
+    "review_max_context_files": 14,
     "verification_commands": [
         [
             "python",
@@ -40,8 +43,22 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
             "model_committee_gui.py",
             "model_committee_patch.py",
             "phoenix_autopilot.py",
+            "phoenix_reliability.py",
+            "phoenix_research.py",
+            "phoenix_routing.py",
             "phoenix_stage_plan.py",
-        ]
+        ],
+        [
+            "python",
+            "-m",
+            "unittest",
+            "tests.test_model_committee_patch",
+            "tests.test_phoenix_autopilot",
+            "tests.test_phoenix_reliability",
+            "tests.test_phoenix_research",
+            "tests.test_phoenix_routing",
+            "tests.test_phoenix_stage_plan",
+        ],
     ],
 }
 
@@ -488,6 +505,14 @@ class PhoenixAutopilot:
 
     def _committee_config_for_models(self, models: List[str]) -> Dict[str, Any]:
         config = json.loads(json.dumps(self.reliability_store.enrich_config(self._config_with_deepseek_key_file())))
+        settings = config.setdefault("settings", {})
+        review_max_file_chars = int(self.autopilot_config.get("review_max_file_chars") or 12000)
+        review_max_total_context_chars = int(self.autopilot_config.get("review_max_total_context_chars") or 45000)
+        review_max_context_files = int(self.autopilot_config.get("review_max_context_files") or 14)
+        settings["max_file_chars"] = max(1000, review_max_file_chars)
+        settings["max_total_context_chars"] = max(4000, review_max_total_context_chars)
+        settings["max_context_files"] = max(3, review_max_context_files)
+        settings["max_workers"] = 1
         if not models:
             return config
         configured_models = config.get("models", {})
@@ -520,6 +545,8 @@ class PhoenixAutopilot:
             verification_lines.append(f"- {status}: {' '.join(item.get('command') or [])}")
         return (
             "You are the Phoenix release acceptance committee. Review the current Autopilot cycle evidence.\n"
+            "Your response is the committee review for this cycle and will be written to docs/committee_reviews after you answer. "
+            "Do not reject the cycle merely because the current-cycle review file does not exist yet.\n"
             f"Active stage: {stage}\n"
             f"Target version: {target}\n\n"
             "Current cycle provider health:\n"

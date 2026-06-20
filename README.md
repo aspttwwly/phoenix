@@ -9,7 +9,7 @@ Current state: v0.7 is the latest official milestone; v1.0 Autonomous R&D Loop i
 Double-click:
 
 ```text
-start_model_committee.bat
+start_phoenix.bat
 ```
 
 Or run:
@@ -17,6 +17,8 @@ Or run:
 ```powershell
 python model_committee_gui.py
 ```
+
+The older `start_model_committee.bat` launcher is still available for compatibility.
 
 ## What Phoenix Does
 

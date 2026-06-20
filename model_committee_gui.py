@@ -47,6 +47,7 @@ try:
         profile_summary,
         recommend_model_aliases,
     )
+    from .phoenix_stage_plan import PhoenixStagePlanStore
 except ImportError:  # pragma: no cover - supports running this file directly.
     from model_committee import (
         CommitteeRunner,
@@ -76,6 +77,7 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         profile_summary,
         recommend_model_aliases,
     )
+    from phoenix_stage_plan import PhoenixStagePlanStore
 
 
 class CommitteeApp(tk.Tk):
@@ -91,6 +93,7 @@ class CommitteeApp(tk.Tk):
         self.autopilot_config_path = default_autopilot_config_path(self.config_path.parent)
         self.autopilot_config = load_autopilot_config(self.autopilot_config_path)
         self.research_store = PhoenixResearchStore(self.config_path.parent)
+        self.stage_plan_store = PhoenixStagePlanStore(self.config_path.parent)
         self.current_research_project_id = ""
         self.runtime_api_keys: Dict[str, str] = {}
         self.provider_model_cache: Dict[str, List[str]] = {}
@@ -427,6 +430,15 @@ class CommitteeApp(tk.Tk):
         if index is not None:
             self.tabs.select(index)
 
+    def _show_autopilot_tab(self) -> None:
+        try:
+            for idx in range(self.tabs.index("end")):
+                if self.tabs.tab(idx, "text") == "Autopilot":
+                    self.tabs.select(idx)
+                    return
+        except tk.TclError:
+            return
+
     def _on_sidebar_nav_motion(self, event: tk.Event) -> None:
         cursor = "hand2" if self._sidebar_nav_index_at(int(event.y)) is not None else ""
         self.sidebar_nav_canvas.configure(cursor=cursor)
@@ -584,6 +596,12 @@ class CommitteeApp(tk.Tk):
         self.safety_value_label = ttk.Label(left, textvariable=self.safety_value_var, style="Ok.TLabel")
         self.safety_value_label.pack(anchor=tk.W, pady=(8, 0))
         ttk.Label(left, textvariable=self.safety_detail_var, style="CardDetail.TLabel").pack(anchor=tk.W, pady=(4, 0))
+        ttk.Label(left, text="v1.0 STAGE PLAN", style="CardTitle.TLabel").pack(anchor=tk.W, pady=(16, 0))
+        self.home_stage_plan_value_var = tk.StringVar(value="No stage plan yet")
+        self.home_stage_plan_detail_var = tk.StringVar(value="Open Autopilot to inspect current objective and blockers.")
+        ttk.Label(left, textvariable=self.home_stage_plan_value_var, style="CardValue.TLabel").pack(anchor=tk.W, pady=(6, 0))
+        ttk.Label(left, textvariable=self.home_stage_plan_detail_var, style="CardDetail.TLabel", wraplength=620).pack(anchor=tk.W, pady=(4, 0))
+        ttk.Button(left, text="Open Autopilot", command=self._show_autopilot_tab).pack(anchor=tk.W, pady=(10, 0))
 
         right = ttk.Frame(hero, style="Panel.TFrame")
         right.pack(side=tk.RIGHT, fill=tk.Y, padx=(18, 0))
@@ -615,8 +633,18 @@ class CommitteeApp(tk.Tk):
         shell = ttk.Frame(tab, style="Surface.TFrame")
         shell.pack(fill=tk.BOTH, expand=True)
 
-        left = ttk.Frame(shell, padding=16, style="Panel.TFrame")
-        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.chat_paned = tk.PanedWindow(
+            shell,
+            orient=tk.HORIZONTAL,
+            sashwidth=8,
+            sashrelief=tk.FLAT,
+            bd=0,
+            bg=self.colors["bg"],
+            opaqueresize=True,
+        )
+        self.chat_paned.pack(fill=tk.BOTH, expand=True)
+
+        left = ttk.Frame(self.chat_paned, padding=16, style="Panel.TFrame")
         ttk.Label(left, text="Conversation", style="Section.TLabel").pack(anchor=tk.W)
         ttk.Label(left, text="日常入口：输入任务，添加文件，先 dry-run，再按需真实调用模型。", style="Muted.TLabel").pack(anchor=tk.W, pady=(2, 10))
 
@@ -670,8 +698,10 @@ class CommitteeApp(tk.Tk):
         ttk.Button(composer_buttons, text="Clear", command=self._chat_clear).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(composer_buttons, text="Send To Committee", command=self._run_chat_committee, style="Accent.TButton").pack(side=tk.RIGHT)
 
-        right = ttk.Frame(shell, padding=16, style="Panel.TFrame")
-        right.pack(side=tk.LEFT, fill=tk.BOTH, padx=(14, 0))
+        right = ttk.Frame(self.chat_paned, padding=16, style="Panel.TFrame")
+        self.chat_paned.add(left, minsize=620)
+        self.chat_paned.add(right, minsize=280)
+        self.after(80, self._set_chat_pane_default_width)
         ttk.Label(right, text="Run Controls", style="Section.TLabel").pack(anchor=tk.W)
 
         self.chat_mode_var = tk.StringVar(value="review")
@@ -725,6 +755,28 @@ class CommitteeApp(tk.Tk):
         ttk.Button(right, text="New Chat", command=self._start_new_chat_session).pack(fill=tk.X, pady=(6, 0))
         self.chat_session_status_var = tk.StringVar(value=f"Session: {self.chat_session_id}")
         ttk.Label(right, textvariable=self.chat_session_status_var, style="Muted.TLabel").pack(anchor=tk.W, pady=(8, 0))
+
+    def _set_chat_pane_default_width(self) -> None:
+        pane = getattr(self, "chat_paned", None)
+        if pane is None:
+            return
+        try:
+            pane.update_idletasks()
+            width = int(pane.winfo_width())
+            if width <= 1:
+                self.after(120, self._set_chat_pane_default_width)
+                return
+            min_left = 620
+            min_right = 280
+            preferred_right = 340
+            if width <= min_left + min_right:
+                sash_x = max(1, width - min_right)
+            else:
+                sash_x = width - preferred_right
+                sash_x = max(min_left, min(sash_x, width - min_right))
+            pane.sash_place(0, sash_x, 0)
+        except tk.TclError:
+            return
 
     def _build_research_tab(self) -> None:
         tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
@@ -893,6 +945,17 @@ class CommitteeApp(tk.Tk):
         left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         right = ttk.Frame(shell, padding=16, style="Panel.TFrame")
         right.pack(side=tk.LEFT, fill=tk.Y, padx=(14, 0))
+
+        ttk.Label(left, text="Stage Plan Status", style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Label(
+            left,
+            text="Phoenix reads this local plan layer to know the current objective, progress, blockers, and next action.",
+            style="Muted.TLabel",
+            wraplength=760,
+        ).pack(anchor=tk.W, pady=(2, 8))
+        self.stage_plan_status_text = tk.Text(left, height=13, wrap=tk.WORD)
+        self.stage_plan_status_text.pack(fill=tk.X, pady=(0, 14))
+        self._style_text(self.stage_plan_status_text)
 
         ttk.Label(left, text="Autopilot Controller", style="Section.TLabel").pack(anchor=tk.W)
         ttk.Label(
@@ -1703,6 +1766,7 @@ class CommitteeApp(tk.Tk):
         self._refresh_action_queue()
         self._refresh_lab_snapshot()
         self._refresh_report_index()
+        self._refresh_stage_plan_ui()
 
     def _refresh_providers(self) -> None:
         self.provider_list.delete(0, tk.END)
@@ -2128,6 +2192,162 @@ class CommitteeApp(tk.Tk):
             f"max_workers={max_workers}"
         )
 
+    def _stage_plan_id_from_config(self) -> str:
+        configured = str(self.autopilot_config.get("stage_plan_id") or "").strip()
+        if configured:
+            return configured
+        target = str(self.autopilot_config.get("target_version") or "v1.0").strip() or "v1.0"
+        return f"{target}-autonomous-rd-loop"
+
+    def _load_stage_plan_snapshot(self) -> Dict[str, Any]:
+        plan_id = self._stage_plan_id_from_config()
+        try:
+            state = self.stage_plan_store.current_state(plan_id)
+            plan = self.stage_plan_store.load_plan(plan_id)
+            progress = self.stage_plan_store.read_records(plan_id, "progress")
+            blockers = self.stage_plan_store.read_records(plan_id, "blockers")
+            return {
+                "ok": True,
+                "plan_id": plan_id,
+                "state": state,
+                "plan": plan,
+                "progress": progress,
+                "blockers": blockers,
+                "error": "",
+            }
+        except FileNotFoundError:
+            return {
+                "ok": False,
+                "plan_id": plan_id,
+                "state": {},
+                "plan": {},
+                "progress": [],
+                "blockers": [],
+                "error": "No stage plan yet.",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "plan_id": plan_id,
+                "state": {},
+                "plan": {},
+                "progress": [],
+                "blockers": [],
+                "error": f"Stage plan could not be read: {exc}",
+            }
+
+    def _latest_stage_plan_gate(self, progress: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        for record in reversed(progress):
+            if record.get("event_type") == "autopilot_cycle":
+                return record
+        return None
+
+    def _stage_plan_readiness(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        progress = snapshot.get("progress") or []
+        state = snapshot.get("state") or {}
+        active_stage = state.get("active_stage") or {}
+        latest_gate = self._latest_stage_plan_gate(progress)
+        latest_details = latest_gate.get("details") if isinstance(latest_gate, dict) else {}
+        latest_details = latest_details if isinstance(latest_details, dict) else {}
+        verification_passed = latest_details.get("verification_passed")
+        verification_total = latest_details.get("verification_total")
+        verification_ok = verification_total not in (None, 0, "0") and verification_passed == verification_total
+        deepseek_gate_ok = bool(latest_details.get("deepseek_ok") and latest_details.get("committee_ok") and verification_ok)
+        ui_visible = hasattr(self, "stage_plan_status_text") and hasattr(self, "home_stage_plan_value_var")
+        items = [
+            {
+                "name": "Stage-plan records",
+                "status": "Done" if snapshot.get("ok") and active_stage else "Missing",
+                "note": "Local objective, active stage, and blocker state are readable." if snapshot.get("ok") else snapshot.get("error", ""),
+            },
+            {
+                "name": "Autopilot evidence",
+                "status": "Partial" if progress else "Missing",
+                "note": "One-cycle gate evidence exists; full implementation loop is still pending." if progress else "No Autopilot progress event has been recorded.",
+            },
+            {
+                "name": "DeepSeek gate",
+                "status": "Done" if deepseek_gate_ok else ("Partial" if latest_details.get("deepseek_ok") else "Missing"),
+                "note": "Latest gate passed with DeepSeek and local verification." if deepseek_gate_ok else "No passing DeepSeek acceptance gate found in the stage plan.",
+            },
+            {
+                "name": "UI visibility",
+                "status": "Done" if ui_visible else "Missing",
+                "note": "Home and Autopilot show objective, progress, next action, and blockers." if ui_visible else "Stage-plan state is not visible in the UI.",
+            },
+            {
+                "name": "Rollback/git checkpoint",
+                "status": "Missing",
+                "note": "Final v1.0 tag and Phoenix-controlled checkpoint flow are not implemented in the UI yet.",
+            },
+            {
+                "name": "Stop/resume loop",
+                "status": "Missing",
+                "note": "Autopilot is still a single-cycle controller; scheduled stop/resume is pending.",
+            },
+        ]
+        score_map = {"Done": 1.0, "Partial": 0.5, "Missing": 0.0}
+        score = sum(score_map.get(item["status"], 0.0) for item in items)
+        total = len(items)
+        percent = int(round((score / total) * 100)) if total else 0
+        return {"items": items, "score": score, "total": total, "percent": percent, "latest_gate": latest_gate}
+
+    def _format_stage_plan_status(self, snapshot: Dict[str, Any], readiness: Dict[str, Any]) -> str:
+        if not snapshot.get("ok"):
+            return (
+                f"Plan: {snapshot.get('plan_id')}\n"
+                f"Status: {snapshot.get('error') or 'Unavailable'}\n\n"
+                "Phoenix will not create or modify a stage plan during UI refresh."
+            )
+        state = snapshot.get("state") or {}
+        plan = snapshot.get("plan") or {}
+        active_stage = state.get("active_stage") or {}
+        open_blockers = state.get("open_blockers") or []
+        latest_gate = readiness.get("latest_gate") or {}
+        latest_details = latest_gate.get("details") if isinstance(latest_gate, dict) else {}
+        latest_details = latest_details if isinstance(latest_details, dict) else {}
+        latest_gate_line = "Latest gate: no Autopilot gate recorded."
+        if latest_gate:
+            latest_gate_line = (
+                f"Latest gate: {latest_details.get('cycle_id') or latest_gate.get('summary', '(unknown)')} | "
+                f"verification {latest_details.get('verification_passed', '?')}/{latest_details.get('verification_total', '?')} | "
+                f"DeepSeek OK: {latest_details.get('deepseek_ok')} | committee OK: {latest_details.get('committee_ok')}"
+            )
+        lines = [
+            f"Plan: {state.get('title')} ({state.get('plan_id')})",
+            f"Objective: {plan.get('objective') or '(no objective recorded)'}",
+            f"Current stage: {active_stage.get('title', '(none)')} [{active_stage.get('status', 'unknown')}]",
+            f"Readiness: {readiness.get('percent')}% ({readiness.get('score')}/{readiness.get('total')})",
+            f"Progress records: {state.get('progress_count', 0)} | Open blockers: {len(open_blockers)}",
+            f"Next action: {state.get('next_action')}",
+            latest_gate_line,
+            "",
+            "Readiness checklist:",
+        ]
+        for item in readiness.get("items") or []:
+            lines.append(f"- [{item.get('status')}] {item.get('name')}: {item.get('note')}")
+        return "\n".join(lines)
+
+    def _refresh_stage_plan_ui(self) -> None:
+        snapshot = self._load_stage_plan_snapshot()
+        readiness = self._stage_plan_readiness(snapshot)
+        if hasattr(self, "stage_plan_status_text"):
+            self._replace_text(self.stage_plan_status_text, self._format_stage_plan_status(snapshot, readiness))
+        if not hasattr(self, "home_stage_plan_value_var"):
+            return
+        if not snapshot.get("ok"):
+            self.home_stage_plan_value_var.set("No stage plan yet")
+            self.home_stage_plan_detail_var.set(f"{snapshot.get('plan_id')}: {snapshot.get('error')}")
+            return
+        state = snapshot.get("state") or {}
+        active_stage = state.get("active_stage") or {}
+        open_blockers = state.get("open_blockers") or []
+        self.home_stage_plan_value_var.set(f"v1.0 readiness {readiness.get('percent')}%")
+        self.home_stage_plan_detail_var.set(
+            f"{active_stage.get('title', 'No active stage')} is {active_stage.get('status', 'unknown')}; "
+            f"blockers {len(open_blockers)}; next: {state.get('next_action')}"
+        )
+
     def _load_autopilot_fields(self) -> None:
         if not hasattr(self, "autopilot_stage_var"):
             return
@@ -2143,6 +2363,7 @@ class CommitteeApp(tk.Tk):
         self._refresh_autopilot_models()
         if hasattr(self, "autopilot_record_var"):
             self.autopilot_record_var.set(f"Config: {self.autopilot_config_path}")
+        self._refresh_stage_plan_ui()
         if hasattr(self, "autopilot_status_text"):
             stamp = _dt.datetime.now().strftime("%H:%M:%S")
             self._replace_text(self.autopilot_status_text, f"Autopilot settings reloaded at {stamp}.")
@@ -2170,6 +2391,7 @@ class CommitteeApp(tk.Tk):
         config["models"] = self._autopilot_selected_models()
         save_autopilot_config(config, self.autopilot_config_path)
         self.autopilot_config = load_autopilot_config(self.autopilot_config_path)
+        self._refresh_stage_plan_ui()
         stamp = _dt.datetime.now().strftime("%H:%M:%S")
         self._replace_text(
             self.autopilot_status_text,
@@ -2296,6 +2518,7 @@ class CommitteeApp(tk.Tk):
             self._refresh_report_index()
             self._update_dashboard_state()
             self._refresh_action_queue()
+            self._refresh_stage_plan_ui()
 
     def _open_latest_autopilot_records(self) -> None:
         latest = Path(__file__).resolve().parent / "docs" / "autopilot" / "latest.md"
