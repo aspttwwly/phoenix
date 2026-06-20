@@ -972,6 +972,9 @@ class CommitteeApp(tk.Tk):
         self.autopilot_require_deepseek_var = tk.BooleanVar()
         self.autopilot_allow_git_commit_var = tk.BooleanVar()
         self.autopilot_allow_git_tag_var = tk.BooleanVar()
+        self.autopilot_git_paths_var = tk.StringVar()
+        self.autopilot_git_commit_message_var = tk.StringVar()
+        self.autopilot_git_tag_name_var = tk.StringVar()
 
         grid = ttk.Frame(left, style="Panel.TFrame")
         grid.pack(fill=tk.X, pady=(0, 12))
@@ -983,6 +986,12 @@ class CommitteeApp(tk.Tk):
         ttk.Entry(grid, textvariable=self.autopilot_max_cycles_var).grid(row=2, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
         ttk.Label(grid, text="DeepSeek key file").grid(row=3, column=0, sticky=tk.W, pady=4)
         ttk.Entry(grid, textvariable=self.autopilot_deepseek_key_file_var).grid(row=3, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        ttk.Label(grid, text="Git checkpoint paths").grid(row=4, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_git_paths_var).grid(row=4, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        ttk.Label(grid, text="Git commit message").grid(row=5, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_git_commit_message_var).grid(row=5, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        ttk.Label(grid, text="Git tag name").grid(row=6, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_git_tag_name_var).grid(row=6, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
         grid.columnconfigure(1, weight=1)
 
         checks = ttk.Frame(left, style="Panel.TFrame")
@@ -1005,6 +1014,9 @@ class CommitteeApp(tk.Tk):
 
         ttk.Label(right, text="Controls", style="Section.TLabel").pack(anchor=tk.W, pady=(18, 4))
         ttk.Button(right, text="Run One Autopilot Cycle", command=self._run_autopilot_cycle, style="Accent.TButton").pack(fill=tk.X, pady=(6, 0))
+        ttk.Button(right, text="Start Loop", command=lambda: self._run_autopilot_loop(resume=False)).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Stop Loop", command=self._stop_autopilot_loop).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Resume Loop", command=lambda: self._run_autopilot_loop(resume=True)).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Set DeepSeek Runtime Key", command=self._set_deepseek_runtime_key).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Test DeepSeek Gate", command=self._test_deepseek_gate).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Save Autopilot Settings", command=self._save_autopilot_settings).pack(fill=tk.X, pady=(8, 0))
@@ -2153,6 +2165,10 @@ class CommitteeApp(tk.Tk):
             raise ValueError(f"{label} must be greater than 0.")
         return value
 
+    def _split_setting_list(self, value: str) -> List[str]:
+        parts = value.replace(";", "\n").replace(",", "\n").splitlines()
+        return [part.strip() for part in parts if part.strip()]
+
     def _save_settings(self) -> None:
         try:
             max_file_chars = self._positive_int_from_setting(self.setting_max_file_chars_var, "Single file context chars")
@@ -2254,6 +2270,8 @@ class CommitteeApp(tk.Tk):
         verification_ok = verification_total not in (None, 0, "0") and verification_passed == verification_total
         deepseek_gate_ok = bool(latest_details.get("deepseek_ok") and latest_details.get("committee_ok") and verification_ok)
         ui_visible = hasattr(self, "stage_plan_status_text") and hasattr(self, "home_stage_plan_value_var")
+        loop_controls = hasattr(PhoenixAutopilot, "run_loop") and hasattr(PhoenixAutopilot, "request_stop")
+        git_checkpoint_controls = hasattr(PhoenixAutopilot, "_git_checkpoint") and hasattr(PhoenixAutopilot, "_safe_git_checkpoint_path")
         items = [
             {
                 "name": "Stage-plan records",
@@ -2277,13 +2295,13 @@ class CommitteeApp(tk.Tk):
             },
             {
                 "name": "Rollback/git checkpoint",
-                "status": "Missing",
-                "note": "Final v1.0 tag and Phoenix-controlled checkpoint flow are not implemented in the UI yet.",
+                "status": "Partial" if git_checkpoint_controls else "Missing",
+                "note": "Phoenix-controlled commit/tag controls exist; final v1.0 tag still requires a release gate." if git_checkpoint_controls else "Final v1.0 tag and Phoenix-controlled checkpoint flow are not implemented in the UI yet.",
             },
             {
                 "name": "Stop/resume loop",
-                "status": "Missing",
-                "note": "Autopilot is still a single-cycle controller; scheduled stop/resume is pending.",
+                "status": "Partial" if loop_controls else "Missing",
+                "note": "Loop state and Start/Stop/Resume controls exist; long-run release acceptance is still pending." if loop_controls else "Autopilot is still a single-cycle controller; scheduled stop/resume is pending.",
             },
         ]
         score_map = {"Done": 1.0, "Partial": 0.5, "Missing": 0.0}
@@ -2360,6 +2378,13 @@ class CommitteeApp(tk.Tk):
         self.autopilot_require_deepseek_var.set(bool(self.autopilot_config.get("require_deepseek", True)))
         self.autopilot_allow_git_commit_var.set(bool(self.autopilot_config.get("allow_git_commit", False)))
         self.autopilot_allow_git_tag_var.set(bool(self.autopilot_config.get("allow_git_tag", False)))
+        checkpoint_paths = self.autopilot_config.get("git_checkpoint_paths") or []
+        if isinstance(checkpoint_paths, str):
+            self.autopilot_git_paths_var.set(checkpoint_paths)
+        else:
+            self.autopilot_git_paths_var.set(", ".join(str(item) for item in checkpoint_paths))
+        self.autopilot_git_commit_message_var.set(str(self.autopilot_config.get("git_commit_message") or "chore: phoenix autopilot checkpoint"))
+        self.autopilot_git_tag_name_var.set(str(self.autopilot_config.get("git_tag_name") or ""))
         self._refresh_autopilot_models()
         if hasattr(self, "autopilot_record_var"):
             self.autopilot_record_var.set(f"Config: {self.autopilot_config_path}")
@@ -2388,6 +2413,11 @@ class CommitteeApp(tk.Tk):
         config["require_deepseek"] = bool(self.autopilot_require_deepseek_var.get())
         config["allow_git_commit"] = bool(self.autopilot_allow_git_commit_var.get())
         config["allow_git_tag"] = bool(self.autopilot_allow_git_tag_var.get())
+        config["git_checkpoint_paths"] = self._split_setting_list(self.autopilot_git_paths_var.get())
+        config["git_commit_message"] = self.autopilot_git_commit_message_var.get().strip() or "chore: phoenix autopilot checkpoint"
+        config["git_tag_name"] = self.autopilot_git_tag_name_var.get().strip()
+        if config["git_tag_name"]:
+            config["git_tag_message"] = f"Phoenix {config['git_tag_name']} acceptance checkpoint"
         config["models"] = self._autopilot_selected_models()
         save_autopilot_config(config, self.autopilot_config_path)
         self.autopilot_config = load_autopilot_config(self.autopilot_config_path)
@@ -2401,6 +2431,8 @@ class CommitteeApp(tk.Tk):
             f"DeepSeek key file: {config['deepseek_key_file']}\n"
             f"Require DeepSeek: {config['require_deepseek']}\n"
             f"Allow remote calls: {config['allow_remote_calls']}\n"
+            f"Allow git commit: {config['allow_git_commit']} ({', '.join(config['git_checkpoint_paths']) or 'no paths'})\n"
+            f"Allow git tag: {config['allow_git_tag']} ({config['git_tag_name'] or 'no tag'})\n"
             f"Models: {', '.join(config['models']) or 'auto'}",
         )
         self._log(f"Saved autopilot settings: {self.autopilot_config_path}")
@@ -2509,9 +2541,56 @@ class CommitteeApp(tk.Tk):
             on_finish=self._after_autopilot_cycle,
         )
 
+    def _run_autopilot_loop(self, resume: bool = False) -> None:
+        if not self._save_autopilot_settings():
+            return
+        if not self.autopilot_allow_remote_var.get() and self.autopilot_require_deepseek_var.get():
+            messagebox.showwarning(
+                "Autopilot gate conflict",
+                "DeepSeek is required, but remote model calls are disabled. Enable remote calls or disable the DeepSeek gate.",
+            )
+            return
+
+        def work() -> Dict[str, Any]:
+            runner = self._autopilot_runner()
+            return runner.run_loop(resume=resume)
+
+        action = "resuming" if resume else "starting"
+        self._replace_text(
+            self.autopilot_status_text,
+            f"Autopilot loop {action}...\n\n"
+            "Stop Loop will request a safe stop after the current cycle finishes.",
+        )
+        self._run_background(
+            "Autopilot loop",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_autopilot_cycle,
+        )
+
+    def _stop_autopilot_loop(self) -> None:
+        try:
+            state = self._autopilot_runner().request_stop("Stop requested from Phoenix GUI.")
+        except Exception as exc:
+            messagebox.showerror("Stop Autopilot loop failed", str(exc))
+            return
+        self._replace_text(
+            self.autopilot_status_text,
+            "Stop requested.\n\n"
+            f"Status: {state.get('status')}\n"
+            f"State file: {state.get('state_path')}\n\n"
+            "If a model call is already running, Phoenix will stop before the next cycle.",
+        )
+
     def _after_autopilot_cycle(self, result: Any) -> None:
         if isinstance(result, dict):
             records = result.get("records") or {}
+            if not records and result.get("cycles"):
+                cycles = result.get("cycles") or []
+                for item in reversed(cycles):
+                    if item.get("records"):
+                        records = item.get("records") or {}
+                        break
             report_path = records.get("report_path") or result.get("committee", {}).get("report_path")
             if report_path:
                 self._show_report(Path(report_path))

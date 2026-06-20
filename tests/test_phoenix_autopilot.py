@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import subprocess
 from pathlib import Path
 
 from phoenix_autopilot import AutopilotRecord, PhoenixAutopilot
@@ -179,6 +180,115 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertEqual(state["progress_count"], 1)
         self.assertFalse(state["open_blockers"])
         self.assertIn("Continue v1.0 Autonomous R&D Loop", state["next_action"])
+
+    def test_stop_request_persists_loop_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            autopilot = PhoenixAutopilot(root, sample_config(), root / "committee_config.json", {})
+
+            state = autopilot.request_stop("User pause")
+            self.assertTrue(state["requested_stop"])
+            self.assertEqual(state["status"], "stopped")
+            self.assertEqual(state["stop_reason"], "User pause")
+            self.assertTrue((root / "docs" / "autopilot" / "loop_state.json").exists())
+
+    def test_run_loop_stops_after_blocked_cycle(self):
+        class FakeAutopilot(PhoenixAutopilot):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.calls = 0
+
+            def run_cycle(self):
+                self.calls += 1
+                return {
+                    "cycle_id": f"cycle_{self.calls}",
+                    "decision": {"status": "BLOCKED", "summary": "Verification failed."},
+                    "records": {},
+                    "checkpoint": {"status": "SKIPPED"},
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            autopilot = FakeAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {"max_cycles_per_start": 3},
+            )
+
+            result = autopilot.run_loop()
+
+        self.assertEqual(autopilot.calls, 1)
+        self.assertEqual(result["loop"]["status"], "blocked")
+        self.assertEqual(result["loop"]["cycles_completed"], 1)
+
+    def test_run_loop_honors_max_cycles_when_passing(self):
+        class FakeAutopilot(PhoenixAutopilot):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.calls = 0
+
+            def run_cycle(self):
+                self.calls += 1
+                return {
+                    "cycle_id": f"cycle_{self.calls}",
+                    "decision": {"status": "PASS", "summary": "OK."},
+                    "records": {},
+                    "checkpoint": {"status": "SKIPPED"},
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            autopilot = FakeAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {"max_cycles_per_start": 2},
+            )
+
+            result = autopilot.run_loop()
+
+        self.assertEqual(autopilot.calls, 2)
+        self.assertEqual(result["loop"]["status"], "completed")
+        self.assertEqual(result["loop"]["cycles_completed"], 2)
+
+    def test_git_checkpoint_rejects_private_config_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {"git_checkpoint_paths": ["committee_config.json"]},
+            )
+
+            with self.assertRaises(ValueError):
+                autopilot._git_checkpoint_paths()
+
+    def test_git_checkpoint_commits_explicit_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True, text=True)
+            subprocess.run(["git", "config", "user.email", "phoenix@example.test"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Phoenix Test"], cwd=root, check=True)
+            (root / "tracked.txt").write_text("checkpoint\n", encoding="utf-8")
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "allow_git_commit": True,
+                    "git_checkpoint_paths": ["tracked.txt"],
+                    "git_commit_message": "test: checkpoint",
+                },
+            )
+
+            result = autopilot._git_checkpoint("cycle_1", {"status": "PASS"})
+            log = subprocess.run(["git", "log", "-1", "--pretty=%s"], cwd=root, check=True, capture_output=True, text=True)
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertTrue(result["commit"])
+        self.assertEqual(log.stdout.strip(), "test: checkpoint")
 
 
 if __name__ == "__main__":

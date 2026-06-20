@@ -28,9 +28,14 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "allow_git_tag": False,
     "auto_stage_plan": True,
     "stage_plan_id": "",
+    "loop_state_file": "docs/autopilot/loop_state.json",
     "deepseek_key_file": "deepseek_api_key.txt",
     "deepseek_provider_ids": [],
     "models": [],
+    "git_checkpoint_paths": [],
+    "git_commit_message": "chore: phoenix autopilot checkpoint",
+    "git_tag_name": "",
+    "git_tag_message": "",
     "review_max_file_chars": 12000,
     "review_max_total_context_chars": 45000,
     "review_max_context_files": 14,
@@ -61,6 +66,10 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
         ],
     ],
 }
+
+
+def _utc_now() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
 
 
 def default_autopilot_config_path(root: Optional[Path] = None) -> Path:
@@ -153,6 +162,7 @@ class PhoenixAutopilot:
             committee=committee,
             decision=decision,
         )
+        checkpoint = self._git_checkpoint(cycle_id, decision)
         stage_plan_state = self._record_stage_plan_cycle(
             plan=stage_plan,
             stage=stage,
@@ -164,6 +174,7 @@ class PhoenixAutopilot:
             committee=committee,
             decision=decision,
             records=records,
+            checkpoint=checkpoint,
         )
         payload = {
             "cycle_id": cycle_id,
@@ -175,10 +186,139 @@ class PhoenixAutopilot:
             "committee": committee,
             "decision": decision,
             "records": records.to_dict(),
+            "checkpoint": checkpoint,
             "stage_plan": stage_plan_state,
-            "text": self._format_status(records, health, verification, committee, decision, stage_plan_state),
+            "text": self._format_status(records, health, verification, committee, decision, stage_plan_state, checkpoint),
         }
         return payload
+
+    def run_loop(self, resume: bool = False) -> Dict[str, Any]:
+        max_cycles = max(1, int(self.autopilot_config.get("max_cycles_per_start") or 1))
+        loop_id = _dt.datetime.now().strftime("autopilot_loop_%Y%m%d_%H%M%S")
+        if resume:
+            self.clear_stop_request()
+        state = self._write_loop_state(
+            {
+                "loop_id": loop_id,
+                "status": "running",
+                "requested_stop": False,
+                "max_cycles": max_cycles,
+                "cycles_completed": 0,
+                "last_cycle_id": "",
+                "last_decision": "",
+                "started_at": _utc_now(),
+                "updated_at": _utc_now(),
+                "stop_reason": "",
+            }
+        )
+        cycles: List[Dict[str, Any]] = []
+        final_status = "completed"
+        for index in range(max_cycles):
+            if self.stop_requested():
+                final_status = "stopped"
+                break
+            state.update({"status": "running", "current_cycle": index + 1, "updated_at": _utc_now()})
+            self._write_loop_state(state)
+            result = self.run_cycle()
+            decision = result.get("decision") or {}
+            records = result.get("records") or {}
+            cycles.append(
+                {
+                    "cycle_id": result.get("cycle_id", ""),
+                    "status": decision.get("status", ""),
+                    "summary": decision.get("summary", ""),
+                    "records": records,
+                    "checkpoint": result.get("checkpoint") or {},
+                }
+            )
+            state.update(
+                {
+                    "cycles_completed": len(cycles),
+                    "last_cycle_id": result.get("cycle_id", ""),
+                    "last_decision": decision.get("status", ""),
+                    "updated_at": _utc_now(),
+                }
+            )
+            self._write_loop_state(state)
+            if decision.get("status") != "PASS":
+                final_status = "blocked"
+                break
+            if self.stop_requested():
+                final_status = "stopped"
+                break
+        state.update(
+            {
+                "status": final_status,
+                "requested_stop": bool(self.stop_requested()),
+                "updated_at": _utc_now(),
+            }
+        )
+        self._write_loop_state(state)
+        return {
+            "loop": state,
+            "cycles": cycles,
+            "text": self._format_loop_status(state, cycles),
+        }
+
+    def request_stop(self, reason: str = "Stop requested by user.") -> Dict[str, Any]:
+        state = self.load_loop_state()
+        if not state:
+            state = {
+                "loop_id": "",
+                "status": "stopped",
+                "max_cycles": int(self.autopilot_config.get("max_cycles_per_start") or 1),
+                "cycles_completed": 0,
+                "last_cycle_id": "",
+                "last_decision": "",
+                "started_at": "",
+            }
+        state.update(
+            {
+                "requested_stop": True,
+                "status": "stop_requested" if state.get("status") == "running" else "stopped",
+                "stop_reason": reason.strip() or "Stop requested by user.",
+                "updated_at": _utc_now(),
+            }
+        )
+        return self._write_loop_state(state)
+
+    def clear_stop_request(self) -> Dict[str, Any]:
+        state = self.load_loop_state()
+        if not state:
+            state = {}
+        state.update({"requested_stop": False, "stop_reason": "", "updated_at": _utc_now()})
+        return self._write_loop_state(state)
+
+    def stop_requested(self) -> bool:
+        return bool(self.load_loop_state().get("requested_stop"))
+
+    def load_loop_state(self) -> Dict[str, Any]:
+        path = self._loop_state_path()
+        if not path.exists():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {
+                "status": "error",
+                "requested_stop": True,
+                "stop_reason": "Loop state could not be read; stop requested for safety.",
+                "updated_at": _utc_now(),
+            }
+
+    def _write_loop_state(self, state: Dict[str, Any]) -> Dict[str, Any]:
+        path = self._loop_state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        state = dict(state)
+        state.setdefault("schema", "phoenix_autopilot_loop_v1")
+        state["state_path"] = str(path)
+        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        return state
+
+    def _loop_state_path(self) -> Path:
+        raw = str(self.autopilot_config.get("loop_state_file") or "docs/autopilot/loop_state.json").strip()
+        return self._safe_root_path(raw)
 
     def _ensure_stage_plan(self, stage: str, target: str) -> Dict[str, Any]:
         if not bool(self.autopilot_config.get("auto_stage_plan", True)):
@@ -236,6 +376,7 @@ class PhoenixAutopilot:
         committee: Dict[str, Any],
         decision: Dict[str, Any],
         records: AutopilotRecord,
+        checkpoint: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         if not plan:
             return {}
@@ -256,6 +397,9 @@ class PhoenixAutopilot:
             blockers.append("Required DeepSeek gate did not pass.")
         if committee.get("error"):
             blockers.append(str(committee.get("diagnosis") or committee.get("error")))
+        checkpoint = checkpoint or {}
+        if checkpoint.get("status") == "ERROR":
+            blockers.append(str(checkpoint.get("error") or "Git checkpoint failed."))
         if str(decision.get("status") or "") == "BLOCKED" and not blockers:
             blockers.append(str(decision.get("summary") or "Autopilot cycle is blocked."))
 
@@ -273,6 +417,7 @@ class PhoenixAutopilot:
                 "deepseek_required": bool(decision.get("deepseek_required")),
                 "deepseek_ok": bool(decision.get("deepseek_ok")),
                 "committee_ok": bool(decision.get("committee_ok")),
+                "git_checkpoint": checkpoint,
                 "provider_health": [
                     {
                         "provider": item.get("provider"),
@@ -287,6 +432,7 @@ class PhoenixAutopilot:
             completed_work=[
                 f"Verification passed {verification_passed}/{verification_total}.",
                 f"Committee decision: {decision.get('status')}.",
+                f"Git checkpoint: {checkpoint.get('status', 'SKIPPED')}.",
             ],
             artifacts=[
                 records.verification_path,
@@ -296,6 +442,177 @@ class PhoenixAutopilot:
             ],
         )
         return self.stage_plan_store.current_state(plan_id)
+
+    def _git_checkpoint(self, cycle_id: str, decision: Dict[str, Any]) -> Dict[str, Any]:
+        allow_commit = bool(self.autopilot_config.get("allow_git_commit", False))
+        allow_tag = bool(self.autopilot_config.get("allow_git_tag", False))
+        result: Dict[str, Any] = {
+            "status": "SKIPPED",
+            "cycle_id": cycle_id,
+            "commit_requested": allow_commit,
+            "tag_requested": allow_tag,
+            "commit": "",
+            "tag": "",
+            "details": [],
+            "error": "",
+        }
+        if not allow_commit and not allow_tag:
+            result["details"].append("Git checkpoint skipped: git commit and tag controls are disabled.")
+            return result
+        if decision.get("status") != "PASS":
+            result["details"].append("Git checkpoint skipped: cycle decision was not PASS.")
+            return result
+
+        try:
+            committed = False
+            if allow_commit:
+                committed = self._git_commit_checkpoint(result)
+            if allow_tag:
+                self._git_tag_checkpoint(result)
+            if result.get("error"):
+                result["status"] = "ERROR"
+            elif committed or result.get("tag"):
+                result["status"] = "PASS"
+            else:
+                result["status"] = "SKIPPED"
+            return result
+        except Exception as exc:
+            result["status"] = "ERROR"
+            result["error"] = str(exc)
+            return result
+
+    def _git_commit_checkpoint(self, result: Dict[str, Any]) -> bool:
+        paths = self._git_checkpoint_paths()
+        if not paths:
+            result["details"].append("Commit skipped: no explicit git_checkpoint_paths configured.")
+            return False
+        add_result = self._run_git(["add", "--", *paths])
+        if add_result["returncode"] != 0:
+            result["error"] = add_result["stderr"] or add_result["stdout"] or "git add failed."
+            return False
+        diff_result = self._run_git(["diff", "--cached", "--quiet"])
+        if diff_result["returncode"] == 0:
+            result["details"].append("Commit skipped: selected checkpoint paths had no staged changes.")
+            return False
+        if diff_result["returncode"] not in {0, 1}:
+            result["error"] = diff_result["stderr"] or "git diff --cached failed."
+            return False
+        message = str(self.autopilot_config.get("git_commit_message") or "").strip()
+        if not message:
+            message = f"chore: phoenix autopilot checkpoint {result.get('cycle_id')}"
+        commit_result = self._run_git(["commit", "-m", message])
+        if commit_result["returncode"] != 0:
+            result["error"] = commit_result["stderr"] or commit_result["stdout"] or "git commit failed."
+            return False
+        head = self._run_git(["rev-parse", "--short", "HEAD"])
+        result["commit"] = (head["stdout"] or "").strip()
+        result["details"].append(f"Committed explicit checkpoint paths: {', '.join(paths)}")
+        return True
+
+    def _git_tag_checkpoint(self, result: Dict[str, Any]) -> None:
+        tag_name = str(self.autopilot_config.get("git_tag_name") or "").strip()
+        if not tag_name:
+            result["details"].append("Tag skipped: no git_tag_name configured.")
+            return
+        if not self._valid_tag_name(tag_name):
+            result["error"] = f"Invalid git tag name: {tag_name}"
+            return
+        existing = self._run_git(["tag", "--list", tag_name])
+        if existing["returncode"] != 0:
+            result["error"] = existing["stderr"] or "git tag --list failed."
+            return
+        if (existing["stdout"] or "").strip():
+            result["error"] = f"Git tag already exists: {tag_name}"
+            return
+        message = str(self.autopilot_config.get("git_tag_message") or "").strip() or f"Phoenix checkpoint {tag_name}"
+        tag_result = self._run_git(["tag", "-a", tag_name, "-m", message])
+        if tag_result["returncode"] != 0:
+            result["error"] = tag_result["stderr"] or tag_result["stdout"] or "git tag failed."
+            return
+        result["tag"] = tag_name
+        result["details"].append(f"Created tag: {tag_name}")
+
+    def _git_checkpoint_paths(self) -> List[str]:
+        raw = self.autopilot_config.get("git_checkpoint_paths") or []
+        if isinstance(raw, str):
+            items = [part.strip() for part in raw.replace(";", "\n").replace(",", "\n").splitlines()]
+        else:
+            items = [str(part).strip() for part in raw]
+        paths: List[str] = []
+        for item in items:
+            if not item:
+                continue
+            safe = self._safe_git_checkpoint_path(item)
+            if safe not in paths:
+                paths.append(safe)
+        return paths
+
+    def _safe_git_checkpoint_path(self, raw: str) -> str:
+        path = self._safe_root_path(raw)
+        rel = path.relative_to(self.root)
+        rel_parts = {part.lower() for part in rel.parts}
+        denied_dirs = {
+            ".git",
+            ".secrets",
+            "runs",
+            "captures",
+            "chat_sessions",
+            "patch_sessions",
+            "research_projects",
+            "stage_plans",
+            "provider_health",
+            ".model_committee_backups",
+        }
+        denied_files = {
+            ".env",
+            "committee_config.json",
+            "committee_config.local.json",
+            "autopilot_config.json",
+            "deepseek_api_key.txt",
+        }
+        if rel_parts & denied_dirs:
+            raise ValueError(f"Git checkpoint path is runtime/private data: {raw}")
+        if rel.name.lower() in denied_files:
+            raise ValueError(f"Git checkpoint path is configuration or secret-bearing data: {raw}")
+        if len(rel.parts) >= 2 and rel.parts[0].lower() == "docs":
+            if rel.parts[1].lower() == "autopilot":
+                raise ValueError(f"Git checkpoint path is runtime Autopilot data: {raw}")
+            if rel.parts[1].lower() in {"verification", "committee_reviews"} and "-autopilot_" in rel.name:
+                raise ValueError(f"Git checkpoint path is runtime gate evidence: {raw}")
+        return rel.as_posix()
+
+    def _safe_root_path(self, raw: str) -> Path:
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = self.root / path
+        resolved = path.resolve()
+        try:
+            resolved.relative_to(self.root)
+        except ValueError as exc:
+            raise ValueError(f"Path escapes Phoenix root: {raw}") from exc
+        return resolved
+
+    def _run_git(self, args: List[str]) -> Dict[str, Any]:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+        return {
+            "args": ["git", *args],
+            "returncode": completed.returncode,
+            "stdout": completed.stdout[-4000:],
+            "stderr": completed.stderr[-4000:],
+        }
+
+    def _valid_tag_name(self, value: str) -> bool:
+        if not value or value.startswith("-") or ".." in value:
+            return False
+        forbidden = set(" ~^:?*[\\")
+        return not any(char in forbidden for char in value)
 
     def _config_with_deepseek_key_file(self) -> Dict[str, Any]:
         config = json.loads(json.dumps(self.committee_config))
@@ -791,6 +1108,7 @@ class PhoenixAutopilot:
         committee: Dict[str, Any],
         decision: Dict[str, Any],
         stage_plan: Optional[Dict[str, Any]] = None,
+        checkpoint: Optional[Dict[str, Any]] = None,
     ) -> str:
         lines = [
             "# Phoenix Autopilot Cycle",
@@ -805,6 +1123,7 @@ class PhoenixAutopilot:
             f"DeepSeek required: {decision.get('deepseek_required')}",
             f"DeepSeek OK: {decision.get('deepseek_ok')}",
             f"Committee OK: {decision.get('committee_ok')}",
+            f"Git checkpoint: {(checkpoint or {}).get('status', 'SKIPPED')}",
             "",
             "Records:",
             f"- {record.verification_path}",
@@ -824,6 +1143,20 @@ class PhoenixAutopilot:
                     f"- Path: {stage_plan.get('plan_path')}",
                 ]
             )
+        if checkpoint:
+            lines.extend(
+                [
+                    "",
+                    "Git checkpoint:",
+                    f"- Status: {checkpoint.get('status')}",
+                    f"- Commit: {checkpoint.get('commit') or '(none)'}",
+                    f"- Tag: {checkpoint.get('tag') or '(none)'}",
+                ]
+            )
+            for detail in checkpoint.get("details") or []:
+                lines.append(f"- {detail}")
+            if checkpoint.get("error"):
+                lines.append(f"- Error: {checkpoint.get('error')}")
         failed_health = [item for item in health if not item.get("ok")]
         if failed_health:
             lines.extend(["", "Provider issues:"])
@@ -831,4 +1164,28 @@ class PhoenixAutopilot:
                 lines.append(f"- {item.get('provider')}: {item.get('diagnosis') or item.get('error')}")
         if committee.get("error"):
             lines.extend(["", "Committee error:", str(committee.get("error"))])
+        return "\n".join(lines).rstrip()
+
+    def _format_loop_status(self, state: Dict[str, Any], cycles: List[Dict[str, Any]]) -> str:
+        lines = [
+            "# Phoenix Autopilot Loop",
+            "",
+            f"Loop: {state.get('loop_id') or '(no loop id)'}",
+            f"Status: {state.get('status')}",
+            f"Cycles: {state.get('cycles_completed', 0)}/{state.get('max_cycles', 0)}",
+            f"Stop requested: {state.get('requested_stop')}",
+            f"Last cycle: {state.get('last_cycle_id') or '(none)'}",
+            f"Last decision: {state.get('last_decision') or '(none)'}",
+            f"State file: {state.get('state_path')}",
+        ]
+        if state.get("stop_reason"):
+            lines.append(f"Stop reason: {state.get('stop_reason')}")
+        if cycles:
+            lines.extend(["", "Cycles:"])
+            for item in cycles:
+                checkpoint = item.get("checkpoint") or {}
+                lines.append(
+                    f"- {item.get('cycle_id')}: {item.get('status')} | "
+                    f"{item.get('summary')} | git {checkpoint.get('status', 'SKIPPED')}"
+                )
         return "\n".join(lines).rstrip()

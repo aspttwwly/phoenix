@@ -11,6 +11,7 @@ provider_health/
 .model_committee_backups/
 docs/autopilot/autopilot_*.json
 docs/autopilot/latest.md
+docs/autopilot/loop_state.json
 docs/verification/v*-autopilot_*.md
 docs/committee_reviews/v*-autopilot_*.md
 *.log
