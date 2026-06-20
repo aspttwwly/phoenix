@@ -23,6 +23,7 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "allow_git_commit": False,
     "allow_git_tag": False,
     "deepseek_key_file": "deepseek_api_key.txt",
+    "deepseek_provider_ids": [],
     "models": [],
     "verification_commands": [
         [
@@ -148,11 +149,27 @@ class PhoenixAutopilot:
             key_path = self.root / key_path
         if not key_path.exists():
             return config
+        target_provider_ids = self._deepseek_provider_ids(config)
         for provider_name, provider in config.get("providers", {}).items():
-            marker = f"{provider_name} {provider.get('base_url', '')}".lower()
-            if "deepseek" in marker:
+            if provider_name in target_provider_ids:
                 provider["api_key_file"] = str(key_path)
         return config
+
+    def _deepseek_provider_ids(self, config: Optional[Dict[str, Any]] = None) -> set:
+        source = config or self.committee_config
+        explicit = {
+            str(item).strip()
+            for item in self.autopilot_config.get("deepseek_provider_ids", [])
+            if str(item).strip()
+        }
+        if explicit:
+            return explicit
+        providers = source.get("providers", {})
+        return {
+            provider_name
+            for provider_name, provider in providers.items()
+            if "deepseek" in f"{provider_name} {provider.get('base_url', '')}".lower()
+        }
 
     def _selected_models(self) -> List[str]:
         configured = [str(item).strip() for item in self.autopilot_config.get("models", []) if str(item).strip()]
@@ -380,16 +397,21 @@ class PhoenixAutopilot:
             f"docs/releases/{stage}.md",
             "phoenix_autopilot.py",
             "phoenix_research.py",
+            "phoenix_routing.py",
             "model_committee_patch.py",
             "model_committee_gui.py",
             "tests/test_model_committee_patch.py",
             "tests/test_phoenix_research.py",
+            "tests/test_phoenix_routing.py",
             "docs/schemas/research_memory_v1.md",
         ]
         return [str(self.root / item) for item in candidates if (self.root / item).exists()]
 
     def _deepseek_ok(self, payload: Dict[str, Any]) -> bool:
+        deepseek_provider_ids = self._deepseek_provider_ids()
         for item in payload.get("results", []):
+            if str(item.get("provider") or "") in deepseek_provider_ids and item.get("ok"):
+                return True
             marker = " ".join(
                 str(item.get(key) or "")
                 for key in ("alias", "provider", "model")
@@ -408,6 +430,9 @@ class PhoenixAutopilot:
         elif verification_ok and (not require_deepseek or deepseek_ok):
             status = "NEEDS_ATTENTION"
             summary = "Core gates passed, but at least one committee participant reported an issue."
+        elif verification_ok and require_deepseek and committee.get("dry_run") and not deepseek_ok:
+            status = "NEEDS_ATTENTION"
+            summary = "Local verification passed, but live DeepSeek acceptance is still required because this was a dry run."
         else:
             status = "BLOCKED"
             summary = "Required verification or DeepSeek acceptance did not pass."

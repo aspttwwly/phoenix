@@ -40,6 +40,7 @@ try:
         save_autopilot_config,
     )
     from .phoenix_research import PhoenixResearchStore
+    from .phoenix_routing import build_model_profile, profile_summary
 except ImportError:  # pragma: no cover - supports running this file directly.
     from model_committee import (
         CommitteeRunner,
@@ -62,6 +63,7 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         save_autopilot_config,
     )
     from phoenix_research import PhoenixResearchStore
+    from phoenix_routing import build_model_profile, profile_summary
 
 
 class CommitteeApp(tk.Tk):
@@ -1479,8 +1481,13 @@ class CommitteeApp(tk.Tk):
         self.model_instructions_text.grid(row=7, column=1, sticky=tk.NSEW, pady=(8, 4))
         self._style_text(self.model_instructions_text)
 
+        ttk.Label(form, text="Capability profile").grid(row=8, column=0, sticky=tk.NW, pady=(8, 4))
+        self.model_profile_text = tk.Text(form, height=8, wrap=tk.WORD)
+        self.model_profile_text.grid(row=8, column=1, sticky=tk.NSEW, pady=(8, 4))
+        self._style_text(self.model_profile_text)
+
         buttons = ttk.Frame(form)
-        buttons.grid(row=8, column=1, sticky=tk.W, pady=(10, 0))
+        buttons.grid(row=9, column=1, sticky=tk.W, pady=(10, 0))
         ttk.Button(buttons, text="Save Model", command=self._save_model).pack(side=tk.LEFT)
         ttk.Button(buttons, text="Test Model", command=self._test_model).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(buttons, text="Discover Models", command=self._discover_models_for_model_provider).pack(side=tk.LEFT, padx=(8, 0))
@@ -1489,6 +1496,7 @@ class CommitteeApp(tk.Tk):
         form.rowconfigure(5, weight=1)
         form.rowconfigure(6, weight=1)
         form.rowconfigure(7, weight=1)
+        form.rowconfigure(8, weight=1)
 
     def _build_roles_tab(self) -> None:
         tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
@@ -3004,6 +3012,8 @@ class CommitteeApp(tk.Tk):
         self.model_roles_list.selection_clear(0, tk.END)
         self.model_tags_list.selection_clear(0, tk.END)
         self.model_instructions_text.delete("1.0", tk.END)
+        if hasattr(self, "model_profile_text"):
+            self._replace_text(self.model_profile_text, "")
 
     def _load_selected_model(self) -> None:
         alias = self._selected_from(self.model_list)
@@ -3028,6 +3038,11 @@ class CommitteeApp(tk.Tk):
                 self.model_tags_list.selection_set(idx)
         self.model_instructions_text.delete("1.0", tk.END)
         self.model_instructions_text.insert("1.0", model.get("instructions", ""))
+        if hasattr(self, "model_profile_text"):
+            try:
+                self._replace_text(self.model_profile_text, profile_summary(build_model_profile(self.config_data, alias)))
+            except Exception as exc:
+                self._replace_text(self.model_profile_text, f"Profile unavailable: {exc}")
 
     def _save_model(self) -> None:
         alias = self.model_alias_var.get().strip()
@@ -3054,6 +3069,8 @@ class CommitteeApp(tk.Tk):
         self._refresh_action_queue()
         self._refresh_lab_snapshot()
         self._save_config()
+        if hasattr(self, "model_profile_text"):
+            self._replace_text(self.model_profile_text, profile_summary(build_model_profile(self.config_data, alias)))
         self._log(f"Saved model: {alias} with roles {roles}")
 
     def _delete_model(self) -> None:

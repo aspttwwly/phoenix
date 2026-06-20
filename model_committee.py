@@ -17,6 +17,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+try:
+    from .phoenix_routing import explain_model_selection, format_routing_markdown
+except ImportError:  # pragma: no cover - supports running this file directly.
+    from phoenix_routing import explain_model_selection, format_routing_markdown
+
 
 MODES = ("review", "plan", "debug")
 TEXT_CONTEXT_EXTENSIONS = {
@@ -82,6 +87,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "api_key": "",
             "api_key_file": "",
             "local": True,
+            "modalities": ["text"],
+            "capabilities": ["local"],
+            "cost_posture": "local/no direct API cost",
+            "reliability": "unmeasured",
             "timeout_seconds": 120,
         },
         "deepseek_main": {
@@ -91,6 +100,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "api_key": "",
             "api_key_file": "",
             "local": False,
+            "modalities": ["text"],
+            "capabilities": ["reasoning", "code", "review"],
+            "cost_posture": "remote/API cost possible",
+            "reliability": "unmeasured",
             "timeout_seconds": 120,
         },
     },
@@ -136,6 +149,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "provider": "ollama_local",
             "model": "qwen3:8b",
             "roles": ["planner", "quant_reviewer"],
+            "modalities": ["text"],
+            "capabilities": ["planning", "reasoning", "quantitative"],
+            "cost_posture": "local/no direct API cost",
             "temperature": 0.2,
             "max_tokens": 2048,
         },
@@ -143,6 +159,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "provider": "deepseek_main",
             "model": "deepseek-v4-pro",
             "roles": ["code_reviewer", "debugger"],
+            "modalities": ["text"],
+            "capabilities": ["code", "debugging", "review"],
+            "cost_posture": "remote/API cost possible",
             "temperature": 0.2,
             "max_tokens": 4096,
         },
@@ -649,8 +668,18 @@ class CommitteeRunner:
         text_files = [item.path for item in attachments if item.kind == "text"]
         media_attachments = [item for item in attachments if item.kind != "text"]
         context = self._build_context(text_files, context_notes, media_attachments)
-        planner_result = self._run_planner(task, mode, aliases, context, dry_run, media_attachments)
-        invocations = self._build_invocations(task, mode, aliases, context, planner_result.output if planner_result else "", media_attachments)
+        routing_explanations = explain_model_selection(self.config, aliases, task, mode, attachments)
+        routing_markdown = format_routing_markdown(routing_explanations)
+        planner_result = self._run_planner(task, mode, aliases, context, dry_run, media_attachments, routing_markdown)
+        invocations = self._build_invocations(
+            task,
+            mode,
+            aliases,
+            context,
+            planner_result.output if planner_result else "",
+            media_attachments,
+            routing_markdown,
+        )
 
         started = time.time()
         results: List[ModelCallResult] = []
@@ -682,7 +711,7 @@ class CommitteeRunner:
             filename = f"{safe_name(result.alias)}__{safe_name(result.role_id)}.md"
             (raw_dir / filename).write_text(self._format_raw_result(result), encoding="utf-8")
 
-        report = self._synthesize_report(task, mode, context, results, dry_run, media_attachments)
+        report = self._synthesize_report(task, mode, context, results, dry_run, media_attachments, routing_markdown)
         report_path = out_dir / "report.md"
         report_path.write_text(report, encoding="utf-8")
 
@@ -698,6 +727,7 @@ class CommitteeRunner:
             "input_files": input_files,
             "files": expanded_files,
             "attachments": [item.to_dict() for item in attachments],
+            "routing": [item.to_dict() for item in routing_explanations],
             "results": [result.to_dict() for result in results],
             "report_path": str(report_path),
         }
@@ -782,6 +812,7 @@ class CommitteeRunner:
         context: str,
         dry_run: bool,
         media: Optional[List[ContextAttachment]] = None,
+        routing_context: str = "",
     ) -> Optional[ModelCallResult]:
         planner_alias = str(self.settings.get("orchestrator_model") or "").strip()
         if planner_alias and planner_alias not in self.models:
@@ -801,14 +832,14 @@ class CommitteeRunner:
             mode,
             context,
             "",
-            self._committee_context(aliases),
+            self._committee_context(aliases, routing_context),
             media,
         )
         if dry_run:
             return result
         return self._execute_invocation(result)
 
-    def _committee_context(self, aliases: Iterable[str]) -> str:
+    def _committee_context(self, aliases: Iterable[str], routing_context: str = "") -> str:
         lines = [
             "The following model aliases and model IDs are from the local committee configuration.",
             "Treat these as configured runtime identifiers, especially for Ollama where tags may not match public product names.",
@@ -828,6 +859,8 @@ class CommitteeRunner:
             lines.append(
                 f"- {alias}: provider={provider_name} ({local_label}), model_id={model_cfg.get('model')}, roles=[{roles}], tags=[{tags}]"
             )
+        if routing_context:
+            lines.extend(["", routing_context])
         return "\n".join(lines)
 
     def _model_guidance(self, alias: str) -> str:
@@ -921,9 +954,10 @@ class CommitteeRunner:
         context: str,
         planner_note: str,
         media: Optional[List[ContextAttachment]] = None,
+        routing_context: str = "",
     ) -> List[ModelCallResult]:
         items: List[ModelCallResult] = []
-        committee_context = self._committee_context(aliases)
+        committee_context = self._committee_context(aliases, routing_context)
         for alias in aliases:
             model_cfg = self._model_config(alias)
             role_ids = list(model_cfg.get("roles") or ["general"])
@@ -1064,16 +1098,17 @@ class CommitteeRunner:
         results: List[ModelCallResult],
         dry_run: bool,
         media: Optional[List[ContextAttachment]] = None,
+        routing_context: str = "",
     ) -> str:
         synth_alias = str(self.settings.get("synthesizer_model") or "").strip()
         if synth_alias and synth_alias in self.models and not dry_run:
-            prompt = self._build_synth_prompt(task, mode, context, results, media)
+            prompt = self._build_synth_prompt(task, mode, context, results, media, routing_context)
             invocation = self._make_invocation(synth_alias, "synthesizer", task, mode, context, "")
             invocation.prompt = prompt
             result = self._execute_invocation(invocation)
             if result.ok:
-                return result.output
-        return self._rule_based_report(task, mode, results, dry_run, media)
+                return f"{routing_context}\n\n{result.output}" if routing_context else result.output
+        return self._rule_based_report(task, mode, results, dry_run, media, routing_context)
 
     def _build_synth_prompt(
         self,
@@ -1082,6 +1117,7 @@ class CommitteeRunner:
         context: str,
         results: List[ModelCallResult],
         media: Optional[List[ContextAttachment]] = None,
+        routing_context: str = "",
     ) -> str:
         sections = []
         for result in results:
@@ -1097,6 +1133,7 @@ class CommitteeRunner:
             "You are the final synthesizer. Produce a decision-ready Chinese Markdown report. "
             "Separate consensus from conflicts and list concrete next actions. "
             "If media attachments are present, preserve their paths and summarize any vision/audio observations.\n\n"
+            f"Routing decision:\n{routing_context or 'No routing explanation available.'}\n\n"
             f"Media attachments:\n{media_block}\n\n"
             f"{chr(10).join(sections)}"
         )
@@ -1108,6 +1145,7 @@ class CommitteeRunner:
         results: List[ModelCallResult],
         dry_run: bool,
         media: Optional[List[ContextAttachment]] = None,
+        routing_context: str = "",
     ) -> str:
         ok_count = sum(1 for item in results if item.ok)
         lines = [
@@ -1124,6 +1162,10 @@ class CommitteeRunner:
             "## Media Attachments",
             "",
             *self._media_report_lines(media),
+            "",
+            "## Routing Decision",
+            "",
+            routing_context.replace("## Routing Decision\n", "", 1) if routing_context else "No routing explanation available.",
             "",
             "## Committee Outputs",
             "",

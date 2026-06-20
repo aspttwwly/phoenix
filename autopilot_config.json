@@ -7,6 +7,9 @@
   "allow_git_commit": false,
   "allow_git_tag": false,
   "deepseek_key_file": "deepseek_api_key.txt",
+  "deepseek_provider_ids": [
+    "deepseek_main"
+  ],
   "models": [
     "deepseek_v4_pro_remote"
   ],
@@ -19,14 +22,17 @@
       "model_committee_gui.py",
       "model_committee_patch.py",
       "phoenix_autopilot.py",
-      "phoenix_research.py"
+      "phoenix_research.py",
+      "phoenix_routing.py"
     ],
     [
       "python",
       "-m",
       "unittest",
       "tests.test_model_committee_patch",
-      "tests.test_phoenix_research"
+      "tests.test_phoenix_autopilot",
+      "tests.test_phoenix_research",
+      "tests.test_phoenix_routing"
     ]
   ]
 }

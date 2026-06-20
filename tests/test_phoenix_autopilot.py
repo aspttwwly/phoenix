@@ -1,0 +1,102 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from phoenix_autopilot import PhoenixAutopilot
+
+
+def sample_config():
+    return {
+        "settings": {},
+        "providers": {
+            "deepseek_main": {
+                "type": "openai_compatible",
+                "base_url": "https://api.deepseek.com",
+                "local": False,
+            },
+            "deepseek_proxy_do_not_use": {
+                "type": "openai_compatible",
+                "base_url": "https://proxy.example/deepseek-compatible",
+                "local": False,
+            },
+            "ollama_local": {
+                "type": "openai_compatible",
+                "base_url": "http://127.0.0.1:11434/v1",
+                "local": True,
+            },
+        },
+        "roles": {
+            "planner": {"name": "Planner", "prompt": "Plan."},
+        },
+        "models": {
+            "deepseek_v4_pro_remote": {
+                "provider": "deepseek_main",
+                "model": "deepseek-v4-pro",
+                "roles": ["planner"],
+            },
+            "local_reasoner": {
+                "provider": "ollama_local",
+                "model": "qwen3:30b",
+                "roles": ["planner"],
+            },
+        },
+    }
+
+
+class PhoenixAutopilotTests(unittest.TestCase):
+    def test_deepseek_key_file_targets_explicit_provider_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            key_file = root / "deepseek_api_key.txt"
+            key_file.write_text("temporary-test-key", encoding="utf-8")
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "deepseek_key_file": "deepseek_api_key.txt",
+                    "deepseek_provider_ids": ["deepseek_main"],
+                },
+            )
+
+            effective = autopilot._config_with_deepseek_key_file()
+
+        self.assertEqual(effective["providers"]["deepseek_main"]["api_key_file"], str(key_file))
+        self.assertNotIn("api_key_file", effective["providers"]["deepseek_proxy_do_not_use"])
+
+    def test_dry_run_missing_deepseek_needs_attention_not_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            autopilot = PhoenixAutopilot(
+                Path(tmp),
+                sample_config(),
+                Path(tmp) / "committee_config.json",
+                {"require_deepseek": True},
+            )
+
+            decision = autopilot._decision(
+                verification=[{"ok": True}],
+                committee={"ok": True, "deepseek_ok": False, "dry_run": True},
+            )
+
+        self.assertEqual(decision["status"], "NEEDS_ATTENTION")
+        self.assertIn("live DeepSeek", decision["summary"])
+
+    def test_live_missing_deepseek_still_blocks_when_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            autopilot = PhoenixAutopilot(
+                Path(tmp),
+                sample_config(),
+                Path(tmp) / "committee_config.json",
+                {"require_deepseek": True},
+            )
+
+            decision = autopilot._decision(
+                verification=[{"ok": True}],
+                committee={"ok": True, "deepseek_ok": False, "dry_run": False},
+            )
+
+        self.assertEqual(decision["status"], "BLOCKED")
+
+
+if __name__ == "__main__":
+    unittest.main()
