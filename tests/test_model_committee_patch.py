@@ -34,6 +34,62 @@ class ControlledPatchWorkflowTests(unittest.TestCase):
         result = self.workflow.check_patch(patch, allowed_paths=["a.py"])
         self.assertFalse(result.ok)
         self.assertIn("outside selected editable set", result.message)
+        self.assertEqual(result.analysis["file_count"], 1)
+
+    def test_analyze_patch_summarizes_multi_file_diff(self) -> None:
+        self.write_file("a.py", "value = 1\n")
+        patch = """diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1 +1,2 @@
+-value = 1
++value = 2
++print(value)
+diff --git a/new.py b/new.py
+new file mode 100644
+--- /dev/null
++++ b/new.py
+@@ -0,0 +1 @@
++print('new')
+"""
+        analysis = self.workflow.analyze_patch(patch, allowed_paths=["a.py", "new.py"])
+
+        self.assertEqual(analysis["file_count"], 2)
+        self.assertEqual(analysis["total_additions"], 3)
+        self.assertEqual(analysis["total_deletions"], 1)
+        statuses = {item["path"]: item["status"] for item in analysis["files"]}
+        self.assertEqual(statuses["a.py"], "modified")
+        self.assertEqual(statuses["new.py"], "added")
+
+    def test_check_blocks_private_config_files(self) -> None:
+        self.write_file("committee_config.json", "{}\n")
+        patch = """diff --git a/committee_config.json b/committee_config.json
+--- a/committee_config.json
++++ b/committee_config.json
+@@ -1 +1 @@
+-{}
++{"api_key": "nope"}
+"""
+        result = self.workflow.check_patch(patch, allowed_paths=["committee_config.json"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("private or configuration file", result.message)
+        self.assertTrue(result.analysis["warnings"])
+
+    def test_analyze_patch_warns_on_risky_added_lines(self) -> None:
+        self.write_file("danger.py", "print('ok')\n")
+        patch = """diff --git a/danger.py b/danger.py
+--- a/danger.py
++++ b/danger.py
+@@ -1 +1,2 @@
+ print('ok')
++os.system('rm -rf temp')
+"""
+        result = self.workflow.check_patch(patch, allowed_paths=["danger.py"])
+
+        self.assertTrue(result.ok, result.message)
+        warnings = "\n".join(result.analysis["warnings"])
+        self.assertIn("os.system", warnings)
 
     def test_apply_requires_approval(self) -> None:
         self.write_file("a.py", "print('a')\n")

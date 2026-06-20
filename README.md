@@ -45,6 +45,7 @@ The runner promotes release documents, commits release evidence, and creates tag
 - Control context budgets from the Settings page.
 - Inspect reports, raw prompts, model outputs, and trace files.
 - Use Patch Lab for controlled script rewrites: plan, patch proposal, review, approve, apply, verify, and rollback.
+- Inspect structured patch safety analysis before applying multi-file diffs.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Start, stop, and resume the Autopilot loop with local loop-state evidence.
 - Create controlled git checkpoints and tags only when explicit git controls and safe paths are configured.

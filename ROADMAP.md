@@ -131,3 +131,21 @@ Acceptance criteria:
 - Private files such as `committee_config.json` remain blocked from checkpoint paths.
 - A cycle with an Autopilot record-write failure still returns a readable result and runtime issue.
 - A live DeepSeek gate is run before promoting v1.1 from candidate to released.
+
+## v1.2 - Multi-File Patch Safety Layer
+
+Goal: make project-level script rewrites safer and easier to review before Phoenix applies any local code changes.
+
+Core outcomes:
+- Patch Lab produces structured diff analysis for multi-file changes.
+- Patch analysis reports file count, additions, deletions, hunks, file status, selected-scope fit, and warnings.
+- Private/configuration files are blocked from Patch Lab changes even if they are explicitly selected.
+- Risky added lines such as `os.system`, `eval`, `exec`, `shell=True`, recursive deletion, and secret-bearing fields are surfaced before review/apply.
+- Patch review prompts include the same structured analysis that the user sees.
+
+Acceptance criteria:
+- Multi-file diff analysis is visible during Check Diff and proposal extraction.
+- Patch Lab refuses to modify `committee_config.json`, `.env`, `deepseek_api_key.txt`, and related local configuration files.
+- Risk warnings do not replace human approval, but they are recorded in patch session events.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v1.2 from candidate to released.

@@ -18,6 +18,7 @@ class PatchApplyResult:
     message: str
     backup_dir: str = ""
     touched_files: Optional[List[str]] = None
+    analysis: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -25,6 +26,7 @@ class PatchApplyResult:
             "message": self.message,
             "backup_dir": self.backup_dir,
             "touched_files": list(self.touched_files or []),
+            "analysis": self.analysis or {},
         }
 
 
@@ -38,6 +40,23 @@ class ControlledPatchWorkflow:
         "patch_sessions",
         "runs",
     }
+    blocked_file_names = {
+        ".env",
+        "autopilot_config.json",
+        "committee_config.json",
+        "committee_config.local.json",
+        "deepseek_api_key.txt",
+    }
+    risk_patterns = [
+        (re.compile(r"\beval\s*\("), "Uses eval()."),
+        (re.compile(r"\bexec\s*\("), "Uses exec()."),
+        (re.compile(r"\bos\.system\s*\("), "Uses os.system()."),
+        (re.compile(r"\bshell\s*=\s*True\b"), "Uses shell=True."),
+        (re.compile(r"\bshutil\.rmtree\s*\("), "Deletes directory trees."),
+        (re.compile(r"\bRemove-Item\b.*\b-Recurse\b", re.IGNORECASE), "Runs recursive PowerShell deletion."),
+        (re.compile(r"\brm\s+-rf\b"), "Runs recursive shell deletion."),
+        (re.compile(r"\b(api[_-]?key|password|secret|token)\b", re.IGNORECASE), "Mentions secret-bearing fields."),
+    ]
 
     def __init__(self, workspace_root: str | Path) -> None:
         self.workspace_root = Path(workspace_root).resolve()
@@ -105,6 +124,8 @@ class ControlledPatchWorkflow:
             parts = Path(rel).parts
             if parts and parts[0] in self.blocked_top_level_paths:
                 return False, paths, f"Patch cannot modify managed/system directory: {parts[0]}"
+            if Path(rel).name.lower() in self.blocked_file_names:
+                return False, paths, f"Patch cannot modify private or configuration file: {rel}"
             if allowed and rel not in allowed:
                 return False, paths, f"Patch touches file outside selected editable set: {rel}"
             target = (self.workspace_root / rel).resolve()
@@ -114,14 +135,131 @@ class ControlledPatchWorkflow:
                 return False, paths, f"Patch path escapes allowed root: {rel}"
         return True, paths, "Patch paths are inside allowed root."
 
+    def analyze_patch(
+        self,
+        patch_text: str,
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+    ) -> Dict[str, Any]:
+        allowed = set(self.normalize_allowed_paths(allowed_paths)) if allowed_paths else set()
+        files: Dict[str, Dict[str, Any]] = {}
+        warnings: List[str] = []
+        current_path = ""
+        old_path = ""
+        new_path = ""
+
+        def normalize(value: str) -> str:
+            value = value.strip().split("\t", 1)[0]
+            if not value or value == "/dev/null":
+                return ""
+            if value.startswith("a/") or value.startswith("b/"):
+                value = value[2:]
+            return value.replace("\\", "/").strip("/")
+
+        def file_entry(path: str) -> Dict[str, Any]:
+            return files.setdefault(
+                path,
+                {
+                    "path": path,
+                    "status": "modified",
+                    "hunks": 0,
+                    "additions": 0,
+                    "deletions": 0,
+                    "allowed": (path in allowed) if allowed else True,
+                    "warnings": [],
+                },
+            )
+
+        for raw in patch_text.splitlines():
+            line = raw.rstrip("\n")
+            if line.startswith("diff --git "):
+                parts = line.split()
+                old_path = normalize(parts[2]) if len(parts) > 2 else ""
+                new_path = normalize(parts[3]) if len(parts) > 3 else ""
+                current_path = new_path or old_path
+                if current_path:
+                    file_entry(current_path)
+                continue
+            if line.startswith("--- "):
+                old_path = normalize(line[4:])
+                if old_path:
+                    current_path = old_path
+                    file_entry(current_path)
+                continue
+            if line.startswith("+++ "):
+                new_path = normalize(line[4:])
+                current_path = new_path or old_path
+                if current_path:
+                    entry = file_entry(current_path)
+                    if old_path and not new_path:
+                        entry["status"] = "deleted"
+                    elif new_path and not old_path:
+                        entry["status"] = "added"
+                    elif old_path and new_path and old_path != new_path:
+                        entry["status"] = "renamed_or_copied"
+                continue
+            if line.startswith("new file mode ") and current_path:
+                file_entry(current_path)["status"] = "added"
+                continue
+            if line.startswith("deleted file mode ") and current_path:
+                file_entry(current_path)["status"] = "deleted"
+                continue
+            if line.startswith("@@") and current_path:
+                file_entry(current_path)["hunks"] += 1
+                continue
+            if not current_path:
+                continue
+            if line.startswith("+") and not line.startswith("+++"):
+                entry = file_entry(current_path)
+                entry["additions"] += 1
+                added_text = line[1:]
+                for pattern, warning in self.risk_patterns:
+                    if pattern.search(added_text):
+                        if warning not in entry["warnings"]:
+                            entry["warnings"].append(warning)
+                        warning_line = f"{current_path}: {warning}"
+                        if warning_line not in warnings:
+                            warnings.append(warning_line)
+            elif line.startswith("-") and not line.startswith("---"):
+                file_entry(current_path)["deletions"] += 1
+
+        touched = list(files.keys()) or self.extract_patch_paths(patch_text)
+        for rel in touched:
+            entry = file_entry(rel)
+            if Path(rel).name.lower() in self.blocked_file_names:
+                warning = "Private/configuration file is blocked."
+                if warning not in entry["warnings"]:
+                    entry["warnings"].append(warning)
+                warnings.append(f"{rel}: {warning}")
+            parts = Path(rel).parts
+            if parts and parts[0] in self.blocked_top_level_paths:
+                warning = f"Managed/system directory is blocked: {parts[0]}."
+                if warning not in entry["warnings"]:
+                    entry["warnings"].append(warning)
+                warnings.append(f"{rel}: {warning}")
+            if allowed and rel not in allowed:
+                warning = "Outside selected editable set."
+                if warning not in entry["warnings"]:
+                    entry["warnings"].append(warning)
+                warnings.append(f"{rel}: {warning}")
+
+        ordered_files = [files[path] for path in sorted(files)]
+        return {
+            "file_count": len(ordered_files),
+            "total_additions": sum(int(item["additions"]) for item in ordered_files),
+            "total_deletions": sum(int(item["deletions"]) for item in ordered_files),
+            "files": ordered_files,
+            "warnings": sorted(set(warnings)),
+        }
+
     def check_patch(
         self,
         patch_text: str,
         allowed_paths: Optional[Iterable[str | Path]] = None,
     ) -> PatchApplyResult:
+        analysis = self.analyze_patch(patch_text, allowed_paths=allowed_paths)
         ok, paths, message = self.validate_patch_paths(patch_text, allowed_paths=allowed_paths)
         if not ok:
-            return PatchApplyResult(False, message, touched_files=paths)
+            return PatchApplyResult(False, message, touched_files=paths, analysis=analysis)
         with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False, encoding="utf-8") as handle:
             handle.write(patch_text)
             patch_path = handle.name
@@ -134,12 +272,12 @@ class ControlledPatchWorkflow:
                 timeout=60,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return PatchApplyResult(False, f"Patch check could not run: {exc}", touched_files=paths)
+            return PatchApplyResult(False, f"Patch check could not run: {exc}", touched_files=paths, analysis=analysis)
         finally:
             Path(patch_path).unlink(missing_ok=True)
         if check.returncode != 0:
-            return PatchApplyResult(False, f"Patch check failed:\n{check.stderr or check.stdout}", touched_files=paths)
-        return PatchApplyResult(True, "Patch check passed.", touched_files=paths)
+            return PatchApplyResult(False, f"Patch check failed:\n{check.stderr or check.stdout}", touched_files=paths, analysis=analysis)
+        return PatchApplyResult(True, "Patch check passed.", touched_files=paths, analysis=analysis)
 
     def create_backup(self, relative_paths: Iterable[str]) -> str:
         stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -241,10 +379,10 @@ class ControlledPatchWorkflow:
                 timeout=60,
             )
             if apply.returncode != 0:
-                return PatchApplyResult(False, f"Patch apply failed:\n{apply.stderr or apply.stdout}", backup_dir, paths)
-            return PatchApplyResult(True, "Patch applied.", backup_dir, paths)
+                return PatchApplyResult(False, f"Patch apply failed:\n{apply.stderr or apply.stdout}", backup_dir, paths, check_result.analysis)
+            return PatchApplyResult(True, "Patch applied.", backup_dir, paths, check_result.analysis)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return PatchApplyResult(False, f"Patch apply could not run: {exc}", backup_dir, paths)
+            return PatchApplyResult(False, f"Patch apply could not run: {exc}", backup_dir, paths, check_result.analysis)
         finally:
             Path(patch_path).unlink(missing_ok=True)
 

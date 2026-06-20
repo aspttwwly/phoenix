@@ -3048,10 +3048,12 @@ class CommitteeApp(tk.Tk):
             else:
                 self.patch_last_touched_files = []
                 check_note = "\n\n---\nDiff check: BLOCKED.\n" + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
+            analysis_note = "\n\n---\nPatch safety analysis:\n" + json.dumps(check_result.analysis or {}, ensure_ascii=False, indent=2)
             self._patch_set_status(
                 result_text
                 + "\n\n---\nPatch diff was extracted into the editable proposal box."
                 + check_note
+                + analysis_note
             )
             self._patch_record_event(
                 "proposal_received",
@@ -3128,7 +3130,8 @@ class CommitteeApp(tk.Tk):
             self._patch_record_event("review_blocked", check_result.to_dict())
             return
         self.patch_last_touched_files = list(check_result.touched_files or [])
-        self._patch_record_event("review_requested", {"touched_files": self.patch_last_touched_files})
+        analysis = check_result.analysis or {}
+        self._patch_record_event("review_requested", {"touched_files": self.patch_last_touched_files, "analysis": analysis})
         task = (
             "Review this patch proposal for safety, path risk, regression risk, and missing verification. "
             "Do not apply it. Give a concise approve/block recommendation.\n\n"
@@ -3136,6 +3139,8 @@ class CommitteeApp(tk.Tk):
             "Touched files:\n"
             + "".join(f"- {path}\n" for path in self.patch_last_touched_files)
             + "\n"
+            "Patch safety analysis:\n"
+            f"```json\n{json.dumps(analysis, ensure_ascii=False, indent=2)}\n```\n\n"
             f"Patch proposal:\n```diff\n{diff_text}\n```"
         )
 
