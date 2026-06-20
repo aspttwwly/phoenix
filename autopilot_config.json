@@ -1,5 +1,5 @@
 {
-  "active_stage": "v0.5",
+  "active_stage": "v0.6",
   "target_version": "v1.0",
   "max_cycles_per_start": 1,
   "allow_remote_calls": true,
