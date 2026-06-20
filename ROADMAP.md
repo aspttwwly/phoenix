@@ -392,3 +392,22 @@ Acceptance criteria:
 - Research Memory artifacts stay under ignored local `research_projects/`.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v2.5 from candidate to released.
+
+## v2.6 - Closed Learning Loop Slice
+
+Goal: make Phoenix use its accumulated Research Memory during patch generation, semantic review, repair, and verification instead of only recording outcomes after the fact.
+
+Core outcomes:
+- Patch Loop retrieves relevant Research Memory records for the target version before each iteration.
+- Patch proposal, Semantic Gate, and repair prompts include matching failures, eval cases, decisions, hypotheses, and evidence.
+- Memory hits are written into patch-loop records and stage-plan progress.
+- Patch Loop runs advisory eval regression against relevant Research Memory eval cases after verification.
+- Eval regression flags repeated bad outputs while staying non-blocking by default.
+
+Acceptance criteria:
+- A Work Order with matching Research Memory records includes them in generated patch and Semantic Gate prompts.
+- A saved eval case can flag a repeated bad output after an otherwise passing verification.
+- Patch Loop JSON/Markdown summaries show memory hit counts and eval regression results.
+- Research Memory lookup/eval errors do not bypass existing apply safety gates.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.6 from candidate to released.

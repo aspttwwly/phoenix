@@ -72,6 +72,11 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "patch_loop_semantic_review_models": [],
     "patch_loop_research_memory_enabled": True,
     "patch_loop_research_project_id": "",
+    "patch_loop_memory_lookup_enabled": True,
+    "patch_loop_memory_lookup_limit": 8,
+    "patch_loop_eval_regression_enabled": True,
+    "patch_loop_eval_case_limit": 8,
+    "patch_loop_eval_regression_blocking": False,
     "review_max_file_chars": 12000,
     "review_max_total_context_chars": 45000,
     "review_max_context_files": 14,
@@ -978,6 +983,8 @@ class PhoenixAutopilot:
         max_repair_attempts = self._patch_loop_max_repair_attempts(max_iterations)
         semantic_review_required = bool(self.autopilot_config.get("patch_loop_semantic_review_required", True))
         verify_command = str(self.autopilot_config.get("patch_loop_verify_command") or "").strip()
+        eval_regression_enabled = bool(self.autopilot_config.get("patch_loop_eval_regression_enabled", True))
+        eval_regression_blocking = bool(self.autopilot_config.get("patch_loop_eval_regression_blocking", False))
         workflow = ControlledPatchWorkflow(self.root)
         iterations: List[Dict[str, Any]] = []
         blockers: List[str] = []
@@ -1016,6 +1023,8 @@ class PhoenixAutopilot:
                 inputs = self.patch_plan_store.patch_lab_inputs(current_work_order)
                 target_files = list(inputs.get("target_files") or [])
                 requirement = str(inputs.get("requirement") or "")
+                memory_context = self._patch_loop_memory_context(current_work_order, inputs, target=target, stage=stage)
+                iteration["memory_context"] = memory_context
                 session_id = workflow.start_session(
                     requirement=requirement,
                     selected_paths=target_files,
@@ -1032,6 +1041,7 @@ class PhoenixAutopilot:
                         "max_repair_attempts": max_repair_attempts,
                         "repair_attempt": iteration.get("repair_attempt", 0),
                         "semantic_review_required": semantic_review_required,
+                        "memory_context": self._patch_loop_memory_context_summary(memory_context),
                     },
                 )
                 iteration["session_id"] = session_id
@@ -1050,6 +1060,7 @@ class PhoenixAutopilot:
                     iteration=index,
                     work_order=current_work_order,
                     inputs=inputs,
+                    memory_context=memory_context,
                 )
                 diff_text = str(model_payload.get("diff") or "").strip()
                 iteration["model_generation"] = model_payload
@@ -1126,6 +1137,7 @@ class PhoenixAutopilot:
                     inputs=inputs,
                     diff_text=diff_text,
                     manifest=manifest,
+                    memory_context=memory_context,
                 )
             semantic_apply_blocked = bool(semantic_review_required and not semantic_gate.get("ok"))
             semantic_gate["apply_blocked"] = semantic_apply_blocked
@@ -1180,6 +1192,14 @@ class PhoenixAutopilot:
                 command=verify_command,
             )
             iteration["verify_result"] = verify_result
+            if eval_regression_enabled:
+                eval_regression = self._run_patch_loop_eval_regression(
+                    memory_context=memory_context,
+                    diff_text=diff_text,
+                    verify_result=verify_result,
+                    iteration=iteration,
+                )
+                iteration["eval_regression"] = eval_regression
             pipeline = workflow.build_patch_pipeline_plan(
                 manifest,
                 review_status="completed",
@@ -1191,6 +1211,15 @@ class PhoenixAutopilot:
             pipeline["pipeline_files"] = pipeline_files
             iteration["artifacts"]["pipeline"] = pipeline_files
             if verify_result.get("ok"):
+                eval_regression = iteration.get("eval_regression") or {}
+                if eval_regression_blocking and eval_regression and not eval_regression.get("ok", True):
+                    message = str(eval_regression.get("summary") or "Research Memory eval regression did not pass.")
+                    iteration["status"] = "eval_regression_blocked"
+                    iteration["blockers"].append(message)
+                    blockers.append(message)
+                    status = "eval_regression_blocked"
+                    next_action = "Inspect the Research Memory eval regression before accepting this patch-loop result."
+                    break
                 iteration["status"] = "verified"
                 status = "verified"
                 next_action = "Preserve the patch-loop evidence and proceed to release verification."
@@ -1276,6 +1305,8 @@ class PhoenixAutopilot:
             "repair_attempts_used": repair_attempts_used,
             "semantic_review_required": semantic_review_required,
             "verify_command": verify_command,
+            "eval_regression_enabled": eval_regression_enabled,
+            "eval_regression_blocking": eval_regression_blocking,
             "iterations": iterations,
             "blockers": blockers,
             "next_action": next_action,
@@ -1286,6 +1317,339 @@ class PhoenixAutopilot:
         self._write_patch_loop_record(result)
         self._record_patch_loop_stage_progress(result)
         result["text"] = self.format_patch_loop_result(result)
+        return result
+
+    def _patch_loop_memory_context(
+        self,
+        work_order: Dict[str, Any],
+        inputs: Dict[str, Any],
+        *,
+        target: str,
+        stage: str,
+    ) -> Dict[str, Any]:
+        context: Dict[str, Any] = {
+            "schema": "phoenix_patch_loop_memory_context_v1",
+            "enabled": bool(
+                self.autopilot_config.get("patch_loop_memory_lookup_enabled", True)
+                and self.autopilot_config.get("patch_loop_research_memory_enabled", True)
+            ),
+            "project_id": "",
+            "target_version": target,
+            "active_stage": stage,
+            "query": "",
+            "hit_count": 0,
+            "hits": {
+                "failures": [],
+                "eval_cases": [],
+                "decisions": [],
+                "hypotheses": [],
+                "evidence": [],
+            },
+            "errors": [],
+        }
+        if not context["enabled"]:
+            return context
+        try:
+            project = self._patch_loop_research_project({"target_version": target, "active_stage": stage})
+            project_id = str(project.get("project_id") or "")
+            context["project_id"] = project_id
+            query = "\n".join(
+                [
+                    str(work_order.get("work_order_id") or ""),
+                    str(work_order.get("requirement") or ""),
+                    str(work_order.get("objective") or ""),
+                    str(work_order.get("next_action") or ""),
+                    str(inputs.get("requirement") or ""),
+                    "\n".join(str(item) for item in inputs.get("editable_paths") or []),
+                ]
+            ).strip()
+            context["query"] = self._clip_text(query, 2000)
+            limit = self._patch_loop_memory_lookup_limit()
+            per_kind_limit = max(1, min(limit, 4))
+            kind_map = {
+                "failures": "failures",
+                "eval_cases": "eval_cases",
+                "decisions": "decisions",
+                "hypotheses": "hypotheses",
+                "evidence": "evidence",
+            }
+            for output_kind, store_kind in kind_map.items():
+                records = self.research_store.read_records(project_id, store_kind)
+                hits = self._rank_research_memory_records(
+                    records,
+                    output_kind,
+                    query,
+                    inputs.get("editable_paths") or [],
+                    per_kind_limit,
+                )
+                context["hits"][output_kind] = hits
+            context["hit_count"] = sum(len(items) for items in (context.get("hits") or {}).values())
+        except Exception as exc:
+            context["errors"].append(str(exc))
+        return context
+
+    def _patch_loop_memory_lookup_limit(self) -> int:
+        try:
+            value = int(self.autopilot_config.get("patch_loop_memory_lookup_limit") or 8)
+        except (TypeError, ValueError):
+            value = 8
+        return min(max(value, 1), 20)
+
+    def _rank_research_memory_records(
+        self,
+        records: List[Dict[str, Any]],
+        kind: str,
+        query: str,
+        editable_paths: Iterable[str],
+        limit: int,
+    ) -> List[Dict[str, Any]]:
+        query_tokens = set(self._memory_tokens(query))
+        path_tokens = [str(path).lower() for path in editable_paths if str(path).strip()]
+        ranked: List[Tuple[float, int, Dict[str, Any]]] = []
+        recent_offset = max(len(records), 1)
+        for index, record in enumerate(records):
+            text = self._research_record_search_text(record, kind)
+            lower = text.lower()
+            score = 0.0
+            if query_tokens:
+                record_tokens = set(self._memory_tokens(text))
+                score += float(len(query_tokens & record_tokens))
+            for path in path_tokens:
+                if path and path in lower:
+                    score += 4.0
+                name = Path(path).name.lower()
+                if name and name in lower:
+                    score += 2.0
+            if str(record.get("id") or "").lower() in query.lower():
+                score += 6.0
+            recency = (index + 1) / recent_offset
+            score += recency * 0.05
+            if score <= 0.05 and kind not in {"decisions", "hypotheses"}:
+                continue
+            ranked.append((score, index, record))
+        ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return [self._summarize_research_record(kind, record, score) for score, _index, record in ranked[:limit]]
+
+    def _memory_tokens(self, text: str) -> List[str]:
+        return [
+            item.lower()
+            for item in re.findall(r"[A-Za-z0-9_./:-]{2,}|[\u4e00-\u9fff]", str(text or ""))
+            if item.strip()
+        ]
+
+    def _research_record_search_text(self, record: Dict[str, Any], kind: str) -> str:
+        fields = [
+            record.get("id"),
+            record.get("kind"),
+            record.get("summary"),
+            record.get("content"),
+            record.get("source_path"),
+            record.get("task"),
+            record.get("output"),
+            record.get("expected"),
+            record.get("reason"),
+            record.get("model"),
+            record.get("input"),
+            record.get("bad_output"),
+            record.get("grading_note"),
+            record.get("decision"),
+            record.get("rationale"),
+            record.get("statement"),
+            record.get("confidence"),
+        ]
+        metadata = record.get("metadata") or {}
+        if isinstance(metadata, dict):
+            fields.append(json.dumps(metadata, ensure_ascii=False, sort_keys=True))
+        return "\n".join(str(item) for item in fields if item)
+
+    def _summarize_research_record(self, kind: str, record: Dict[str, Any], score: float) -> Dict[str, Any]:
+        item: Dict[str, Any] = {
+            "id": str(record.get("id") or ""),
+            "kind": kind,
+            "score": round(float(score), 3),
+            "created_at": str(record.get("created_at") or ""),
+        }
+        if kind == "failures":
+            item.update(
+                {
+                    "task": self._clip_text(str(record.get("task") or ""), 500),
+                    "reason": self._clip_text(str(record.get("reason") or ""), 500),
+                    "expected": self._clip_text(str(record.get("expected") or ""), 500),
+                    "bad_output": self._clip_text(str(record.get("output") or ""), 700),
+                    "model": str(record.get("model") or ""),
+                }
+            )
+        elif kind == "eval_cases":
+            item.update(
+                {
+                    "input": self._clip_text(str(record.get("input") or ""), 600),
+                    "expected": self._clip_text(str(record.get("expected") or ""), 500),
+                    "bad_output": self._clip_text(str(record.get("bad_output") or ""), 700),
+                    "grading_note": self._clip_text(str(record.get("grading_note") or ""), 500),
+                    "source_failure_id": str(record.get("source_failure_id") or ""),
+                }
+            )
+        elif kind == "decisions":
+            item.update(
+                {
+                    "decision": self._clip_text(str(record.get("decision") or ""), 700),
+                    "rationale": self._clip_text(str(record.get("rationale") or ""), 700),
+                    "evidence_ids": list(record.get("evidence_ids") or []),
+                }
+            )
+        elif kind == "hypotheses":
+            item.update(
+                {
+                    "statement": self._clip_text(str(record.get("statement") or ""), 700),
+                    "confidence": str(record.get("confidence") or ""),
+                    "evidence_ids": list(record.get("evidence_ids") or []),
+                }
+            )
+        else:
+            item.update(
+                {
+                    "summary": self._clip_text(str(record.get("summary") or ""), 700),
+                    "source_type": str(record.get("source_type") or ""),
+                    "source_path": str(record.get("source_path") or ""),
+                    "content": self._clip_text(str(record.get("content") or ""), 700),
+                }
+            )
+        return item
+
+    def _patch_loop_memory_context_summary(self, memory_context: Dict[str, Any]) -> Dict[str, Any]:
+        hits = memory_context.get("hits") or {}
+        return {
+            "enabled": bool(memory_context.get("enabled")),
+            "project_id": memory_context.get("project_id", ""),
+            "hit_count": memory_context.get("hit_count", 0),
+            "hits": {kind: len(items or []) for kind, items in hits.items()},
+            "errors": list(memory_context.get("errors") or []),
+        }
+
+    def _format_patch_loop_memory_prompt(self, memory_context: Optional[Dict[str, Any]]) -> str:
+        if not memory_context or not memory_context.get("enabled"):
+            return ""
+        hits = memory_context.get("hits") or {}
+        if not memory_context.get("hit_count"):
+            errors = memory_context.get("errors") or []
+            suffix = "\n".join(f"- {item}" for item in errors)
+            return "\n\nRelevant Research Memory:\n- No relevant records found." + (f"\nErrors:\n{suffix}" if suffix else "")
+        lines = [
+            "",
+            "",
+            "Relevant Research Memory:",
+            f"- Project: {memory_context.get('project_id') or '(none)'}",
+            "- Use these records as constraints. Avoid repeating bad outputs, respect prior decisions, and satisfy relevant eval expectations.",
+        ]
+        labels = [
+            ("failures", "Prior failures"),
+            ("eval_cases", "Eval cases"),
+            ("decisions", "Decisions"),
+            ("hypotheses", "Hypotheses"),
+            ("evidence", "Evidence"),
+        ]
+        for kind, label in labels:
+            items = hits.get(kind) or []
+            if not items:
+                continue
+            lines.extend(["", f"{label}:"])
+            for item in items:
+                lines.append(self._format_memory_hit_for_prompt(kind, item))
+        return "\n".join(lines)
+
+    def _format_memory_hit_for_prompt(self, kind: str, item: Dict[str, Any]) -> str:
+        prefix = f"- {item.get('id') or '(no id)'} score={item.get('score')}: "
+        if kind == "failures":
+            return (
+                prefix
+                + f"task={item.get('task')}; expected={item.get('expected')}; "
+                + f"bad_output={item.get('bad_output')}; reason={item.get('reason')}"
+            )
+        if kind == "eval_cases":
+            return (
+                prefix
+                + f"input={item.get('input')}; expected={item.get('expected')}; "
+                + f"bad_output={item.get('bad_output')}; grading={item.get('grading_note')}"
+            )
+        if kind == "decisions":
+            return prefix + f"decision={item.get('decision')}; rationale={item.get('rationale')}"
+        if kind == "hypotheses":
+            return prefix + f"hypothesis={item.get('statement')}; confidence={item.get('confidence')}"
+        return prefix + f"summary={item.get('summary')}; source={item.get('source_path') or item.get('source_type')}"
+
+    def _run_patch_loop_eval_regression(
+        self,
+        *,
+        memory_context: Dict[str, Any],
+        diff_text: str,
+        verify_result: Dict[str, Any],
+        iteration: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        eval_cases = list(((memory_context.get("hits") or {}).get("eval_cases") or []))
+        try:
+            limit = int(self.autopilot_config.get("patch_loop_eval_case_limit") or 8)
+        except (TypeError, ValueError):
+            limit = 8
+        eval_cases = eval_cases[: min(max(limit, 1), 50)]
+        result: Dict[str, Any] = {
+            "schema": "phoenix_patch_loop_eval_regression_v1",
+            "enabled": bool(self.autopilot_config.get("patch_loop_eval_regression_enabled", True)),
+            "blocking": bool(self.autopilot_config.get("patch_loop_eval_regression_blocking", False)),
+            "project_id": memory_context.get("project_id", ""),
+            "total": len(eval_cases),
+            "passed": 0,
+            "failed": 0,
+            "inconclusive": 0,
+            "ok": True,
+            "summary": "No relevant Research Memory eval cases were found.",
+            "cases": [],
+        }
+        if not result["enabled"] or not eval_cases:
+            return result
+        haystack = "\n".join(
+            [
+                diff_text,
+                str((verify_result or {}).get("stdout") or ""),
+                str((verify_result or {}).get("stderr") or ""),
+                str((iteration.get("semantic_review") or {}).get("reason") or ""),
+            ]
+        ).lower()
+        for case in eval_cases:
+            expected = str(case.get("expected") or "").strip()
+            bad_output = str(case.get("bad_output") or "").strip()
+            status = "inconclusive"
+            reason = "Expected behavior was not directly observable in the diff or verification output."
+            if bad_output and len(bad_output) >= 3 and bad_output.lower() in haystack:
+                status = "failed"
+                reason = "Saved bad output appeared again in the patch-loop diff or verification output."
+            elif expected and len(expected) >= 3 and expected.lower() in haystack:
+                status = "passed"
+                reason = "Expected behavior appeared in the patch-loop diff or verification output."
+            elif verify_result.get("ok") is False:
+                status = "inconclusive"
+                reason = "Verification failed before this eval case could be confirmed."
+            result["cases"].append(
+                {
+                    "eval_case_id": case.get("id", ""),
+                    "source_failure_id": case.get("source_failure_id", ""),
+                    "status": status,
+                    "reason": reason,
+                    "expected": expected,
+                    "bad_output": bad_output,
+                    "score": case.get("score"),
+                }
+            )
+            if status == "passed":
+                result["passed"] += 1
+            elif status == "failed":
+                result["failed"] += 1
+            else:
+                result["inconclusive"] += 1
+        result["ok"] = int(result["failed"]) == 0
+        result["summary"] = (
+            f"Research Memory eval regression: {result['passed']} passed, "
+            f"{result['failed']} failed, {result['inconclusive']} inconclusive."
+        )
         return result
 
     def _record_patch_loop_research_memory(self, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -1413,6 +1777,21 @@ class PhoenixAutopilot:
             "status": iteration.get("status"),
         }
         manifest = iteration.get("manifest") or {}
+        memory_context = iteration.get("memory_context") or {}
+        if memory_context:
+            summary = self._patch_loop_memory_context_summary(memory_context)
+            records.append(
+                self.research_store.add_evidence(
+                    project_id,
+                    summary=(
+                        f"Research Memory lookup for {loop_id} iteration {iteration_no}: "
+                        f"{summary.get('hit_count', 0)} relevant record(s)."
+                    ),
+                    source_type="research_memory_lookup",
+                    content=self._clip_text(json.dumps(summary, ensure_ascii=False, indent=2), 4000),
+                    metadata={**base_metadata, "memory_context": summary},
+                )
+            )
         if artifacts.get("manifest"):
             records.append(
                 self.research_store.add_evidence(
@@ -1456,6 +1835,21 @@ class PhoenixAutopilot:
                     source_path=self._research_source_path(artifacts.get("pipeline") or {}),
                     content=self._clip_text(json.dumps(verify_result, ensure_ascii=False, indent=2), 5000),
                     metadata={**base_metadata, "verify_ok": bool(verify_result.get("ok")), "command": verify_result.get("command")},
+                )
+            )
+        eval_regression = iteration.get("eval_regression") or {}
+        if eval_regression:
+            records.append(
+                self.research_store.add_evidence(
+                    project_id,
+                    summary=(
+                        f"Research Memory eval regression for {loop_id} iteration {iteration_no}: "
+                        f"{eval_regression.get('passed', 0)} passed, {eval_regression.get('failed', 0)} failed, "
+                        f"{eval_regression.get('inconclusive', 0)} inconclusive."
+                    ),
+                    source_type="eval_regression",
+                    content=self._clip_text(json.dumps(eval_regression, ensure_ascii=False, indent=2), 5000),
+                    metadata={**base_metadata, "eval_regression": eval_regression},
                 )
             )
         if artifacts.get("verification_failure"):
@@ -1648,6 +2042,17 @@ class PhoenixAutopilot:
                     f"  manifest: check={manifest.get('check_ok')} risk={manifest.get('risk_level')} "
                     f"touched={len(manifest.get('touched_files') or [])}"
                 )
+            memory_context = item.get("memory_context") or {}
+            if memory_context:
+                summary = self._patch_loop_memory_context_summary(memory_context)
+                lines.append(
+                    "  memory: "
+                    f"project={summary.get('project_id') or 'none'} "
+                    f"hits={summary.get('hit_count')} "
+                    f"by_kind={summary.get('hits')}"
+                )
+                for error in summary.get("errors") or []:
+                    lines.append(f"  memory error: {error}")
             semantic = item.get("semantic_review") or {}
             if semantic:
                 lines.append(
@@ -1665,6 +2070,18 @@ class PhoenixAutopilot:
                         lines.extend(f"    - {key}: {value}" for key, value in evidence.items())
                     else:
                         lines.append(f"    - {evidence}")
+            eval_regression = item.get("eval_regression") or {}
+            if eval_regression:
+                lines.append(
+                    "  eval regression: "
+                    f"ok={eval_regression.get('ok')} "
+                    f"passed={eval_regression.get('passed', 0)} "
+                    f"failed={eval_regression.get('failed', 0)} "
+                    f"inconclusive={eval_regression.get('inconclusive', 0)}"
+                )
+                summary = str(eval_regression.get("summary") or "").strip()
+                if summary:
+                    lines.append(f"  eval summary: {summary[:500]}")
             repair = item.get("repair") or {}
             if repair:
                 lines.append(
@@ -1738,12 +2155,13 @@ class PhoenixAutopilot:
         iteration: int,
         work_order: Dict[str, Any],
         inputs: Dict[str, Any],
+        memory_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         models = self._patch_loop_models()
         allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
         if not models:
             return {"ok": False, "diff": "", "error": "No patch-loop models are configured."}
-        task = self._patch_loop_task(work_order, inputs, iteration)
+        task = self._patch_loop_task(work_order, inputs, iteration, memory_context=memory_context)
         try:
             runner = CommitteeRunner(self._committee_config_for_models(models), self.committee_config_path)
             payload = runner.run(
@@ -1777,9 +2195,16 @@ class PhoenixAutopilot:
                 "diagnosis": explain_provider_error(str(exc)),
             }
 
-    def _patch_loop_task(self, work_order: Dict[str, Any], inputs: Dict[str, Any], iteration: int) -> str:
+    def _patch_loop_task(
+        self,
+        work_order: Dict[str, Any],
+        inputs: Dict[str, Any],
+        iteration: int,
+        memory_context: Optional[Dict[str, Any]] = None,
+    ) -> str:
         editable = list(inputs.get("editable_paths") or [])
         requirement = str(inputs.get("requirement") or "").strip()
+        memory_section = self._format_patch_loop_memory_prompt(memory_context)
         return (
             "You are Phoenix Autopilot running a controlled local code rewrite loop.\n"
             "Generate exactly one unified diff in a fenced ```diff block. Do not apply changes.\n"
@@ -1792,6 +2217,7 @@ class PhoenixAutopilot:
             + "".join(f"- {path}\n" for path in editable)
             + "\nRequirement and context:\n"
             + requirement
+            + memory_section
             + "\n\nReturn sections: findings, repair plan, ```diff patch proposal```, risks, verification command."
         )
 
@@ -1804,6 +2230,7 @@ class PhoenixAutopilot:
         inputs: Dict[str, Any],
         diff_text: str,
         manifest: Dict[str, Any],
+        memory_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         models = self._patch_loop_semantic_review_models()
         allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
@@ -1817,7 +2244,7 @@ class PhoenixAutopilot:
                     "dry_run": not allow_remote,
                 }
             ) or {}
-        task = self._patch_semantic_review_task(work_order, inputs, diff_text, manifest)
+        task = self._patch_semantic_review_task(work_order, inputs, diff_text, manifest, memory_context=memory_context)
         try:
             runner = CommitteeRunner(self._committee_config_for_models(models), self.committee_config_path)
             payload = runner.run(
@@ -1854,6 +2281,7 @@ class PhoenixAutopilot:
         inputs: Dict[str, Any],
         diff_text: str,
         manifest: Dict[str, Any],
+        memory_context: Optional[Dict[str, Any]] = None,
     ) -> str:
         manifest_summary = {
             "risk_level": manifest.get("risk_level"),
@@ -1880,6 +2308,7 @@ class PhoenixAutopilot:
             + json.dumps(manifest_summary, ensure_ascii=False, indent=2)
             + "\n\nRequirement:\n"
             + str(inputs.get("requirement") or "")
+            + self._format_patch_loop_memory_prompt(memory_context)
             + "\n\nPatch proposal:\n```diff\n"
             + diff_text.strip()
             + "\n```\n\n"
@@ -2050,6 +2479,16 @@ class PhoenixAutopilot:
                     "repair_attempts_used": result.get("repair_attempts_used"),
                     "semantic_review_required": result.get("semantic_review_required"),
                     "research_memory": result.get("research_memory") or {},
+                    "memory_lookup": [
+                        self._patch_loop_memory_context_summary(item.get("memory_context") or {})
+                        for item in result.get("iterations") or []
+                        if item.get("memory_context")
+                    ],
+                    "eval_regression": [
+                        item.get("eval_regression")
+                        for item in result.get("iterations") or []
+                        if item.get("eval_regression")
+                    ],
                 },
                 blockers=result.get("blockers") or [],
                 completed_work=[

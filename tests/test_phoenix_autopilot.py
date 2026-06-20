@@ -491,6 +491,185 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertEqual(memory_summary["counts"]["eval_cases"], 1)
         self.assertIn("research_memory", record_payload)
 
+    def test_patch_loop_research_memory_feeds_generation_and_semantic_review(self):
+        class MemoryAwareAutopilot(PhoenixAutopilot):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.generated_task = ""
+                self.semantic_task = ""
+                self.generated_memory = {}
+                self.semantic_memory = {}
+
+            def _generate_patch_loop_diff(self, **kwargs):
+                self.generated_memory = kwargs.get("memory_context") or {}
+                self.generated_task = self._patch_loop_task(
+                    kwargs["work_order"],
+                    kwargs["inputs"],
+                    kwargs["iteration"],
+                    memory_context=self.generated_memory,
+                )
+                return {
+                    "ok": True,
+                    "diff": (
+                        "diff --git a/app.py b/app.py\n"
+                        "--- a/app.py\n"
+                        "+++ b/app.py\n"
+                        "@@ -1,2 +1,2 @@\n"
+                        " def value():\n"
+                        "-    return 1\n"
+                        "+    return 2\n"
+                    ),
+                    "dry_run": False,
+                    "models": ["memory_model"],
+                    "report_path": "",
+                    "error": "",
+                }
+
+            def _run_patch_semantic_review(self, **kwargs):
+                self.semantic_memory = kwargs.get("memory_context") or {}
+                self.semantic_task = self._patch_semantic_review_task(
+                    kwargs["work_order"],
+                    kwargs["inputs"],
+                    kwargs["diff_text"],
+                    kwargs["manifest"],
+                    memory_context=self.semantic_memory,
+                )
+                return self._normalize_patch_semantic_review(
+                    {
+                        "ok": True,
+                        "verdict": "APPROVE",
+                        "reason": "Memory-aware semantic approval.",
+                        "models": ["semantic_memory_model"],
+                        "dry_run": False,
+                    }
+                ) or {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True, text=True)
+            (root / "app.py").write_text("def value():\n    return 1\n", encoding="utf-8")
+            autopilot = MemoryAwareAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "active_stage": "v2.6",
+                    "target_version": "v2.6",
+                    "auto_stage_plan": False,
+                    "patch_work_order_files": ["app.py"],
+                    "patch_loop_allow_apply": True,
+                    "patch_loop_require_approval": False,
+                    "patch_loop_semantic_review_required": True,
+                },
+            )
+            project = autopilot.research_store.create_project(
+                "Phoenix v2.6 Patch Loop Memory",
+                "What should guide v2.6 patch loops?",
+                tags=["phoenix", "patch-loop", "target:v2.6"],
+            )
+            evidence = autopilot.research_store.add_evidence(
+                project["project_id"],
+                "app.py should return 2 after the controlled patch.",
+                source_type="note",
+            )
+            failure = autopilot.research_store.add_failure(
+                project["project_id"],
+                task="Repair app.py value regression.",
+                output="return 999",
+                expected="return 2",
+                reason="Previous repair returned the wrong value.",
+                model="old_model",
+            )
+            autopilot.research_store.add_eval_case_from_failure(project["project_id"], failure["id"])
+            autopilot.research_store.add_hypothesis(
+                project["project_id"],
+                "Patch loops should prefer the smallest app.py change.",
+                evidence_ids=[evidence["id"]],
+            )
+            autopilot.research_store.add_decision(
+                project["project_id"],
+                "Use return 2 as the safe target behavior.",
+                rationale="The prior bad output was return 999.",
+                evidence_ids=[evidence["id"]],
+            )
+            autopilot.create_patch_work_order("Update app.py value while avoiding prior regression.")
+
+            result = autopilot.run_patch_repair_loop()
+
+        self.assertEqual(result["status"], "verified")
+        self.assertGreater(autopilot.generated_memory["hit_count"], 0)
+        self.assertGreater(autopilot.semantic_memory["hit_count"], 0)
+        self.assertIn("Relevant Research Memory", autopilot.generated_task)
+        self.assertIn("Prior failures", autopilot.generated_task)
+        self.assertIn("Eval cases", autopilot.semantic_task)
+        self.assertIn("return 999", autopilot.generated_task)
+        self.assertIn("return 2", autopilot.semantic_task)
+        self.assertGreater(result["iterations"][0]["memory_context"]["hit_count"], 0)
+        self.assertIn("eval_regression", result["iterations"][0])
+
+    def test_patch_loop_eval_regression_flags_repeated_bad_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True, text=True)
+            target = root / "app.py"
+            target.write_text("print('old')\n", encoding="utf-8")
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "active_stage": "v2.6",
+                    "target_version": "v2.6",
+                    "auto_stage_plan": False,
+                    "patch_work_order_files": ["app.py"],
+                    "patch_loop_allow_apply": True,
+                    "patch_loop_require_approval": False,
+                    "patch_loop_semantic_review_required": True,
+                    "patch_loop_eval_regression_blocking": False,
+                },
+            )
+            project = autopilot.research_store.create_project(
+                "Phoenix v2.6 Patch Loop Memory",
+                "What should guide v2.6 patch loops?",
+                tags=["phoenix", "patch-loop", "target:v2.6"],
+            )
+            failure = autopilot.research_store.add_failure(
+                project["project_id"],
+                task="Update app.py output safely.",
+                output="print('unsafe')",
+                expected="print('safe')",
+                reason="Unsafe output was accepted once.",
+                model="old_model",
+            )
+            autopilot.research_store.add_eval_case_from_failure(project["project_id"], failure["id"])
+            autopilot.create_patch_work_order("Update app.py output safely.")
+            diff = (
+                "diff --git a/app.py b/app.py\n"
+                "--- a/app.py\n"
+                "+++ b/app.py\n"
+                "@@ -1,1 +1,1 @@\n"
+                "-print('old')\n"
+                "+print('unsafe')\n"
+            )
+
+            result = autopilot.run_patch_repair_loop(
+                proposal_diff=diff,
+                semantic_review={
+                    "ok": True,
+                    "verdict": "APPROVE",
+                    "reason": "Approval is supplied to isolate eval regression.",
+                    "models": ["semantic_test_model"],
+                },
+            )
+
+        self.assertEqual(result["status"], "verified")
+        eval_result = result["iterations"][0]["eval_regression"]
+        self.assertFalse(eval_result["ok"])
+        self.assertEqual(eval_result["failed"], 1)
+        self.assertIn("bad output appeared again", eval_result["cases"][0]["reason"])
+        memory_kinds = {item.get("kind") for item in (result.get("research_memory") or {}).get("records") or []}
+        self.assertIn("evidence", memory_kinds)
+
     def test_patch_loop_auto_repair_attempt_verifies_after_failure(self):
         class SequencedRepairAutopilot(PhoenixAutopilot):
             def __init__(self, *args, repair_diff: str, **kwargs):

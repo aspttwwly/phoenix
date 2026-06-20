@@ -29,10 +29,12 @@ Files:
 - Every record has `schema`, `id`, `project_id`, `kind`, and `created_at`.
 - Evidence should remain traceable to a local source path, report path, attachment path, or model-output note.
 - Autopilot Patch Loop may automatically add evidence for loop records, manifests, Semantic Gate reviews, verification results, failure samples, and repair Work Orders.
+- Autopilot Patch Loop may read relevant failures, eval cases, decisions, hypotheses, and evidence back into proposal, Semantic Gate, and repair prompts.
 - Decisions should link evidence IDs when possible.
 - If a decision changes, the new decision should set `replaces_decision_id` or explain the change in `rationale`.
 - Failed outputs should be convertible into evaluation cases.
 - Patch Loop verification failures should be stored both as failure records and reusable eval cases when Research Memory capture is enabled.
+- Eval cases can participate in advisory patch-loop regression checks; these checks should flag repeated bad outputs without becoming the only safety gate.
 - Debates should preserve participant outputs separately from consensus and disagreement.
 - Routing evaluations should reference saved eval case IDs so routing choices can be compared over time.
 

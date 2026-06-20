@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v2.4 is the latest official milestone, with v2.5 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, and evidence chains, and automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions.
+Current state: v2.5 is the latest official milestone, with v2.6 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, and evidence chains, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, and Research Memory lookup/eval regression for closed-loop patch learning.
 
 ## Start
 
@@ -57,6 +57,8 @@ Version-specific BAT wrappers were removed after v2.4 because the generic runner
 - Automatically retry a verification failure with a bounded repair diff -> semantic review -> apply -> verify attempt when configured.
 - Queue multiple Patch Work Orders and execute them with per-task status, blockers, and evidence chains.
 - Record Patch Loop evidence, failed verification samples, repair decisions, and follow-up hypotheses into ignored local Research Memory projects.
+- Feed relevant Research Memory failures, eval cases, decisions, hypotheses, and evidence back into Patch Loop proposal, Semantic Gate, and repair prompts.
+- Run non-blocking Research Memory eval regression after Patch Loop verification to flag repeated bad outputs.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Preview release readiness before running a live release gate.
 - Commit release candidates from Autopilot after local verification.
@@ -93,6 +95,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - Autopilot patch work orders are written into ignored local `patch_sessions/work_orders/` folders and do not apply patches.
 - Autopilot patch/repair loop records are written into ignored local `patch_sessions/autopilot_loops/` folders.
 - Patch Loop Research Memory records are written into ignored local `research_projects/` folders.
+- Patch Loop memory lookup and eval regression are advisory by default; patch writes remain governed by manifest, approval, Semantic Gate, and verification controls.
 - Autopilot patch/repair loop waits for approval by default and only applies when controlled apply is explicitly enabled and approval gating is disabled.
 - Autopilot controlled apply requires a semantic review verdict of `APPROVE` when `Require semantic review` is enabled.
 - Loading a Patch Work Order into Patch Lab is read-only; generating a proposal still does not apply the patch.
