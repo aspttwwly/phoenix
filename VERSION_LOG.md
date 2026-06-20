@@ -1,0 +1,17 @@
+# Phoenix Version Log
+
+Phoenix versions are recorded as auditable rollback points. Official milestone tags should only be created after local verification and committee acceptance.
+
+| Version | Status | Date | Git Tag | Summary | Verification | Committee Review |
+| --- | --- | --- | --- | --- | --- | --- |
+| v0.1 | Released | 2026-06-19 | `v0.1` | Initial local multi-model console and committee workflow. | Local smoke checks during build. | Manual user review. |
+| v0.2 | Released | 2026-06-19 | `v0.2` | Added media attachments, camera/voice entry points, chat records, Phoenix branding, and safer UI flows. | Local compile checks and GUI smoke checks. | Manual user review. |
+| v0.3 | Released | 2026-06-20 | `v0.3` | Added controlled script rewrite workflow, Patch Lab safety gates, provider/model role refinement, and broader engineering framing. | `python -m py_compile model_committee.py model_committee_gui.py model_committee_patch.py` | User accepted current state as v0.3. |
+| v0.4 | In progress | 2026-06-20 | Not tagged | Reliable Research Workbench: provider health diagnostics, report indexing, explicit warning details, and autonomous iteration records. | `docs/verification/v0.4-draft.md` | `docs/committee_reviews/v0.4-draft.md` |
+
+## Current Working Notes
+
+- Codex is the development-phase implementation bridge.
+- Phoenix should later use local models, DeepSeek, and GPT providers as its own committee members.
+- Official acceptance should include DeepSeek when the API key is configured and reachable.
+- Runtime folders such as `runs/`, `captures/`, and `chat_sessions/` are intentionally not versioned.

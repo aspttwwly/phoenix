@@ -1,6 +1,8 @@
-# Phoenix v0.2
+# Phoenix
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
+
+Current state: v0.3 is the latest official milestone; v0.4 is in progress as a reliability and governance upgrade.
 
 ## Start
 
@@ -16,7 +18,7 @@ Or run:
 python model_committee_gui.py
 ```
 
-## What v0.2 Does
+## What Phoenix Does
 
 - Configure local Ollama models and remote API providers.
 - Assign each model roles, focus tags, and human-editable guidance.
@@ -28,6 +30,18 @@ python model_committee_gui.py
 - Control context budgets from the Settings page.
 - Inspect reports, raw prompts, model outputs, and trace files.
 - Use Patch Lab for controlled script rewrites: plan, patch proposal, review, approve, apply, verify, and rollback.
+- Use Provider Health Check to diagnose API-key, endpoint, timeout, Ollama, quota, and model-list failures.
+- Follow `ROADMAP.md` for staged v0.4/v0.5/v0.6 goals and acceptance criteria.
+
+## Autonomous Iteration
+
+Phoenix now keeps a local development protocol for staged self-improvement:
+
+- `AUTONOMOUS_PROTOCOL.md` defines the Codex + committee + DeepSeek development loop.
+- `VERSION_LOG.md` records milestones, candidate work, verification, and review status.
+- `docs/releases/`, `docs/verification/`, and `docs/committee_reviews/` keep release evidence.
+
+Codex is currently the development-phase implementation bridge. After an OpenAI/GPT provider key is configured, GPT models can join Phoenix as regular committee members alongside DeepSeek and local models.
 
 ## Safety Boundaries
 
@@ -71,6 +85,10 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_mcp.py`: MCP-facing helpers.
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
 - `assets/`: Phoenix logo artwork used by the GUI.
+- `ROADMAP.md`: staged Phoenix development goals and acceptance criteria.
+- `AUTONOMOUS_PROTOCOL.md`: autonomous development and acceptance contract.
+- `VERSION_LOG.md`: milestone and candidate history.
+- `docs/`: release notes, verification records, and committee review records.
 - `committee_config.json`: active model/provider/role/tag configuration.
 - `committee_config.example.json`: example configuration.
 

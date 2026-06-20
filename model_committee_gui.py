@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import math
+import os
 import re
 import threading
 import tkinter as tk
@@ -27,6 +28,7 @@ try:
         classify_attachment,
         collect_context_paths,
         default_config_path,
+        explain_provider_error,
         load_config,
         save_config,
     )
@@ -41,6 +43,7 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         classify_attachment,
         collect_context_paths,
         default_config_path,
+        explain_provider_error,
         load_config,
         save_config,
     )
@@ -63,6 +66,7 @@ class CommitteeApp(tk.Tk):
         self.chat_attachments: List[str] = []
         self.chat_session_id = _dt.datetime.now().strftime("chat_%Y%m%d_%H%M%S")
         self.chat_session_path: Optional[Path] = None
+        self.last_health_results: List[Dict[str, Any]] = []
         self._ambient_tick = 0
         self._tab_animation_token = 0
         self._tab_meta: Dict[str, Dict[str, str]] = {}
@@ -773,6 +777,19 @@ class CommitteeApp(tk.Tk):
         ttk.Label(left, text="Trace Sources", style="Section.TLabel").pack(anchor=tk.W)
         ttk.Button(left, text="Load Latest Report", command=self._load_latest_report, style="Accent.TButton").pack(fill=tk.X, pady=(12, 6))
         ttk.Button(left, text="Browse Report", command=self._browse_report).pack(fill=tk.X, pady=6)
+        ttk.Label(left, text="Report search", style="Muted.TLabel").pack(anchor=tk.W, pady=(14, 4))
+        self.report_search_var = tk.StringVar()
+        search_row = ttk.Frame(left, style="Panel.TFrame")
+        search_row.pack(fill=tk.X)
+        ttk.Entry(search_row, textvariable=self.report_search_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(search_row, text="Search", command=self._refresh_report_index).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(left, text="Refresh Report Index", command=self._refresh_report_index).pack(fill=tk.X, pady=(8, 6))
+        ttk.Label(left, text="Reports", style="Muted.TLabel").pack(anchor=tk.W, pady=(8, 6))
+        self.report_index_list = tk.Listbox(left, width=42, height=9, exportselection=False)
+        self.report_index_list.pack(fill=tk.X)
+        self._style_listbox(self.report_index_list)
+        self.report_index_list.bind("<<ListboxSelect>>", lambda _event: self._load_selected_report_index())
+
         ttk.Label(left, text="Raw outputs", style="Muted.TLabel").pack(anchor=tk.W, pady=(16, 6))
         self.trace_raw_list = tk.Listbox(left, width=34, height=18, exportselection=False)
         self.trace_raw_list.pack(fill=tk.BOTH, expand=True)
@@ -1214,8 +1231,16 @@ class CommitteeApp(tk.Tk):
         buttons.grid(row=8, column=1, sticky=tk.W, pady=(10, 0))
         ttk.Button(buttons, text="Save Provider", command=self._save_provider).pack(side=tk.LEFT)
         ttk.Button(buttons, text="Test / List Models", command=self._test_provider).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(buttons, text="Health Check All", command=self._health_check_all).pack(side=tk.LEFT, padx=(8, 0))
+
+        ttk.Label(form, text="Provider Health").grid(row=9, column=0, sticky=tk.NW, pady=(18, 4))
+        self.provider_health_text = tk.Text(form, height=11, wrap=tk.WORD)
+        self.provider_health_text.grid(row=9, column=1, sticky=tk.NSEW, pady=(18, 4))
+        self._style_text(self.provider_health_text)
+        self._replace_text(self.provider_health_text, "Run Health Check All to test configured providers and explain failures.")
 
         form.columnconfigure(1, weight=1)
+        form.rowconfigure(9, weight=1)
 
     def _build_models_tab(self) -> None:
         tab = ttk.Frame(self.tabs, padding=14, style="Surface.TFrame")
@@ -1459,6 +1484,7 @@ class CommitteeApp(tk.Tk):
         self._update_dashboard_state()
         self._refresh_action_queue()
         self._refresh_lab_snapshot()
+        self._refresh_report_index()
 
     def _refresh_providers(self) -> None:
         self.provider_list.delete(0, tk.END)
@@ -1530,6 +1556,11 @@ class CommitteeApp(tk.Tk):
             for name, item in providers.items()
             if not item.get("local") and str(item.get("api_key") or "").strip()
         ]
+        health_failures = [
+            str(item.get("provider") or "")
+            for item in getattr(self, "last_health_results", [])
+            if not item.get("ok")
+        ]
         live_remote_aliases: List[str] = []
         live_local_aliases: List[str] = []
         if hasattr(self, "chat_models_list") and hasattr(self, "chat_dry_run_var") and not self.chat_dry_run_var.get():
@@ -1549,12 +1580,14 @@ class CommitteeApp(tk.Tk):
             status_reasons.append(f"Broken model wiring: {', '.join(broken_models)}")
         if remote_plain_keys:
             status_reasons.append(f"Plaintext API key saved in config: {', '.join(remote_plain_keys)}")
+        if health_failures:
+            status_reasons.append(f"Provider health failure: {', '.join(health_failures)}")
         if live_remote_aliases:
             status_reasons.append(f"Remote API live call selected: {', '.join(sorted(set(live_remote_aliases)))}")
         if live_local_aliases:
             status_reasons.append(f"Local live call selected: {', '.join(sorted(set(live_local_aliases)))}")
 
-        issue_count = len(missing_provider_urls) + len(broken_models)
+        issue_count = len(missing_provider_urls) + len(broken_models) + len(health_failures)
         if issue_count:
             safety = "WARNING"
             detail = "; ".join(status_reasons[:2])
@@ -1665,6 +1698,19 @@ class CommitteeApp(tk.Tk):
                         "detail": "A committee member needs at least one role, such as planner, reviewer, debugger, or quant_reviewer.",
                     }
                 )
+        for item in getattr(self, "last_health_results", []):
+            if item.get("ok"):
+                continue
+            provider = str(item.get("provider") or "unknown")
+            self.action_items.append(
+                {
+                    "title": f"Provider `{provider}` failed health check",
+                    "detail": (
+                        f"Error: {item.get('error') or '(no raw error)'}\n\n"
+                        f"Diagnosis: {item.get('diagnosis') or 'No diagnosis available.'}"
+                    ),
+                }
+            )
         if not self.action_items:
             self.action_items.append(
                 {
@@ -2167,6 +2213,82 @@ class CommitteeApp(tk.Tk):
             lambda: CommitteeRunner(self._config_with_runtime_keys()).list_provider_models(name),
             on_finish=lambda result: self._remember_provider_models(name, result),
         )
+
+    def _provider_key_source(self, provider: Dict[str, Any]) -> str:
+        if str(provider.get("api_key") or "").strip():
+            return "key present"
+        env_name = str(provider.get("api_key_env") or "").strip()
+        if env_name and os.environ.get(env_name):
+            return f"env:{env_name}"
+        if provider.get("local"):
+            return "not required"
+        if env_name:
+            return f"missing env:{env_name}"
+        return "missing key"
+
+    def _health_check_all(self) -> None:
+        self._with_runtime_keys()
+
+        def work() -> Dict[str, Any]:
+            config = self._config_with_runtime_keys()
+            runner = CommitteeRunner(config, self.config_path)
+            results: List[Dict[str, Any]] = []
+            for name, provider in config.get("providers", {}).items():
+                base_url = str(provider.get("base_url") or "").strip()
+                entry: Dict[str, Any] = {
+                    "provider": name,
+                    "base_url": base_url,
+                    "key_source": self._provider_key_source(provider),
+                    "ok": False,
+                    "model_count": 0,
+                    "error": "",
+                    "diagnosis": "",
+                }
+                if not base_url:
+                    entry["error"] = "Provider has no base_url."
+                    entry["diagnosis"] = explain_provider_error(entry["error"])
+                    results.append(entry)
+                    continue
+                try:
+                    models = runner.list_provider_models(name)
+                    entry["ok"] = True
+                    entry["model_count"] = len(models)
+                    entry["sample_models"] = models[:8]
+                except Exception as exc:
+                    entry["error"] = str(exc)
+                    entry["diagnosis"] = explain_provider_error(str(exc))
+                results.append(entry)
+            lines = ["# Provider Health Check", ""]
+            for item in results:
+                status = "OK" if item.get("ok") else "ERROR"
+                lines.extend(
+                    [
+                        f"## {item.get('provider')} - {status}",
+                        f"- Base URL: {item.get('base_url') or '(missing)'}",
+                        f"- Key source: {item.get('key_source')}",
+                    ]
+                )
+                if item.get("ok"):
+                    sample = ", ".join(str(value) for value in item.get("sample_models", []))
+                    lines.append(f"- Models returned: {item.get('model_count')} ({sample or 'no sample'})")
+                else:
+                    lines.append(f"- Error: {item.get('error')}")
+                    lines.append(f"- Diagnosis: {item.get('diagnosis')}")
+                lines.append("")
+            return {"text": "\n".join(lines), "health_results": results}
+
+        self._run_background(
+            "Provider health check",
+            work,
+            target_text=self.provider_health_text,
+            on_finish=self._after_health_check,
+        )
+
+    def _after_health_check(self, result: Any) -> None:
+        if isinstance(result, dict) and isinstance(result.get("health_results"), list):
+            self.last_health_results = result["health_results"]
+            self._refresh_action_queue()
+            self._update_dashboard_state()
 
     def _remember_provider_models(self, provider: str, result: Any) -> None:
         if not isinstance(result, list):
@@ -2886,6 +3008,87 @@ class CommitteeApp(tk.Tk):
             return None
         return max(candidates, key=lambda item: item.stat().st_mtime)
 
+    def _report_candidates(self) -> List[Path]:
+        candidates: Dict[str, Path] = {}
+        for runs_dir in [self.config_path.parent / "runs", Path.cwd() / "runs"]:
+            if runs_dir.exists():
+                for item in runs_dir.glob("*/report.md"):
+                    candidates[str(item.resolve()).lower()] = item
+        return sorted(candidates.values(), key=lambda item: item.stat().st_mtime, reverse=True)
+
+    def _report_summary(self, path: Path) -> Dict[str, str]:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            return {
+                "path": str(path),
+                "run": path.parent.name,
+                "title": f"Unreadable report: {exc}",
+                "search": str(path),
+                "display": f"{path.parent.name} | unreadable",
+            }
+        mode = ""
+        completed = ""
+        task = ""
+        lines = text.splitlines()
+        for idx, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith("- Mode:"):
+                mode = stripped.replace("- Mode:", "").replace("`", "").strip()
+            elif stripped.startswith("- Models/roles completed:"):
+                completed = stripped.replace("- Models/roles completed:", "").replace("`", "").strip()
+            elif stripped == "## Task":
+                for next_line in lines[idx + 1 : idx + 8]:
+                    if next_line.strip():
+                        task = next_line.strip()
+                        break
+        stamp = _dt.datetime.fromtimestamp(path.stat().st_mtime).strftime("%m-%d %H:%M")
+        title = task[:72] + ("..." if len(task) > 72 else "")
+        display = f"{stamp} | {path.parent.name} | {mode or '?'} | {completed or '?'} | {title or '(no task)'}"
+        return {
+            "path": str(path),
+            "run": path.parent.name,
+            "mode": mode,
+            "completed": completed,
+            "task": task,
+            "display": display,
+            "search": f"{path} {path.parent.name} {mode} {completed} {task} {text[:2000]}".lower(),
+        }
+
+    def _refresh_report_index(self) -> None:
+        if not hasattr(self, "report_index_list"):
+            return
+        query = self.report_search_var.get().strip().lower() if hasattr(self, "report_search_var") else ""
+        items = [self._report_summary(path) for path in self._report_candidates()]
+        if query:
+            parts = [part for part in query.split() if part]
+            items = [item for item in items if all(part in item["search"] for part in parts)]
+        self.report_index_items = items
+        self.report_index_list.delete(0, tk.END)
+        for item in items[:200]:
+            self.report_index_list.insert(tk.END, item["display"])
+        if items:
+            selected_idx = 0
+            current = str(self.latest_report_path.resolve()).lower() if self.latest_report_path else ""
+            if current:
+                for idx, item in enumerate(items[:200]):
+                    if str(Path(item["path"]).resolve()).lower() == current:
+                        selected_idx = idx
+                        break
+            self.report_index_list.selection_clear(0, tk.END)
+            self.report_index_list.selection_set(selected_idx)
+
+    def _load_selected_report_index(self) -> None:
+        if not hasattr(self, "report_index_list"):
+            return
+        sel = self.report_index_list.curselection()
+        if not sel:
+            return
+        items = getattr(self, "report_index_items", [])
+        if sel[0] >= len(items):
+            return
+        self._show_report(Path(items[sel[0]]["path"]))
+
     def _load_latest_report(self) -> None:
         path = self._latest_report()
         if not path:
@@ -2920,6 +3123,7 @@ class CommitteeApp(tk.Tk):
                 for item in sorted(raw_dir.glob("*.md")):
                     self.trace_raw_list.insert(tk.END, item.name)
         self._log(f"Loaded report: {path}")
+        self._refresh_report_index()
 
     def _load_selected_raw_trace(self) -> None:
         if not self.latest_report_path:
@@ -2971,6 +3175,7 @@ class CommitteeApp(tk.Tk):
         self._show_report(Path(result["report_path"]), result.get("report", ""))
         self._update_dashboard_state()
         self._refresh_action_queue()
+        self._refresh_report_index()
 
     def _with_runtime_keys(self) -> None:
         provider_id = self.provider_id_var.get().strip()

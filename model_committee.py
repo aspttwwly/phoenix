@@ -364,6 +364,40 @@ def image_payload_base64(path: str, max_side: int = 1280, jpeg_quality: int = 90
         return image_base64(str(item))
 
 
+def explain_provider_error(error: str) -> str:
+    text = str(error or "").strip()
+    lower = text.lower()
+    if not text:
+        return "No error detail was returned by the provider."
+    if "http 401" in lower or "authentication" in lower or "invalid api key" in lower:
+        return "Authentication failed. Check the API key, key environment variable, account status, and provider endpoint."
+    if "http 403" in lower or "permission" in lower or "forbidden" in lower:
+        return "Permission denied. The key may not have access to this model or endpoint."
+    if "http 404" in lower or "model" in lower and "not found" in lower:
+        return "Model or endpoint was not found. Verify the configured model ID and base URL."
+    if "http 429" in lower or "rate limit" in lower or "quota" in lower:
+        return "Rate limit or quota problem. Reduce concurrency, wait, or check account quota/billing."
+    if "http 400" in lower and ("context" in lower or "token" in lower or "too long" in lower):
+        return "Request is too large. Reduce attached context or lower the context budget."
+    if "http 503" in lower or "service unavailable" in lower:
+        return "Service unavailable. For Ollama, the model may be loading, busy, out of memory, or the local service may need a restart."
+    if "timed out" in lower or "timeout" in lower:
+        return "Request timed out. Increase provider timeout, reduce context size, or use fewer parallel workers."
+    if (
+        "could not reach" in lower
+        or "connection failed" in lower
+        or "connection refused" in lower
+        or "connectionreset" in lower
+        or "winerror 10061" in lower
+        or "max retries exceeded" in lower
+        or "failed to establish a new connection" in lower
+    ):
+        return "Connection failed. Check network access, local service status, firewall, and base URL."
+    if "no base_url" in lower or "no base url" in lower:
+        return "Provider has no base URL. Fill the endpoint before testing models."
+    return "Unclassified provider error. Inspect the raw error and provider logs."
+
+
 class OpenAICompatibleClient:
     def __init__(self, provider_name: str, provider: Dict[str, Any]) -> None:
         self.provider_name = provider_name

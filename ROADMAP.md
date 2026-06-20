@@ -1,0 +1,94 @@
+# Phoenix Roadmap
+
+Phoenix is evolving from a local multi-model console into a controlled AI research and engineering command center.
+
+## Development Bridge
+
+Codex currently acts as the external implementation bridge while Phoenix is being built. The target state is for Phoenix to orchestrate its own committee members, including local Ollama models, DeepSeek, and future GPT providers after the user supplies an OpenAI API key.
+
+## Version Principles
+
+- Keep local control first: files, prompts, reports, and patches stay auditable.
+- Prefer explicit approval before any file write or paid remote API call.
+- Treat models as committee members with roles, not as one opaque chatbot.
+- Preserve evidence: reports, raw prompts, model outputs, attachments, and patch history.
+- Ship in small tagged versions with clear rollback points.
+
+## v0.4 - Reliable Research Workbench
+
+Goal: make Phoenix dependable enough for repeated daily research and code-review work.
+
+Core outcomes:
+- Provider and model health checks explain exactly what is broken.
+- API-key, network, Ollama, timeout, context-limit, and model-name failures have readable diagnoses.
+- Reports and raw traces are easier to find after many runs.
+- Settings changes give clear success/failure feedback.
+- Patch Lab file/folder review flow is understandable and stable.
+
+Acceptance criteria:
+- A user can run one command/button to check all configured providers.
+- Failed providers show a concrete cause and next action.
+- A failed committee run points to the affected provider/model instead of a vague warning.
+- The latest reports can be loaded and inspected without hunting through folders.
+- No secrets are committed into git.
+
+## v0.5 - Controlled Code Agent
+
+Goal: move from committee review to Codex-like local code changes, with user approval and rollback.
+
+Core outcomes:
+- Folder-level code review can produce a consolidated repair plan.
+- Patch Proposal generates a unified diff constrained to the selected editable file set.
+- Review Proposal uses a second model pass to assess patch risk.
+- Apply Patch creates a backup, writes only inside the allowed root, and records touched files.
+- Verify runs compile/test/dry-run commands and reports results.
+- Rollback restores the pre-patch state.
+
+Acceptance criteria:
+- A full local script folder can be reviewed and patched through the GUI.
+- Patch application is impossible without explicit approval.
+- Patch paths outside the allowed root or selected file set are blocked.
+- Verification failure is visible and actionable.
+- Rollback restores changed and newly-created files correctly.
+
+## v0.6 - Cognitive R&D System
+
+Goal: make Phoenix useful for learning new domains, forming hypotheses, running experiments, and retaining knowledge.
+
+Core outcomes:
+- Research projects track questions, hypotheses, evidence, decisions, and failed attempts.
+- Multi-model debate produces consensus, disagreement, and recommended experiments.
+- Evaluation sets and failed samples become reusable assets.
+- Prompt versions and routing strategies can be compared.
+- Images, camera captures, voice notes, scripts, and reports all become first-class research inputs.
+
+Acceptance criteria:
+- A user can start a research topic and accumulate evidence across sessions.
+- Phoenix can explain why a conclusion changed after new evidence.
+- Model routing can be evaluated against saved tasks.
+- Failed outputs can be turned into future test cases.
+
+## v0.7 - Multi-Brain Expansion
+
+Goal: make Phoenix a provider-neutral command center where local models, DeepSeek, GPT models, and future specialist providers can collaborate under the same evidence and safety rules.
+
+Core outcomes:
+- Provider profiles include capabilities, cost posture, context limits, modality support, and reliability history.
+- Routing can choose models by task type, evidence type, budget, and required confidence.
+- Official committee acceptance can require specific model families, such as DeepSeek plus one GPT model plus one local model.
+- Cross-model disagreements are stored as reusable evaluation cases.
+
+Acceptance criteria:
+- A newly configured GPT provider can be health-checked and added to committee routing without code edits.
+- Model selection explains why each participant was chosen.
+- Remote-call warnings include cost/permission context and exact provider status.
+- Provider outages degrade gracefully without hiding which reviewer was missing.
+
+## Near-Term Backlog
+
+- Health Check All for providers and configured model aliases.
+- Report index with search and filters.
+- Patch Lab session records: proposal, review, approval, apply, verify, rollback.
+- Model routing presets for review, debug, patch, vision, and research tasks.
+- Cost/remote-call guardrails for API providers.
+- Local knowledge notes connected to reports.
