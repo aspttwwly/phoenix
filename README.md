@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v2.3 is the latest official milestone, with v2.4 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, and a queued Work Order execution layer with task status, blockers, and evidence chains.
+Current state: v2.4 is the latest official milestone, with v2.5 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, and evidence chains, and automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions.
 
 ## Start
 
@@ -18,41 +18,18 @@ Or run:
 python model_committee_gui.py
 ```
 
-The older `start_model_committee.bat` launcher is still available for compatibility.
-
 ## Release Gate
 
-To rerun the v1.1 live DeepSeek release gate in a normal desktop environment, double-click:
+Use the Phoenix GUI from `Autopilot`: set `Target version`, then run `Commit Candidate` and `Run Release Gate`.
 
-```text
-run_v1_1_release_gate.bat
-```
-
-The runner promotes release documents, commits release evidence, and creates tag `v1.1` only after local verification and the live DeepSeek gate both pass. If tag `v1.1` already exists, it stops without changing the release tag.
-
-For v1.2 and later release candidates, use the generic release runner:
+The same flow is available from PowerShell:
 
 ```powershell
-python release_gate.py v1.9
+python candidate_commit.py v2.4
+python release_gate.py v2.4
 ```
 
-You can also run this from the Phoenix GUI: open `Autopilot`, set `Target version`, then click `Run Release Gate`. Version-specific BAT files remain available as a fallback, such as `run_v1_2_release_gate.bat` and `run_v1_3_release_gate.bat`.
-
-For v2.4 specifically, run this first if the candidate implementation has not been committed yet:
-
-```text
-commit_v2_4_candidate.bat
-```
-
-Then run the release gate from the GUI or `run_v2_4_release_gate.bat`.
-
-For older v1.3 local repairs only, if `v1.3` was tagged before the candidate implementation commit, run:
-
-```text
-repair_v1_3_release_tag.bat
-```
-
-This verifies locally, commits the v1.3 implementation files, and moves the local `v1.3` tag to the complete rollback point.
+Version-specific BAT wrappers were removed after v2.4 because the generic runners and GUI controls cover the maintained release path. The historical v1.1 release gate remains available as `python release_v1_1_gate.py`.
 
 ## What Phoenix Does
 
@@ -79,6 +56,7 @@ This verifies locally, commits the v1.3 implementation files, and moves the loca
 - Show the latest Autopilot Semantic Gate verdict, reason, review models, evidence files, and whether the gate blocked apply.
 - Automatically retry a verification failure with a bounded repair diff -> semantic review -> apply -> verify attempt when configured.
 - Queue multiple Patch Work Orders and execute them with per-task status, blockers, and evidence chains.
+- Record Patch Loop evidence, failed verification samples, repair decisions, and follow-up hypotheses into ignored local Research Memory projects.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Preview release readiness before running a live release gate.
 - Commit release candidates from Autopilot after local verification.
@@ -114,6 +92,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - Patch Lab writes JSON and Markdown verification failure samples into ignored local `patch_sessions/` folders.
 - Autopilot patch work orders are written into ignored local `patch_sessions/work_orders/` folders and do not apply patches.
 - Autopilot patch/repair loop records are written into ignored local `patch_sessions/autopilot_loops/` folders.
+- Patch Loop Research Memory records are written into ignored local `research_projects/` folders.
 - Autopilot patch/repair loop waits for approval by default and only applies when controlled apply is explicitly enabled and approval gating is disabled.
 - Autopilot controlled apply requires a semantic review verdict of `APPROVE` when `Require semantic review` is enabled.
 - Loading a Patch Work Order into Patch Lab is read-only; generating a proposal still does not apply the patch.

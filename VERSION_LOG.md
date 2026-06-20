@@ -26,6 +26,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.2 | Released | 2026-06-20 | `v2.2` | Semantic Gate Visualization Slice: GUI surfaces second-model verdict, reason, models, evidence files, and apply-block status for Autopilot patch loops. | `docs/verification/v2.2.md` | `docs/committee_reviews/v2.2-final.md` |
 | v2.3 | Released | 2026-06-20 | `v2.3` | Automatic Repair Retry Slice: verification failure can trigger bounded repair diff, semantic review, apply, and verify attempts. | `docs/verification/v2.3.md` | `docs/committee_reviews/v2.3-final.md` |
 | v2.4 | Released | 2026-06-20 | `v2.4` | Work Order Queue Slice: multiple Patch Work Orders can be queued with task status, blockers, and evidence chains. | `docs/verification/v2.4.md` | `docs/committee_reviews/v2.4-final.md` |
+| v2.5 | Candidate | 2026-06-21 | pending | Research Memory Bridge Slice: Patch Loop evidence, verification failures, repair decisions, and hypotheses are automatically captured in local research projects. | `docs/verification/v2.5-draft.md` | `docs/committee_reviews/v2.5-draft.md` |
 
 ## Current Working Notes
 
@@ -34,7 +35,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - Official acceptance includes DeepSeek when the API key is configured and reachable.
 - Runtime folders such as `runs/`, `captures/`, and `chat_sessions/` are intentionally not versioned.
 - v1.1 released after live DeepSeek gate `autopilot_20260620_175734`.
-- `run_v1_1_release_gate.bat` can run the live gate in a normal PowerShell/Desktop environment and will only tag `v1.1` after the gate passes.
+- Legacy version-specific BAT wrappers were removed after v2.4; use the Phoenix GUI or `candidate_commit.py <version>` plus `release_gate.py <version>` for maintained release work.
 - `release_gate.py <version>` is the generic release runner for v1.2 and later candidates.
 - v1.2 released after live DeepSeek gate `autopilot_20260620_181905`.
 - v1.3 candidate adds patch manifests; release requires the GUI or `release_gate.py v1.3` live DeepSeek gate.
@@ -61,3 +62,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.3 released after live DeepSeek gate `autopilot_20260620_235039`.
 - v2.4 candidate adds queued Work Order execution with per-task state, blockers, and evidence chains.
 - v2.4 released after live DeepSeek gate `autopilot_20260621_000424`.
+- v2.5 candidate connects Autopilot Patch Loop records to local Research Memory so failures, evidence, hypotheses, decisions, and eval cases survive across sessions.

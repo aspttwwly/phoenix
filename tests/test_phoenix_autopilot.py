@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 import subprocess
@@ -463,6 +464,11 @@ class PhoenixAutopilotTests(unittest.TestCase):
             latest = autopilot.patch_plan_store.read_latest_work_order()
             failure_exists = Path(result["iterations"][0]["artifacts"]["verification_failure"]["failure_path"]).exists()
             target_text = target.read_text(encoding="utf-8")
+            memory = result.get("research_memory") or {}
+            memory_project = memory.get("project_id", "")
+            memory_summary = autopilot.research_store.project_summary(memory_project)
+            memory_kinds = {item.get("kind") for item in memory.get("records") or []}
+            record_payload = json.loads(Path(result["records"]["json_path"]).read_text(encoding="utf-8"))
 
         self.assertEqual(result["status"], "blocked")
         iteration = result["iterations"][0]
@@ -473,6 +479,17 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertTrue(failure_exists)
         self.assertEqual(latest["source"], "verification_failure_repair")
         self.assertIn("def value(:", target_text)
+        self.assertTrue(memory["enabled"])
+        self.assertTrue(memory_project)
+        self.assertIn("evidence", memory_kinds)
+        self.assertIn("failure", memory_kinds)
+        self.assertIn("eval_case", memory_kinds)
+        self.assertIn("hypothesis", memory_kinds)
+        self.assertIn("decision", memory_kinds)
+        self.assertGreaterEqual(memory_summary["counts"]["evidence"], 4)
+        self.assertEqual(memory_summary["counts"]["failures"], 1)
+        self.assertEqual(memory_summary["counts"]["eval_cases"], 1)
+        self.assertIn("research_memory", record_payload)
 
     def test_patch_loop_auto_repair_attempt_verifies_after_failure(self):
         class SequencedRepairAutopilot(PhoenixAutopilot):

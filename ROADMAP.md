@@ -373,3 +373,22 @@ Acceptance criteria:
 - Queue files stay under ignored local `patch_sessions/`.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v2.4 from candidate to released.
+
+## v2.5 - Research Memory Bridge Slice
+
+Goal: connect Autopilot Patch Loop outcomes to Phoenix Research Memory so failed samples, decisions, evidence, and hypotheses are retained as reusable local knowledge.
+
+Core outcomes:
+- Patch Loop runs automatically create or reuse a local Research Memory project for the target version.
+- Patch-loop records, manifests, Semantic Gate reviews, verification results, failure samples, and repair Work Orders are stored as research evidence.
+- Failed verification attempts become Research Memory failure records and reusable eval cases.
+- Each Patch Loop run records a follow-up hypothesis and decision linked to the captured evidence.
+- Research Memory writes are non-blocking and surface errors in the patch-loop result instead of failing the patch loop.
+
+Acceptance criteria:
+- A verification failure creates research evidence, a failure record, an eval case, a hypothesis, and a decision.
+- A verified patch-loop result records the decision to accept the loop evidence.
+- Patch Loop JSON/Markdown summaries expose the Research Memory project and record count.
+- Research Memory artifacts stay under ignored local `research_projects/`.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.5 from candidate to released.

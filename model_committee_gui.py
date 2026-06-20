@@ -1304,7 +1304,7 @@ class CommitteeApp(tk.Tk):
         left = ttk.Frame(tab, padding=16, style="Panel.TFrame")
         left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         ttk.Label(left, text="Optimization Lab", style="Section.TLabel").pack(anchor=tk.W)
-        ttk.Label(left, text="下一版会把失败样本、评测集、prompt 版本和路由策略沉淀到这里。", style="Muted.TLabel").pack(anchor=tk.W, pady=(2, 10))
+        ttk.Label(left, text="Patch Loop 会自动把失败样本、证据、假设和决策沉淀到本地 Research Memory。", style="Muted.TLabel").pack(anchor=tk.W, pady=(2, 10))
         self.lab_text = tk.Text(left, wrap=tk.WORD)
         self.lab_text.pack(fill=tk.BOTH, expand=True)
         self._style_text(self.lab_text)
@@ -3313,6 +3313,8 @@ class CommitteeApp(tk.Tk):
             self._update_dashboard_state()
             self._refresh_action_queue()
             self._refresh_stage_plan_ui()
+            if result.get("research_memory"):
+                self._refresh_research_projects()
 
     def _open_latest_autopilot_records(self) -> None:
         latest = Path(__file__).resolve().parent / "docs" / "autopilot" / "latest.md"

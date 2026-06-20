@@ -14,12 +14,14 @@ try:
     from .model_committee_patch import ControlledPatchWorkflow
     from .phoenix_reliability import ProviderReliabilityStore
     from .phoenix_patch_plan import PhoenixPatchPlanStore
+    from .phoenix_research import PhoenixResearchStore
     from .phoenix_stage_plan import PhoenixStagePlanStore
 except ImportError:  # pragma: no cover - supports running as a script.
     from model_committee import CommitteeRunner, explain_provider_error
     from model_committee_patch import ControlledPatchWorkflow
     from phoenix_reliability import ProviderReliabilityStore
     from phoenix_patch_plan import PhoenixPatchPlanStore
+    from phoenix_research import PhoenixResearchStore
     from phoenix_stage_plan import PhoenixStagePlanStore
 
 
@@ -68,6 +70,8 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "patch_loop_max_repair_attempts": 1,
     "patch_loop_semantic_review_required": True,
     "patch_loop_semantic_review_models": [],
+    "patch_loop_research_memory_enabled": True,
+    "patch_loop_research_project_id": "",
     "review_max_file_chars": 12000,
     "review_max_total_context_chars": 45000,
     "review_max_context_files": 14,
@@ -172,6 +176,7 @@ class PhoenixAutopilot:
             self.autopilot_config.update(autopilot_config)
         self.reliability_store = ProviderReliabilityStore(self.root)
         self.patch_plan_store = PhoenixPatchPlanStore(self.root)
+        self.research_store = PhoenixResearchStore(self.root)
         self.stage_plan_store = PhoenixStagePlanStore(self.root)
 
     def run_cycle(self) -> Dict[str, Any]:
@@ -1277,9 +1282,310 @@ class PhoenixAutopilot:
         }
         record_paths = self._write_patch_loop_record(result)
         result["records"] = record_paths
+        result["research_memory"] = self._record_patch_loop_research_memory(result)
+        self._write_patch_loop_record(result)
         self._record_patch_loop_stage_progress(result)
         result["text"] = self.format_patch_loop_result(result)
         return result
+
+    def _record_patch_loop_research_memory(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        memory = {
+            "enabled": bool(self.autopilot_config.get("patch_loop_research_memory_enabled", True)),
+            "project_id": "",
+            "records": [],
+            "errors": [],
+        }
+        if not memory["enabled"]:
+            return memory
+        try:
+            project = self._patch_loop_research_project(result)
+            project_id = str(project.get("project_id") or "")
+            memory["project_id"] = project_id
+            linked_evidence: List[str] = []
+
+            def remember(kind: str, record: Dict[str, Any]) -> None:
+                if not isinstance(record, dict):
+                    return
+                item = {
+                    "kind": kind,
+                    "id": str(record.get("id") or ""),
+                    "summary": str(record.get("summary") or record.get("decision") or record.get("statement") or record.get("task") or ""),
+                }
+                if record.get("source_path"):
+                    item["source_path"] = str(record.get("source_path"))
+                memory["records"].append(item)
+
+            loop_evidence = self.research_store.add_evidence(
+                project_id,
+                summary=(
+                    f"Patch loop {result.get('loop_id')} finished with status {result.get('status')} "
+                    f"for {result.get('target_version')}."
+                ),
+                source_type="patch_loop",
+                source_path=self._research_source_path(result.get("records") or {}),
+                metadata={
+                    "loop_id": result.get("loop_id"),
+                    "target_version": result.get("target_version"),
+                    "active_stage": result.get("active_stage"),
+                    "status": result.get("status"),
+                    "next_action": result.get("next_action"),
+                    "blockers": result.get("blockers") or [],
+                    "records": result.get("records") or {},
+                },
+            )
+            remember("evidence", loop_evidence)
+            linked_evidence.append(str(loop_evidence["id"]))
+
+            for iteration in result.get("iterations") or []:
+                if not isinstance(iteration, dict):
+                    continue
+                for evidence in self._patch_loop_iteration_research_evidence(project_id, result, iteration):
+                    remember("evidence", evidence)
+                    linked_evidence.append(str(evidence["id"]))
+                verify_result = iteration.get("verify_result") or {}
+                if verify_result and not verify_result.get("ok"):
+                    failure = self._record_patch_loop_failure(project_id, result, iteration, linked_evidence)
+                    remember("failure", failure)
+                    try:
+                        eval_case = self.research_store.add_eval_case_from_failure(project_id, str(failure["id"]))
+                        remember("eval_case", eval_case)
+                    except Exception as exc:
+                        memory["errors"].append(f"Eval case write failed: {exc}")
+
+            evidence_for_decision = linked_evidence[:12]
+            hypothesis = self.research_store.add_hypothesis(
+                project_id,
+                self._patch_loop_research_hypothesis(result),
+                confidence=self._patch_loop_research_confidence(result),
+                evidence_ids=evidence_for_decision,
+            )
+            remember("hypothesis", hypothesis)
+            decision = self.research_store.add_decision(
+                project_id,
+                self._patch_loop_research_decision(result),
+                rationale=self._patch_loop_research_rationale(result),
+                evidence_ids=evidence_for_decision,
+            )
+            remember("decision", decision)
+        except Exception as exc:
+            memory["errors"].append(str(exc))
+        return memory
+
+    def _patch_loop_research_project(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        configured = str(self.autopilot_config.get("patch_loop_research_project_id") or "").strip()
+        if configured:
+            return self.research_store.load_project(configured)
+        target = str(result.get("target_version") or self.autopilot_config.get("target_version") or "phoenix")
+        stage = str(result.get("active_stage") or self.autopilot_config.get("active_stage") or target)
+        required_tags = {"phoenix", "patch-loop", f"target:{target}"}
+        for project in self.research_store.list_projects():
+            tags = {str(item) for item in project.get("tags") or []}
+            if required_tags.issubset(tags):
+                return project
+        return self.research_store.create_project(
+            title=f"Phoenix {target} Patch Loop Memory",
+            question=f"What patch-loop evidence, failures, decisions, and hypotheses should guide Phoenix {target}?",
+            description=(
+                "Automatically populated by Phoenix Autopilot patch/repair loops. "
+                "Runtime records remain local under research_projects/."
+            ),
+            tags=["phoenix", "patch-loop", f"target:{target}", f"stage:{stage}"],
+        )
+
+    def _patch_loop_iteration_research_evidence(
+        self,
+        project_id: str,
+        result: Dict[str, Any],
+        iteration: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        records: List[Dict[str, Any]] = []
+        artifacts = iteration.get("artifacts") or {}
+        loop_id = str(result.get("loop_id") or "")
+        iteration_no = iteration.get("iteration")
+        base_metadata = {
+            "loop_id": loop_id,
+            "iteration": iteration_no,
+            "session_id": iteration.get("session_id"),
+            "work_order_id": iteration.get("work_order_id"),
+            "work_order_source": iteration.get("work_order_source"),
+            "attempt_type": iteration.get("attempt_type"),
+            "repair_attempt": iteration.get("repair_attempt", 0),
+            "status": iteration.get("status"),
+        }
+        manifest = iteration.get("manifest") or {}
+        if artifacts.get("manifest"):
+            records.append(
+                self.research_store.add_evidence(
+                    project_id,
+                    summary=(
+                        f"Patch manifest for {loop_id} iteration {iteration_no}: "
+                        f"check={manifest.get('check_ok')} risk={manifest.get('risk_level')}."
+                    ),
+                    source_type="patch_manifest",
+                    source_path=self._research_source_path(artifacts.get("manifest") or {}),
+                    metadata={**base_metadata, "manifest": manifest},
+                )
+            )
+        semantic = iteration.get("semantic_review") or {}
+        if semantic:
+            records.append(
+                self.research_store.add_evidence(
+                    project_id,
+                    summary=(
+                        f"Semantic Gate {semantic.get('verdict') or 'NO_VERDICT'} for {loop_id} "
+                        f"iteration {iteration_no}; apply_blocked={semantic.get('apply_blocked')}."
+                    ),
+                    source_type="semantic_review",
+                    source_path=self._research_source_path(
+                        semantic.get("evidence_files") or artifacts.get("semantic_review") or {}
+                    ),
+                    content=self._clip_text(str(semantic.get("reason") or "")),
+                    metadata={**base_metadata, "semantic_review": semantic},
+                )
+            )
+        verify_result = iteration.get("verify_result") or {}
+        if verify_result:
+            records.append(
+                self.research_store.add_evidence(
+                    project_id,
+                    summary=(
+                        f"Verification {'passed' if verify_result.get('ok') else 'failed'} for {loop_id} "
+                        f"iteration {iteration_no}."
+                    ),
+                    source_type="verification_result",
+                    source_path=self._research_source_path(artifacts.get("pipeline") or {}),
+                    content=self._clip_text(json.dumps(verify_result, ensure_ascii=False, indent=2), 5000),
+                    metadata={**base_metadata, "verify_ok": bool(verify_result.get("ok")), "command": verify_result.get("command")},
+                )
+            )
+        if artifacts.get("verification_failure"):
+            records.append(
+                self.research_store.add_evidence(
+                    project_id,
+                    summary=f"Verification failure sample for {loop_id} iteration {iteration_no}.",
+                    source_type="verification_failure_sample",
+                    source_path=self._research_source_path(artifacts.get("verification_failure") or {}),
+                    metadata=base_metadata,
+                )
+            )
+        repair = iteration.get("repair") or {}
+        if artifacts.get("repair_work_order"):
+            records.append(
+                self.research_store.add_evidence(
+                    project_id,
+                    summary=(
+                        f"Repair Work Order for {loop_id} iteration {iteration_no}: "
+                        f"will_retry={repair.get('will_retry')}."
+                    ),
+                    source_type="repair_work_order",
+                    source_path=self._research_source_path(artifacts.get("repair_work_order") or {}),
+                    metadata={**base_metadata, "repair": repair},
+                )
+            )
+        return records
+
+    def _record_patch_loop_failure(
+        self,
+        project_id: str,
+        result: Dict[str, Any],
+        iteration: Dict[str, Any],
+        linked_evidence: List[str],
+    ) -> Dict[str, Any]:
+        verify_result = iteration.get("verify_result") or {}
+        output = (
+            str(verify_result.get("stderr") or "").strip()
+            or str(verify_result.get("stdout") or "").strip()
+            or json.dumps(verify_result, ensure_ascii=False, indent=2)
+        )
+        semantic = iteration.get("semantic_review") or {}
+        model_aliases = semantic.get("models") or (iteration.get("model_generation") or {}).get("models") or []
+        task = (
+            f"Patch loop {result.get('loop_id')} iteration {iteration.get('iteration')} "
+            f"for Work Order {iteration.get('work_order_id')}."
+        )
+        return self.research_store.add_failure(
+            project_id,
+            task=task,
+            output=self._clip_text(output, 5000),
+            expected="Verification passes after applying the patch-loop diff.",
+            reason=(
+                f"Verification command failed: {verify_result.get('command') or '(default command)'}. "
+                f"Linked evidence: {', '.join(linked_evidence[-6:]) or '(none)'}."
+            ),
+            model=", ".join(str(item) for item in model_aliases),
+        )
+
+    def _patch_loop_research_hypothesis(self, result: Dict[str, Any]) -> str:
+        status = str(result.get("status") or "")
+        loop_id = str(result.get("loop_id") or "")
+        if status == "verified" and int(result.get("repair_attempts_used") or 0) > 0:
+            return f"Bounded repair attempts can recover patch-loop verification failures for {loop_id} without widening scope."
+        if status == "verified":
+            return f"The current Patch Work Order path can reach verified status through the controlled patch loop for {loop_id}."
+        if status == "semantic_review_blocked":
+            return f"Semantic Gate blockers are useful failure signals before apply for {loop_id}."
+        if status in {"blocked", "repair_needed", "repair_retry_pending"}:
+            return f"Verification and repair evidence should guide a smaller follow-up diff for {loop_id}."
+        if status == "waiting_for_approval":
+            return f"Human approval remains the correct boundary before applying patch-loop diffs for {loop_id}."
+        return f"Patch-loop evidence for {loop_id} should be retained as reusable research memory."
+
+    def _patch_loop_research_confidence(self, result: Dict[str, Any]) -> str:
+        status = str(result.get("status") or "")
+        if status == "verified":
+            return "high"
+        if status in {"blocked", "semantic_review_blocked", "repair_needed"}:
+            return "medium"
+        return "low"
+
+    def _patch_loop_research_decision(self, result: Dict[str, Any]) -> str:
+        status = str(result.get("status") or "")
+        loop_id = str(result.get("loop_id") or "")
+        if status == "verified":
+            return f"Accept Patch Loop {loop_id} as verified evidence for the current Work Order."
+        if status == "semantic_review_blocked":
+            return f"Block apply for Patch Loop {loop_id} until the Semantic Gate concern is resolved."
+        if status == "waiting_for_approval":
+            return f"Pause Patch Loop {loop_id} before apply until explicit approval is granted."
+        if status in {"blocked", "repair_needed"}:
+            return f"Keep Patch Loop {loop_id} blocked and use the repair Work Order or recorded failure evidence next."
+        return f"Preserve Patch Loop {loop_id} evidence before continuing."
+
+    def _patch_loop_research_rationale(self, result: Dict[str, Any]) -> str:
+        lines = [
+            f"Status: {result.get('status')}",
+            f"Next action: {result.get('next_action')}",
+            f"Iterations: {len(result.get('iterations') or [])}/{result.get('max_iterations')}",
+            f"Repair attempts: {result.get('repair_attempts_used')}/{result.get('max_repair_attempts')}",
+        ]
+        blockers = result.get("blockers") or []
+        if blockers:
+            lines.append("Blockers: " + "; ".join(str(item) for item in blockers))
+        return "\n".join(lines)
+
+    def _research_source_path(self, paths: Dict[str, Any]) -> str:
+        if not isinstance(paths, dict):
+            return ""
+        for key in (
+            "summary_path",
+            "failure_path",
+            "review_path",
+            "manifest_path",
+            "pipeline_path",
+            "json_path",
+            "latest_summary_path",
+            "latest_json_path",
+        ):
+            value = str(paths.get(key) or "").strip()
+            if value:
+                return value
+        return ""
+
+    def _clip_text(self, value: str, limit: int = 3000) -> str:
+        text = str(value or "")
+        if len(text) <= limit:
+            return text
+        return text[:limit].rstrip() + "\n...[truncated]"
 
     def format_patch_loop_result(self, result: Dict[str, Any]) -> str:
         lines = [
@@ -1304,6 +1610,27 @@ class PhoenixAutopilot:
         lines.extend(f"- {key}: {value}" for key, value in records.items())
         if not records:
             lines.append("- (none)")
+        research_memory = result.get("research_memory") or {}
+        if research_memory:
+            research_records = research_memory.get("records") or []
+            lines.extend(
+                [
+                    "",
+                    "Research Memory:",
+                    f"- Enabled: {research_memory.get('enabled')}",
+                    f"- Project: {research_memory.get('project_id') or '(none)'}",
+                    f"- Records: {len(research_records)}",
+                ]
+            )
+            for item in research_records[:8]:
+                lines.append(
+                    f"  - {item.get('kind')}: {item.get('id') or '(no id)'}"
+                    f"{(' - ' + str(item.get('summary'))) if item.get('summary') else ''}"
+                )
+            if len(research_records) > 8:
+                lines.append(f"  - ... {len(research_records) - 8} more")
+            for error in research_memory.get("errors") or []:
+                lines.append(f"  error: {error}")
         blockers = result.get("blockers") or []
         if blockers:
             lines.extend(["", "Blockers:"])
@@ -1722,10 +2049,11 @@ class PhoenixAutopilot:
                     "max_repair_attempts": result.get("max_repair_attempts"),
                     "repair_attempts_used": result.get("repair_attempts_used"),
                     "semantic_review_required": result.get("semantic_review_required"),
+                    "research_memory": result.get("research_memory") or {},
                 },
                 blockers=result.get("blockers") or [],
                 completed_work=[
-                    "Autopilot connected Patch Work Order, semantic review gate, manifest, pipeline, apply/verify, and repair-loop evidence.",
+                    "Autopilot connected Patch Work Order, semantic review gate, manifest, pipeline, apply/verify, repair-loop evidence, and Research Memory.",
                     f"Patch loop status: {result.get('status')}.",
                 ],
                 artifacts=list((result.get("records") or {}).values()),
