@@ -790,6 +790,173 @@ class PhoenixAutopilot:
         )
         return "\n".join(lines).rstrip()
 
+    def create_work_order_queue(self, work_orders: Optional[Iterable[Dict[str, Any]]] = None, title: str = "") -> Dict[str, Any]:
+        orders = list(work_orders or [])
+        runtime_errors: List[str] = []
+        if not orders:
+            try:
+                orders = [self.patch_plan_store.read_latest_work_order()]
+            except Exception:
+                created = self.create_patch_work_order()
+                orders = [created.get("work_order") or {}]
+                runtime_errors.extend(created.get("runtime_errors") or [])
+        queue = self.patch_plan_store.build_work_order_queue(
+            orders,
+            title=title or f"Phoenix {self.autopilot_config.get('target_version') or 'work'} queue",
+            source="autopilot",
+        )
+        paths = self.patch_plan_store.write_work_order_queue(queue)
+        result = {
+            "schema": "phoenix_work_order_queue_result_v1",
+            "status": queue.get("status"),
+            "queue": queue,
+            "paths": paths,
+            "runtime_errors": runtime_errors,
+        }
+        result["text"] = self.format_work_order_queue_result(result)
+        return result
+
+    def run_work_order_queue(
+        self,
+        queue: Optional[Dict[str, Any]] = None,
+        *,
+        max_tasks: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        if queue is None:
+            try:
+                queue = self.patch_plan_store.read_latest_work_order_queue()
+            except Exception:
+                queue = self.create_work_order_queue().get("queue") or {}
+        queue = dict(queue or {})
+        items = [dict(item) for item in queue.get("items") or []]
+        queue["items"] = items
+        queue["status"] = "running" if items else "empty"
+        queue["started_at"] = queue.get("started_at") or _utc_now()
+        queue["blockers"] = []
+        executed = 0
+        paths = self.patch_plan_store.write_work_order_queue(queue)
+        stopped_on_blocker = False
+        for item in items:
+            if max_tasks is not None and executed >= max_tasks:
+                break
+            if str(item.get("status") or "") not in {"queued", "retry_ready"}:
+                continue
+            work_order = item.get("work_order") or {}
+            item["status"] = "running"
+            item["started_at"] = item.get("started_at") or _utc_now()
+            item["updated_at"] = _utc_now()
+            item.setdefault("blockers", [])
+            item.setdefault("evidence_chain", [])
+            self.patch_plan_store.write_work_order_queue(queue)
+            work_order_paths = self.patch_plan_store.write_work_order(work_order)
+            item["evidence_chain"].append(
+                {
+                    "kind": "work_order_latest",
+                    "summary": "Published queued Work Order as latest before execution.",
+                    "json_path": work_order_paths.get("json_path", ""),
+                    "summary_path": work_order_paths.get("summary_path", ""),
+                }
+            )
+            loop_result = self.run_patch_repair_loop()
+            records = loop_result.get("records") or {}
+            item["evidence_chain"].append(
+                {
+                    "kind": "patch_loop",
+                    "summary": f"Patch loop finished with status {loop_result.get('status')}.",
+                    "json_path": records.get("json_path", ""),
+                    "summary_path": records.get("summary_path", ""),
+                }
+            )
+            item["patch_loop_status"] = loop_result.get("status")
+            item["result_summary"] = str(loop_result.get("next_action") or loop_result.get("status") or "")
+            item["updated_at"] = _utc_now()
+            executed += 1
+            if loop_result.get("status") == "verified":
+                item["status"] = "completed"
+                item["completed_at"] = _utc_now()
+                self.patch_plan_store.write_work_order_queue(queue)
+                continue
+            item["status"] = str(loop_result.get("status") or "blocked")
+            item["blockers"] = list(loop_result.get("blockers") or [])
+            if not item["blockers"]:
+                item["blockers"] = [str(loop_result.get("next_action") or "Work Order task did not complete.")]
+            queue["status"] = "blocked"
+            queue["blockers"] = [f"{item.get('work_order_id')}: " + "; ".join(item["blockers"])]
+            queue["next_action"] = f"Resolve blocked task {item.get('work_order_id')} before continuing the queue."
+            paths = self.patch_plan_store.write_work_order_queue(queue)
+            stopped_on_blocker = True
+            break
+        if not stopped_on_blocker:
+            incomplete = [item for item in items if str(item.get("status") or "") in {"queued", "retry_ready", "running"}]
+            blocked = [item for item in items if str(item.get("status") or "") not in {"completed", "skipped"}]
+            if incomplete:
+                for item in incomplete:
+                    if str(item.get("status") or "") == "running":
+                        item["status"] = "queued"
+                queue["status"] = "paused"
+                queue["next_action"] = "Run the queue again to continue remaining queued Work Orders."
+            elif blocked:
+                queue["status"] = "blocked"
+                queue["blockers"] = [
+                    f"{item.get('work_order_id')}: " + "; ".join(item.get("blockers") or [str(item.get("status"))])
+                    for item in blocked
+                ]
+                queue["next_action"] = "Resolve blocked queue tasks."
+            else:
+                queue["status"] = "completed" if items else "empty"
+                queue["completed_at"] = _utc_now()
+                queue["next_action"] = "All queued Work Orders completed."
+            paths = self.patch_plan_store.write_work_order_queue(queue)
+        result = {
+            "schema": "phoenix_work_order_queue_run_v1",
+            "status": queue.get("status"),
+            "queue": queue,
+            "paths": paths,
+            "executed": executed,
+            "blockers": queue.get("blockers") or [],
+            "next_action": queue.get("next_action"),
+        }
+        result["text"] = self.format_work_order_queue_result(result)
+        return result
+
+    def format_work_order_queue_result(self, result: Dict[str, Any]) -> str:
+        queue = result.get("queue") or {}
+        paths = result.get("paths") or {}
+        lines = [
+            "# Phoenix Work Order Queue",
+            "",
+            f"Status: {queue.get('status')}",
+            f"Queue: {queue.get('queue_id')}",
+            f"Title: {queue.get('title')}",
+            f"Executed this run: {result.get('executed', 0)}",
+            "",
+            "Files:",
+            f"- JSON: {paths.get('json_path')}",
+            f"- Markdown: {paths.get('summary_path')}",
+            "",
+            "Next action:",
+            str(queue.get("next_action") or result.get("next_action") or ""),
+            "",
+            "Tasks:",
+        ]
+        for item in queue.get("items") or []:
+            lines.append(
+                f"- #{item.get('position')} {item.get('status')} "
+                f"task={item.get('task_id')} work_order={item.get('work_order_id')}"
+            )
+            if item.get("result_summary"):
+                lines.append(f"  result: {item.get('result_summary')}")
+            for blocker in item.get("blockers") or []:
+                lines.append(f"  blocker: {blocker}")
+            evidence = item.get("evidence_chain") or []
+            if evidence:
+                lines.append(f"  evidence: {len(evidence)} item(s)")
+        blockers = queue.get("blockers") or []
+        if blockers:
+            lines.extend(["", "Queue blockers:"])
+            lines.extend(f"- {item}" for item in blockers)
+        return "\n".join(lines).rstrip()
+
     def run_patch_repair_loop(
         self,
         proposal_diff: str = "",

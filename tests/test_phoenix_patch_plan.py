@@ -160,6 +160,37 @@ class PhoenixPatchPlanStoreTests(unittest.TestCase):
             rejected = "\n".join(item["path"] for item in repair["rejected_paths"])
             self.assertIn("committee_config.json", rejected)
 
+    def test_work_order_queue_records_status_blockers_and_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = PhoenixPatchPlanStore(root)
+            first = store.build_work_order(
+                target_version="v2.4",
+                active_stage="v2.4",
+                editable_paths=["phoenix_autopilot.py"],
+                requirement="First queued task.",
+            )
+            second = store.build_work_order(
+                target_version="v2.4",
+                active_stage="v2.4",
+                editable_paths=["committee_config.json"],
+                requirement="Blocked queued task.",
+            )
+
+            queue = store.build_work_order_queue([first, second], title="v2.4 queue")
+            paths = store.write_work_order_queue(queue)
+            loaded = store.read_latest_work_order_queue()
+            markdown = Path(paths["summary_path"]).read_text(encoding="utf-8")
+
+        self.assertEqual(loaded["schema"], "phoenix_work_order_queue_v1")
+        self.assertEqual(loaded["status"], "blocked")
+        self.assertEqual(len(loaded["items"]), 2)
+        self.assertEqual(loaded["items"][0]["status"], "queued")
+        self.assertEqual(loaded["items"][1]["status"], "blocked")
+        self.assertTrue(loaded["items"][0]["evidence_chain"])
+        self.assertIn("Phoenix Work Order Queue", markdown)
+        self.assertIn("Blocked queued task", json.dumps(loaded, ensure_ascii=False))
+
 
 class PhoenixAutopilotPatchWorkOrderTests(unittest.TestCase):
     def test_autopilot_creates_patch_work_order_and_stage_plan_progress(self) -> None:
@@ -184,6 +215,65 @@ class PhoenixAutopilotPatchWorkOrderTests(unittest.TestCase):
             self.assertEqual(result["work_order"]["editable_paths"], ["phoenix_autopilot.py"])
             progress = autopilot.stage_plan_store.read_records("v1.6-autonomous-rd-loop", "progress")
             self.assertTrue(any(item.get("event_type") == "patch_work_order_created" for item in progress))
+
+    def test_autopilot_runs_work_order_queue_until_blocked(self) -> None:
+        class QueueAutopilot(PhoenixAutopilot):
+            def __init__(self, *args, statuses: list[str], **kwargs):
+                super().__init__(*args, **kwargs)
+                self.statuses = list(statuses)
+                self.seen_work_orders: list[str] = []
+
+            def run_patch_repair_loop(self, proposal_diff: str = "", semantic_review=None):
+                work_order = self.patch_plan_store.read_latest_work_order()
+                self.seen_work_orders.append(work_order["work_order_id"])
+                status = self.statuses.pop(0)
+                return {
+                    "schema": "phoenix_autopilot_patch_loop_v1",
+                    "loop_id": f"loop-{len(self.seen_work_orders)}",
+                    "status": status,
+                    "records": {
+                        "json_path": str(self.root / f"loop-{len(self.seen_work_orders)}.json"),
+                        "summary_path": str(self.root / f"loop-{len(self.seen_work_orders)}.md"),
+                    },
+                    "blockers": [] if status == "verified" else ["simulated blocker"],
+                    "next_action": "done" if status == "verified" else "fix blocker",
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = PhoenixPatchPlanStore(root)
+            first = store.build_work_order(
+                target_version="v2.4",
+                active_stage="v2.4",
+                editable_paths=["phoenix_autopilot.py"],
+                requirement="First queued task.",
+            )
+            second = store.build_work_order(
+                target_version="v2.4",
+                active_stage="v2.4",
+                editable_paths=["model_committee_gui.py"],
+                requirement="Second queued task.",
+            )
+            autopilot = QueueAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {"auto_stage_plan": False},
+                statuses=["verified", "semantic_review_blocked"],
+            )
+            queue = store.build_work_order_queue([first, second], title="v2.4 queue")
+
+            result = autopilot.run_work_order_queue(queue)
+            loaded = autopilot.patch_plan_store.read_latest_work_order_queue()
+
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["executed"], 2)
+        self.assertEqual(loaded["items"][0]["status"], "completed")
+        self.assertEqual(loaded["items"][1]["status"], "semantic_review_blocked")
+        self.assertEqual(loaded["items"][1]["blockers"], ["simulated blocker"])
+        self.assertEqual(len(loaded["items"][0]["evidence_chain"]), 3)
+        self.assertEqual(len(loaded["items"][1]["evidence_chain"]), 3)
+        self.assertEqual(autopilot.seen_work_orders, [first["work_order_id"], second["work_order_id"]])
 
 
 if __name__ == "__main__":

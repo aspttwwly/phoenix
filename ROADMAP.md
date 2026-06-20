@@ -354,3 +354,22 @@ Acceptance criteria:
 - Disabled or exhausted auto repair stops with a repair Work Order instead of silently continuing.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v2.3 from candidate to released.
+
+## v2.4 - Work Order Queue Slice
+
+Goal: let Phoenix manage multiple Patch Work Orders as an ordered task queue with visible task state, blockers, and evidence chains.
+
+Core outcomes:
+- Patch Plan storage can build, write, read, and summarize `phoenix_work_order_queue_v1` queue records.
+- Each queued task records position, status, Work Order identity, blockers, timestamps, and evidence chain entries.
+- Autopilot can publish each queued Work Order as latest and run the existing patch loop for it.
+- Queue execution stops on the first blocked task and preserves remaining queued tasks.
+- GUI controls can create and run the latest Work Order Queue, and Action Queue surfaces queue blockers.
+
+Acceptance criteria:
+- Multiple Work Orders can be queued in order.
+- Completed tasks retain their Work Order and patch-loop evidence links.
+- Blocked tasks retain blocker text and stop later tasks from running.
+- Queue files stay under ignored local `patch_sessions/`.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.4 from candidate to released.

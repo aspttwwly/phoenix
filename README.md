@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v2.2 is the latest official milestone, with v2.3 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, and bounded automatic repair attempts after verification failure.
+Current state: v2.3 is the latest official milestone, with v2.4 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, and a queued Work Order execution layer with task status, blockers, and evidence chains.
 
 ## Start
 
@@ -38,13 +38,13 @@ python release_gate.py v1.9
 
 You can also run this from the Phoenix GUI: open `Autopilot`, set `Target version`, then click `Run Release Gate`. Version-specific BAT files remain available as a fallback, such as `run_v1_2_release_gate.bat` and `run_v1_3_release_gate.bat`.
 
-For v2.3 specifically, run this first if the candidate implementation has not been committed yet:
+For v2.4 specifically, run this first if the candidate implementation has not been committed yet:
 
 ```text
-commit_v2_3_candidate.bat
+commit_v2_4_candidate.bat
 ```
 
-Then run the release gate from the GUI or `run_v2_3_release_gate.bat`.
+Then run the release gate from the GUI or `run_v2_4_release_gate.bat`.
 
 For older v1.3 local repairs only, if `v1.3` was tagged before the candidate implementation commit, run:
 
@@ -78,6 +78,7 @@ This verifies locally, commits the v1.3 implementation files, and moves the loca
 - Require a second-model semantic review gate before Autopilot controlled apply can write files.
 - Show the latest Autopilot Semantic Gate verdict, reason, review models, evidence files, and whether the gate blocked apply.
 - Automatically retry a verification failure with a bounded repair diff -> semantic review -> apply -> verify attempt when configured.
+- Queue multiple Patch Work Orders and execute them with per-task status, blockers, and evidence chains.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Preview release readiness before running a live release gate.
 - Commit release candidates from Autopilot after local verification.

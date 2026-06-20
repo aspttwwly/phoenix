@@ -1214,6 +1214,8 @@ class CommitteeApp(tk.Tk):
         ttk.Label(right, text="Controls", style="Section.TLabel").pack(anchor=tk.W, pady=(18, 4))
         ttk.Button(right, text="Run One Autopilot Cycle", command=self._run_autopilot_cycle, style="Accent.TButton").pack(fill=tk.X, pady=(6, 0))
         ttk.Button(right, text="Create Patch Work Order", command=self._create_patch_work_order).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Create Work Order Queue", command=self._create_work_order_queue).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Run Work Order Queue", command=self._run_work_order_queue).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Run Patch/Repair Loop", command=self._run_autopilot_patch_loop).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Start Loop", command=lambda: self._run_autopilot_loop(resume=False)).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Stop Loop", command=self._stop_autopilot_loop).pack(fill=tk.X, pady=(8, 0))
@@ -2222,6 +2224,32 @@ class CommitteeApp(tk.Tk):
                     ),
                 }
             )
+        try:
+            queue = self._patch_plan_store().read_latest_work_order_queue()
+        except Exception:
+            queue = {}
+        if queue:
+            queue_status = str(queue.get("status") or "unknown")
+            if queue_status not in {"completed", "empty"}:
+                detail_lines = [
+                    f"Queue: {queue.get('queue_id')}",
+                    f"Status: {queue_status}",
+                    f"Next action: {queue.get('next_action') or '(none)'}",
+                    "",
+                    "Tasks:",
+                ]
+                for task in queue.get("items") or []:
+                    blockers = "; ".join(task.get("blockers") or [])
+                    suffix = f" | blocker: {blockers}" if blockers else ""
+                    detail_lines.append(
+                        f"- #{task.get('position')} {task.get('status')} {task.get('work_order_id')}{suffix}"
+                    )
+                self.action_items.append(
+                    {
+                        "title": f"Work Order Queue is {queue_status}",
+                        "detail": "\n".join(detail_lines),
+                    }
+                )
         if not self.action_items:
             self.action_items.append(
                 {
@@ -3101,6 +3129,61 @@ class CommitteeApp(tk.Tk):
             summary = paths.get("summary_path")
             if summary:
                 self._log(f"Patch work order created: {summary}")
+        self._refresh_action_queue()
+
+    def _create_work_order_queue(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().create_work_order_queue()
+
+        self._replace_text(
+            self.autopilot_status_text,
+            "Creating Work Order Queue...\n\n"
+            "Phoenix will queue the latest Patch Work Order with task status, blockers, and evidence chain fields.",
+        )
+        self._run_background(
+            "Work Order queue",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_work_order_queue,
+        )
+
+    def _run_work_order_queue(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        if not self.autopilot_patch_loop_enabled_var.get():
+            messagebox.showwarning(
+                "Patch loop disabled",
+                "Enable `Patch loop enabled` before running the Work Order queue.",
+            )
+            return
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().run_work_order_queue()
+
+        self._replace_text(
+            self.autopilot_status_text,
+            "Running Work Order Queue...\n\n"
+            "Each queued Work Order will run through the existing patch loop and write status, blockers, and evidence links.",
+        )
+        self._run_background(
+            "Work Order queue run",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_work_order_queue,
+        )
+
+    def _after_work_order_queue(self, result: Any) -> None:
+        if isinstance(result, dict):
+            queue = result.get("queue") or {}
+            paths = result.get("paths") or {}
+            if paths.get("summary_path"):
+                self._log(f"Work Order queue {queue.get('status')}: {paths.get('summary_path')}")
+            self._refresh_semantic_gate_panel()
+        self._refresh_stage_plan_ui()
+        self._refresh_action_queue()
 
     def _run_autopilot_patch_loop(self) -> None:
         if not self._save_autopilot_settings():

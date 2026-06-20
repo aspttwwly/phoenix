@@ -13,6 +13,7 @@ except ImportError:  # pragma: no cover - supports running as a script.
 
 
 PATCH_WORK_ORDER_SCHEMA_VERSION = "phoenix_patch_work_order_v1"
+WORK_ORDER_QUEUE_SCHEMA_VERSION = "phoenix_work_order_queue_v1"
 
 
 def _utc_now() -> str:
@@ -44,6 +45,7 @@ class PhoenixPatchPlanStore:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).resolve()
         self.work_orders_root = self.root / "patch_sessions" / "work_orders"
+        self.work_order_queue_root = self.root / "patch_sessions" / "work_order_queue"
 
     def normalize_editable_paths(self, paths: Iterable[str | Path]) -> Tuple[List[str], List[Dict[str, str]]]:
         safe: List[str] = []
@@ -173,6 +175,165 @@ class PhoenixPatchPlanStore:
             "latest_json_path": str(latest_json),
             "latest_summary_path": str(latest_md),
         }
+
+    def build_work_order_queue(
+        self,
+        work_orders: Iterable[Dict[str, Any]],
+        *,
+        title: str = "Phoenix Work Order Queue",
+        source: str = "autopilot",
+    ) -> Dict[str, Any]:
+        now = _utc_now()
+        queue_id = _slug(f"queue-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}")
+        items: List[Dict[str, Any]] = []
+        for idx, work_order in enumerate(work_orders, start=1):
+            order = dict(work_order)
+            work_order_id = str(order.get("work_order_id") or f"work-order-{idx}")
+            blockers = _clean_list(order.get("blockers") or [])
+            status = "blocked" if blockers else "queued"
+            items.append(
+                {
+                    "task_id": _slug(f"{idx}-{work_order_id}"),
+                    "position": idx,
+                    "status": status,
+                    "work_order_id": work_order_id,
+                    "work_order_source": str(order.get("source") or ""),
+                    "target_version": str(order.get("target_version") or ""),
+                    "active_stage": str(order.get("active_stage") or ""),
+                    "work_order": order,
+                    "blockers": blockers,
+                    "evidence_chain": [
+                        {
+                            "kind": "work_order",
+                            "summary": f"Queued Work Order {work_order_id}.",
+                            "work_order_id": work_order_id,
+                        }
+                    ],
+                    "result_summary": "",
+                    "created_at": now,
+                    "started_at": "",
+                    "completed_at": "",
+                    "updated_at": now,
+                }
+            )
+        queue_blockers = [f"{item['work_order_id']}: " + "; ".join(item["blockers"]) for item in items if item.get("blockers")]
+        return {
+            "schema": WORK_ORDER_QUEUE_SCHEMA_VERSION,
+            "queue_id": queue_id,
+            "created_at": now,
+            "updated_at": now,
+            "title": title.strip() or "Phoenix Work Order Queue",
+            "source": source,
+            "status": "blocked" if queue_blockers else ("queued" if items else "empty"),
+            "items": items,
+            "blockers": queue_blockers,
+            "evidence_chain": [],
+            "next_action": "Run queued Work Orders." if items and not queue_blockers else "Resolve queue blockers.",
+        }
+
+    def write_work_order_queue(self, queue: Dict[str, Any]) -> Dict[str, str]:
+        queue_id = _slug(str(queue.get("queue_id") or "work-order-queue"))
+        queue["queue_id"] = queue_id
+        queue["updated_at"] = _utc_now()
+        queue_dir = (self.work_order_queue_root / queue_id).resolve()
+        try:
+            queue_dir.relative_to(self.work_order_queue_root.resolve())
+        except ValueError as exc:
+            raise ValueError("Work Order queue path escapes managed root.") from exc
+        queue_dir.mkdir(parents=True, exist_ok=True)
+        json_path = queue_dir / "queue.json"
+        md_path = queue_dir / "queue.md"
+        json_path.write_text(json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8")
+        md_path.write_text(self.format_work_order_queue_markdown(queue), encoding="utf-8")
+        latest_json = self.work_order_queue_root / "latest.json"
+        latest_md = self.work_order_queue_root / "latest.md"
+        latest_json.write_text(json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8")
+        latest_md.write_text(self.format_work_order_queue_markdown(queue), encoding="utf-8")
+        return {
+            "queue_id": queue_id,
+            "json_path": str(json_path),
+            "summary_path": str(md_path),
+            "latest_json_path": str(latest_json),
+            "latest_summary_path": str(latest_md),
+        }
+
+    def read_work_order_queue(self, path_or_id: str | Path) -> Dict[str, Any]:
+        raw = Path(path_or_id)
+        if raw.suffix.lower() == ".json":
+            path = raw.expanduser()
+            if not path.is_absolute():
+                path = self.root / path
+        else:
+            path = self.work_order_queue_root / _slug(str(path_or_id)) / "queue.json"
+        resolved = path.resolve()
+        try:
+            resolved.relative_to(self.work_order_queue_root.resolve())
+        except ValueError as exc:
+            raise ValueError("Work Order queue path escapes managed root.") from exc
+        if not resolved.exists():
+            raise FileNotFoundError(f"Work Order queue not found: {path_or_id}")
+        data = json.loads(resolved.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Work Order queue JSON must be an object.")
+        if data.get("schema") != WORK_ORDER_QUEUE_SCHEMA_VERSION:
+            raise ValueError(f"Unsupported Work Order queue schema: {data.get('schema')}")
+        return data
+
+    def read_latest_work_order_queue(self) -> Dict[str, Any]:
+        return self.read_work_order_queue(self.work_order_queue_root / "latest.json")
+
+    def format_work_order_queue_markdown(self, queue: Dict[str, Any]) -> str:
+        items = queue.get("items") or []
+        lines = [
+            f"# Phoenix Work Order Queue: {queue.get('queue_id')}",
+            "",
+            f"- Schema: `{queue.get('schema')}`",
+            f"- Status: `{queue.get('status')}`",
+            f"- Title: `{queue.get('title')}`",
+            f"- Source: `{queue.get('source')}`",
+            f"- Created: `{queue.get('created_at')}`",
+            f"- Updated: `{queue.get('updated_at')}`",
+            f"- Items: `{len(items)}`",
+            "",
+            "## Next Action",
+            "",
+            str(queue.get("next_action") or "").strip() or "(empty)",
+        ]
+        blockers = queue.get("blockers") or []
+        if blockers:
+            lines.extend(["", "## Queue Blockers", ""])
+            lines.extend(f"- {item}" for item in blockers)
+        lines.extend(["", "## Tasks", ""])
+        if not items:
+            lines.append("- (none)")
+        for item in items:
+            lines.extend(
+                [
+                    f"### {item.get('position')}. {item.get('work_order_id')}",
+                    "",
+                    f"- Task: `{item.get('task_id')}`",
+                    f"- Status: `{item.get('status')}`",
+                    f"- Target: `{item.get('target_version')}`",
+                    f"- Stage: `{item.get('active_stage')}`",
+                    f"- Started: `{item.get('started_at') or '(not started)'}`",
+                    f"- Completed: `{item.get('completed_at') or '(not completed)'}`",
+                    f"- Result: {item.get('result_summary') or '(none)'}",
+                ]
+            )
+            task_blockers = item.get("blockers") or []
+            if task_blockers:
+                lines.extend(["", "Blockers:"])
+                lines.extend(f"- {blocker}" for blocker in task_blockers)
+            evidence = item.get("evidence_chain") or []
+            if evidence:
+                lines.extend(["", "Evidence chain:"])
+                for evidence_item in evidence:
+                    label = evidence_item.get("kind") or "evidence"
+                    summary = evidence_item.get("summary") or ""
+                    path = evidence_item.get("path") or evidence_item.get("summary_path") or evidence_item.get("json_path") or ""
+                    lines.append(f"- `{label}`: {summary}{(' -> `' + str(path) + '`') if path else ''}")
+            lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
 
     def read_work_order(self, path_or_id: str | Path) -> Dict[str, Any]:
         raw = Path(path_or_id)
