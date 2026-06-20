@@ -27,6 +27,7 @@ DEFAULT_COMPILE_MODULES = [
     "phoenix_stage_plan.py",
 ]
 DEFAULT_TEST_MODULES = [
+    "tests.test_candidate_commit",
     "tests.test_model_committee_patch",
     "tests.test_phoenix_autopilot",
     "tests.test_phoenix_patch_plan",

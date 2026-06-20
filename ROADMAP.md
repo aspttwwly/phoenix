@@ -224,3 +224,22 @@ Acceptance criteria:
 - Stage Plan Status shows the latest patch work order when one has been created.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v1.6 from candidate to released.
+
+## v1.7 - Work Order Driven Patch Proposal Layer
+
+Goal: let a Patch Work Order directly drive Patch Lab so Phoenix can move from staged objective to model-generated patch draft without manually retyping scope, requirements, or editable files.
+
+Core outcomes:
+- Patch Lab can load the latest local Patch Work Order into its allowed root, target file list, and requirement box.
+- Loading a work order is read-only and does not call remote models or apply patches.
+- Patch Lab can generate a patch proposal from the latest work order through the existing controlled proposal flow.
+- Patch proposal sessions record the source work order id, target version, active stage, selected models, and editable paths.
+- Work-order-driven proposals still require Check Diff, Manifest, Review, explicit approval, Apply, Verify, and Rollback.
+
+Acceptance criteria:
+- A latest work order with safe editable paths can fill Patch Lab fields in one click.
+- A work order with no safe editable paths is blocked with a readable error.
+- Generated proposal prompts include the work order context and selected editable scope.
+- Session evidence makes it clear which work order produced a proposal.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v1.7 from candidate to released.

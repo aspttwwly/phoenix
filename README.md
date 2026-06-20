@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v1.5 is the latest official milestone, with v1.6 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, release preflight, candidate commit automation, Autopilot patch work orders, and GUI release controls.
+Current state: v1.6 is the latest official milestone, with v1.7 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, and GUI release controls.
 
 ## Start
 
@@ -33,18 +33,18 @@ The runner promotes release documents, commits release evidence, and creates tag
 For v1.2 and later release candidates, use the generic release runner:
 
 ```powershell
-python release_gate.py v1.4
+python release_gate.py v1.7
 ```
 
 You can also run this from the Phoenix GUI: open `Autopilot`, set `Target version`, then click `Run Release Gate`. Version-specific BAT files remain available as a fallback, such as `run_v1_2_release_gate.bat` and `run_v1_3_release_gate.bat`.
 
-For v1.6 specifically, run this first if the candidate implementation has not been committed yet:
+For v1.7 specifically, run this first if the candidate implementation has not been committed yet:
 
 ```text
-commit_v1_6_candidate.bat
+commit_v1_7_candidate.bat
 ```
 
-Then run the release gate from the GUI or `run_v1_6_release_gate.bat`.
+Then run the release gate from the GUI or `run_v1_7_release_gate.bat`.
 
 For older v1.3 local repairs only, if `v1.3` was tagged before the candidate implementation commit, run:
 
@@ -71,6 +71,7 @@ This verifies locally, commits the v1.3 implementation files, and moves the loca
 - Use Patch Lab for controlled script rewrites: plan, patch proposal, review, approve, apply, verify, and rollback.
 - Inspect structured patch safety analysis before applying multi-file diffs.
 - Write a Patch Manifest before review or apply, including approval state, apply readiness, risk reasons, touched files, and verification plan.
+- Load the latest Patch Work Order into Patch Lab and generate a controlled patch proposal from it.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Preview release readiness before running a live release gate.
 - Commit release candidates from Autopilot after local verification.
@@ -103,6 +104,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - Patch Lab records plan, check, review, apply, verify, and rollback events in ignored local `patch_sessions/` folders.
 - Patch Lab writes JSON and Markdown patch manifests into ignored local `patch_sessions/` folders.
 - Autopilot patch work orders are written into ignored local `patch_sessions/work_orders/` folders and do not apply patches.
+- Loading a Patch Work Order into Patch Lab is read-only; generating a proposal still does not apply the patch.
 - Release Gate refuses to tag a release when release-relevant candidate files are still uncommitted.
 - Candidate Commit stages only release-relevant files and leaves local config/runtime evidence out of git.
 - Managed folders such as `.git`, `runs/`, `captures/`, `chat_sessions/`, and `.model_committee_backups/` are blocked from patch edits.
@@ -123,6 +125,8 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 10. Use `Rollback` if the result is not acceptable.
 
 Folder targets are expanded into supported text/code files using the current Settings context budget. A generated patch is only accepted when every touched file is inside the selected editable file set.
+
+When Autopilot has created a Patch Work Order, open `Patch Lab` and click `Load Work Order` to fill the allowed root, target files, and requirement. Click `Generate From Work Order` when you want the patch models to produce a diff proposal from that work order.
 
 ## API Keys
 

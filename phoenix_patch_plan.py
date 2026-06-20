@@ -174,6 +174,71 @@ class PhoenixPatchPlanStore:
             "latest_summary_path": str(latest_md),
         }
 
+    def read_work_order(self, path_or_id: str | Path) -> Dict[str, Any]:
+        raw = Path(path_or_id)
+        if raw.suffix.lower() == ".json":
+            path = raw.expanduser()
+            if not path.is_absolute():
+                path = self.root / path
+        else:
+            path = self.work_orders_root / _slug(str(path_or_id)) / "work_order.json"
+        resolved = path.resolve()
+        try:
+            resolved.relative_to(self.work_orders_root.resolve())
+        except ValueError as exc:
+            raise ValueError("Patch work order path escapes managed root.") from exc
+        if not resolved.exists():
+            raise FileNotFoundError(f"Patch work order not found: {path_or_id}")
+        data = json.loads(resolved.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Patch work order JSON must be an object.")
+        if data.get("schema") != PATCH_WORK_ORDER_SCHEMA_VERSION:
+            raise ValueError(f"Unsupported patch work order schema: {data.get('schema')}")
+        return data
+
+    def read_latest_work_order(self) -> Dict[str, Any]:
+        return self.read_work_order(self.work_orders_root / "latest.json")
+
+    def patch_lab_inputs(self, work_order: Dict[str, Any]) -> Dict[str, Any]:
+        safe_paths, rejected_paths = self.normalize_editable_paths(work_order.get("editable_paths") or [])
+        if not safe_paths:
+            raise ValueError("Patch work order has no safe editable paths.")
+        requirement_sections = [
+            f"Patch Work Order: {work_order.get('work_order_id')}",
+            f"Target: {work_order.get('target_version')} / Stage: {work_order.get('active_stage')}",
+            "",
+            "Requirement:",
+            str(work_order.get("requirement") or "").strip(),
+            "",
+            "Next action:",
+            str(work_order.get("next_action") or "").strip(),
+        ]
+        criteria = _clean_list(work_order.get("acceptance_criteria") or [])
+        if criteria:
+            requirement_sections.extend(["", "Acceptance criteria:"])
+            requirement_sections.extend(f"- {item}" for item in criteria)
+        safety_limits = _clean_list(work_order.get("safety_limits") or [])
+        if safety_limits:
+            requirement_sections.extend(["", "Safety limits:"])
+            requirement_sections.extend(f"- {item}" for item in safety_limits)
+        open_blockers = work_order.get("open_blockers") or []
+        if open_blockers:
+            requirement_sections.extend(["", "Open blockers to consider:"])
+            requirement_sections.extend(f"- {item}" for item in open_blockers)
+        if rejected_paths:
+            requirement_sections.extend(["", "Rejected editable paths:"])
+            requirement_sections.extend(f"- {item.get('path')}: {item.get('reason')}" for item in rejected_paths)
+        return {
+            "allowed_root": str(self.root),
+            "target_files": [str((self.root / path).resolve()) for path in safe_paths],
+            "editable_paths": safe_paths,
+            "requirement": "\n".join(requirement_sections).strip(),
+            "work_order_id": str(work_order.get("work_order_id") or ""),
+            "target_version": str(work_order.get("target_version") or ""),
+            "active_stage": str(work_order.get("active_stage") or ""),
+            "rejected_paths": rejected_paths,
+        }
+
     def format_work_order_markdown(self, work_order: Dict[str, Any]) -> str:
         lines = [
             f"# Phoenix Patch Work Order: {work_order.get('work_order_id')}",

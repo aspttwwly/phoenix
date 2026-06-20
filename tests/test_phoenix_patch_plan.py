@@ -72,6 +72,56 @@ class PhoenixPatchPlanStoreTests(unittest.TestCase):
             self.assertIn("Phoenix Patch Work Order", Path(paths["summary_path"]).read_text(encoding="utf-8"))
             self.assertEqual(json.loads(Path(paths["json_path"]).read_text(encoding="utf-8"))["schema"], "phoenix_patch_work_order_v1")
 
+    def test_read_latest_work_order_returns_schema_checked_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = PhoenixPatchPlanStore(root)
+            work_order = store.build_work_order(
+                target_version="v1.7",
+                active_stage="v1.7",
+                editable_paths=["model_committee_gui.py"],
+                requirement="Drive Patch Lab from a work order.",
+            )
+            store.write_work_order(work_order)
+
+            loaded = store.read_latest_work_order()
+
+            self.assertEqual(loaded["schema"], "phoenix_patch_work_order_v1")
+            self.assertEqual(loaded["work_order_id"], work_order["work_order_id"])
+
+    def test_patch_lab_inputs_convert_work_order_to_gui_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = PhoenixPatchPlanStore(root)
+            work_order = store.build_work_order(
+                target_version="v1.7",
+                active_stage="v1.7",
+                editable_paths=["model_committee_gui.py"],
+                requirement="Create a direct work-order-to-patch flow.",
+            )
+            work_order["acceptance_criteria"] = ["Patch Lab can load the latest Work Order."]
+
+            inputs = store.patch_lab_inputs(work_order)
+
+            self.assertEqual(inputs["allowed_root"], str(root.resolve()))
+            self.assertEqual(inputs["editable_paths"], ["model_committee_gui.py"])
+            self.assertEqual(inputs["target_files"], [str((root / "model_committee_gui.py").resolve())])
+            self.assertIn("Patch Work Order", inputs["requirement"])
+            self.assertIn("Patch Lab can load", inputs["requirement"])
+
+    def test_patch_lab_inputs_rejects_work_order_without_safe_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = PhoenixPatchPlanStore(Path(tmp))
+            work_order = store.build_work_order(
+                target_version="v1.7",
+                active_stage="v1.7",
+                editable_paths=["committee_config.json"],
+                requirement="This should be blocked.",
+            )
+
+            with self.assertRaisesRegex(ValueError, "no safe editable paths"):
+                store.patch_lab_inputs(work_order)
+
 
 class PhoenixAutopilotPatchWorkOrderTests(unittest.TestCase):
     def test_autopilot_creates_patch_work_order_and_stage_plan_progress(self) -> None:

@@ -41,6 +41,7 @@ try:
         load_autopilot_config,
         save_autopilot_config,
     )
+    from .phoenix_patch_plan import PhoenixPatchPlanStore
     from .phoenix_research import PhoenixResearchStore
     from .phoenix_release import PhoenixReleasePreflight, format_release_preflight
     from .phoenix_routing import (
@@ -72,6 +73,7 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         load_autopilot_config,
         save_autopilot_config,
     )
+    from phoenix_patch_plan import PhoenixPatchPlanStore
     from phoenix_research import PhoenixResearchStore
     from phoenix_release import PhoenixReleasePreflight, format_release_preflight
     from phoenix_routing import (
@@ -115,6 +117,8 @@ class CommitteeApp(tk.Tk):
         self.insight_range = "Last 7 days"
         self.insight_tab_widgets: Dict[str, tk.Label] = {}
         self.insight_chart_canvases: List[tk.Canvas] = []
+        self.patch_active_work_order: Dict[str, Any] = {}
+        self.patch_active_work_order_inputs: Dict[str, Any] = {}
 
         self.colors = {
             "bg": "#F4F7FE",
@@ -917,7 +921,9 @@ class CommitteeApp(tk.Tk):
         self.patch_session_id = ""
 
         ttk.Label(right, textvariable=self.patch_session_id_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(4, 0))
-        ttk.Button(right, text="1. Plan / Patch Proposal", command=self._patch_generate_proposal, style="Accent.TButton").pack(fill=tk.X, pady=(12, 0))
+        ttk.Button(right, text="Load Work Order", command=self._patch_load_latest_work_order).pack(fill=tk.X, pady=(12, 0))
+        ttk.Button(right, text="Generate From Work Order", command=self._patch_generate_from_work_order, style="Accent.TButton").pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="1. Plan / Patch Proposal", command=self._patch_generate_proposal).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="2. Check Diff", command=self._patch_check_diff).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="3. Patch Manifest", command=self._patch_write_manifest).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="4. Review Proposal", command=self._patch_review_proposal).pack(fill=tk.X, pady=(8, 0))
@@ -3080,6 +3086,9 @@ class CommitteeApp(tk.Tk):
         self._replace_text(self.research_summary_text, "\n".join(lines))
         self._refresh_research_projects()
 
+    def _patch_plan_store(self) -> PhoenixPatchPlanStore:
+        return PhoenixPatchPlanStore(Path(__file__).resolve().parent)
+
     def _patch_workflow(self) -> ControlledPatchWorkflow:
         return ControlledPatchWorkflow(self.patch_root_var.get().strip() or Path.cwd())
 
@@ -3092,6 +3101,73 @@ class CommitteeApp(tk.Tk):
 
     def _patch_target_files(self) -> List[str]:
         return [item.strip() for item in self.patch_files_var.get().split(";") if item.strip()]
+
+    def _patch_clear_work_order_context(self) -> None:
+        self.patch_active_work_order = {}
+        self.patch_active_work_order_inputs = {}
+
+    def _patch_apply_work_order_inputs(self, work_order: Dict[str, Any]) -> Dict[str, Any]:
+        inputs = self._patch_plan_store().patch_lab_inputs(work_order)
+        self.patch_root_var.set(str(inputs["allowed_root"]))
+        self.patch_files_var.set(";".join(str(path) for path in inputs["target_files"]))
+        self._replace_text(self.patch_requirement_text, str(inputs["requirement"]))
+        self._replace_text(self.patch_diff_text, "")
+        self.patch_approved_var.set(False)
+        self.patch_backup_dir_var.set("")
+        self.patch_last_touched_files = []
+        self.patch_allowed_relative_paths = list(inputs.get("editable_paths") or [])
+        self.patch_active_work_order = dict(work_order)
+        self.patch_active_work_order_inputs = dict(inputs)
+        self.patch_session_id = ""
+        self.patch_session_id_var.set("Session: none")
+        return inputs
+
+    def _format_patch_work_order_loaded(self, work_order: Dict[str, Any], inputs: Dict[str, Any]) -> str:
+        lines = [
+            "# Patch Work Order Loaded",
+            "",
+            f"ID: {inputs.get('work_order_id')}",
+            f"Target: {inputs.get('target_version')} / Stage: {inputs.get('active_stage')}",
+            f"Status: {work_order.get('status', '')}",
+            f"Editable files: {len(inputs.get('editable_paths') or [])}",
+            "",
+            "Editable paths:",
+        ]
+        lines.extend([f"- {path}" for path in inputs.get("editable_paths") or []])
+        rejected = inputs.get("rejected_paths") or []
+        if rejected:
+            lines.extend(["", "Rejected paths:"])
+            lines.extend([f"- {item.get('path')}: {item.get('reason')}" for item in rejected])
+        lines.extend(
+            [
+                "",
+                "Patch Lab has been filled from the latest Work Order.",
+                "Use `Generate From Work Order` to call the patch models and create a diff proposal.",
+            ]
+        )
+        return "\n".join(lines)
+
+    def _patch_load_latest_work_order(self) -> None:
+        try:
+            work_order = self._patch_plan_store().read_latest_work_order()
+            inputs = self._patch_apply_work_order_inputs(work_order)
+        except Exception as exc:
+            messagebox.showerror("Patch Work Order", str(exc))
+            return
+        self._patch_set_status(self._format_patch_work_order_loaded(work_order, inputs))
+
+    def _patch_generate_from_work_order(self) -> None:
+        try:
+            work_order = self._patch_plan_store().read_latest_work_order()
+            inputs = self._patch_apply_work_order_inputs(work_order)
+        except Exception as exc:
+            messagebox.showerror("Patch Work Order", str(exc))
+            return
+        self._patch_set_status(
+            self._format_patch_work_order_loaded(work_order, inputs)
+            + "\n\nGenerating a patch proposal from this Work Order..."
+        )
+        self._patch_generate_proposal()
 
     def _patch_relative_target_files(self, files: Iterable[str]) -> List[str]:
         return self._patch_workflow().relative_paths(files)
@@ -3247,11 +3323,13 @@ class CommitteeApp(tk.Tk):
     def _patch_browse_root(self) -> None:
         path = filedialog.askdirectory(title="Select allowed patch root")
         if path:
+            self._patch_clear_work_order_context()
             self.patch_root_var.set(path)
 
     def _patch_browse_files(self) -> None:
         paths = filedialog.askopenfilenames(title="Select target files for rewrite")
         if paths:
+            self._patch_clear_work_order_context()
             existing = self._patch_target_files()
             merged = existing + [path for path in paths if path not in existing]
             self.patch_files_var.set(";".join(merged))
@@ -3260,11 +3338,13 @@ class CommitteeApp(tk.Tk):
         folder = filedialog.askdirectory(title="Select a folder of scripts for rewrite")
         if not folder:
             return
+        self._patch_clear_work_order_context()
         existing = self._patch_target_files()
         merged = existing + [folder] if folder not in existing else existing
         self.patch_files_var.set(";".join(merged))
 
     def _patch_use_root(self) -> None:
+        self._patch_clear_work_order_context()
         root = self.patch_root_var.get().strip() or str(Path.cwd())
         self.patch_files_var.set(root)
 
@@ -3295,10 +3375,20 @@ class CommitteeApp(tk.Tk):
         self.patch_backup_dir_var.set("")
         self.patch_last_touched_files = []
         self.patch_allowed_relative_paths = list(relative_files)
+        active_work_order = dict(getattr(self, "patch_active_work_order", {}) or {})
+        metadata: Dict[str, Any] = {"models": models, "source": "work_order" if active_work_order else "proposal"}
+        if active_work_order:
+            metadata.update(
+                {
+                    "work_order_id": active_work_order.get("work_order_id", ""),
+                    "target_version": active_work_order.get("target_version", ""),
+                    "active_stage": active_work_order.get("active_stage", ""),
+                }
+            )
         self.patch_session_id = self._patch_workflow().start_session(
             requirement=requirement,
             selected_paths=relative_files,
-            metadata={"models": models, "source": "proposal"},
+            metadata=metadata,
         )
         self.patch_session_id_var.set(f"Session: {self.patch_session_id}")
         self._patch_record_event(
@@ -3307,14 +3397,24 @@ class CommitteeApp(tk.Tk):
                 "models": models,
                 "allowed_root": self.patch_root_var.get().strip(),
                 "editable_files": relative_files,
+                "work_order_id": active_work_order.get("work_order_id", ""),
             },
         )
         for note in context_notes:
             self._log(note)
+        work_order_note = ""
+        if active_work_order:
+            work_order_note = (
+                f"Patch Work Order ID: {active_work_order.get('work_order_id', '')}\n"
+                f"Target version: {active_work_order.get('target_version', '')}\n"
+                f"Active stage: {active_work_order.get('active_stage', '')}\n"
+                "This proposal must satisfy the Work Order and stay within the editable files.\n\n"
+            )
         task = (
             "You are preparing a controlled local code rewrite. First explain the repair plan, then propose one unified diff.\n"
             "Do not apply changes. The diff must be compatible with `git apply`, must use paths relative to the allowed root, "
             "and must only touch the editable files listed below. Treat the files as a small codebase and look for cross-file issues.\n\n"
+            f"{work_order_note}"
             f"Allowed root: {self.patch_root_var.get().strip()}\n"
             "Editable files relative to allowed root:\n"
             + "".join(f"- {path}\n" for path in relative_files)

@@ -18,6 +18,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v1.4 | Released | 2026-06-20 | `v1.4` | Release Integrity Preflight Layer: GUI and release-gate preflight for committed candidate code, draft docs, tag availability, and complete rollback points. | `docs/verification/v1.4.md` | `docs/committee_reviews/v1.4-final.md` |
 | v1.5 | Released | 2026-06-20 | `v1.5` | Candidate Commit Automation Layer: generic candidate commit runner, GUI commit button, verification-first staging, and local-only config exclusion. | `docs/verification/v1.5.md` | `docs/committee_reviews/v1.5-final.md` |
 | v1.6 | Released | 2026-06-20 | `v1.6` | Autopilot Patch Work Order Layer: stage-plan objectives become local Patch Lab work orders with editable paths, rejected private paths, acceptance criteria, and safety workflow. | `docs/verification/v1.6.md` | `docs/committee_reviews/v1.6-final.md` |
+| v1.7 | Candidate | 2026-06-20 | pending | Work Order Driven Patch Proposal Layer: Patch Lab can load the latest work order and generate a controlled patch proposal with session evidence linking back to the work order. | `docs/verification/v1.7-draft.md` | `docs/committee_reviews/v1.7-draft.md` |
 
 ## Current Working Notes
 
@@ -37,3 +38,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v1.5 released after live DeepSeek gate `autopilot_20260620_193948`.
 - v1.6 candidate connects Autopilot stage plans to local Patch Lab work orders without applying patches.
 - v1.6 released after live DeepSeek gate `autopilot_20260620_201526`.
+- v1.7 candidate lets Patch Lab load and generate from the latest Patch Work Order while preserving explicit approval before apply.
