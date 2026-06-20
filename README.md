@@ -30,6 +30,14 @@ run_v1_1_release_gate.bat
 
 The runner promotes release documents, commits release evidence, and creates tag `v1.1` only after local verification and the live DeepSeek gate both pass. If tag `v1.1` already exists, it stops without changing the release tag.
 
+For v1.2 and later release candidates, use the generic release runner:
+
+```powershell
+python release_gate.py v1.2
+```
+
+or double-click the version-specific BAT when one exists, such as `run_v1_2_release_gate.bat`.
+
 ## What Phoenix Does
 
 - Configure local Ollama models and remote API providers.
@@ -110,6 +118,7 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_mcp.py`: MCP-facing helpers.
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
 - `phoenix_autopilot.py`: staged Autopilot controller for health checks, verification, committee review, and records.
+- `release_gate.py`: generic live DeepSeek release gate and documentation promotion runner for v1.2 and later.
 - `release_v1_1_gate.py`: v1.1 live DeepSeek release gate and promotion runner.
 - `phoenix_research.py`: local research memory store for projects, evidence, decisions, failures, and eval cases.
 - `autopilot_config.json`: local Autopilot stage, target, model, and gate configuration.

@@ -23,3 +23,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - Runtime folders such as `runs/`, `captures/`, and `chat_sessions/` are intentionally not versioned.
 - v1.1 released after live DeepSeek gate `autopilot_20260620_175734`.
 - `run_v1_1_release_gate.bat` can run the live gate in a normal PowerShell/Desktop environment and will only tag `v1.1` after the gate passes.
+- `release_gate.py <version>` is the generic release runner for v1.2 and later candidates.
