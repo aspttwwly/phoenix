@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v2.6 is the latest official milestone, with v2.7 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, and Research Memory lookup/eval regression for closed-loop patch learning.
+Current state: v2.7 is the latest official milestone, with v2.8 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, and memory deduping to keep repeated failure samples from flooding prompts.
 
 ## Start
 
@@ -57,8 +57,10 @@ Version-specific BAT wrappers were removed after v2.4 because the generic runner
 - Automatically retry a verification failure with a bounded repair diff -> semantic review -> apply -> verify attempt when configured.
 - Queue multiple Patch Work Orders and execute them with per-task status, blockers, and evidence chains.
 - Recover blocked Work Order Queue tasks by retrying, skipping, or resuming while preserving attempts, retry counts, skip reasons, memory summaries, eval summaries, and evidence links.
+- Generate Work Order Queue dossiers with readiness, completion percentage, blockers, recovery recommendations, Research Memory summaries, eval-regression summaries, and flattened evidence links.
 - Record Patch Loop evidence, failed verification samples, repair decisions, and follow-up hypotheses into ignored local Research Memory projects.
 - Feed relevant Research Memory failures, eval cases, decisions, hypotheses, and evidence back into Patch Loop proposal, Semantic Gate, and repair prompts.
+- Deduplicate repeated Research Memory hits before adding them to Patch Loop prompts.
 - Run non-blocking Research Memory eval regression after Patch Loop verification to flag repeated bad outputs.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Preview release readiness before running a live release gate.

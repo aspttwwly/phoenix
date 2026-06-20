@@ -607,6 +607,53 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertGreater(result["iterations"][0]["memory_context"]["hit_count"], 0)
         self.assertIn("eval_regression", result["iterations"][0])
 
+    def test_patch_loop_memory_context_dedupes_duplicate_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "active_stage": "v2.8",
+                    "target_version": "v2.8",
+                    "auto_stage_plan": False,
+                    "patch_work_order_files": ["app.py"],
+                },
+            )
+            project = autopilot.research_store.create_project(
+                "Phoenix v2.8 Patch Loop Memory",
+                "What should guide v2.8 patch loops?",
+                tags=["phoenix", "patch-loop", "target:v2.8"],
+            )
+            for _ in range(2):
+                autopilot.research_store.add_failure(
+                    project["project_id"],
+                    task="Repair app.py value regression.",
+                    output="return 999",
+                    expected="return 2",
+                    reason="Previous repair returned the wrong value.",
+                    model="old_model",
+                )
+            work_order = {
+                "work_order_id": "v2.8-memory",
+                "requirement": "Repair app.py without returning 999.",
+                "objective": "Keep memory lookup concise.",
+                "next_action": "Generate patch.",
+            }
+            inputs = {
+                "requirement": "Repair app.py without returning 999.",
+                "editable_paths": ["app.py"],
+            }
+
+            context = autopilot._patch_loop_memory_context(work_order, inputs, target="v2.8", stage="v2.8")
+            prompt = autopilot._format_patch_loop_memory_prompt(context)
+
+        self.assertEqual(context["deduped_count"], 1)
+        self.assertEqual(len(context["hits"]["failures"]), 1)
+        self.assertEqual(prompt.count("return 999"), 1)
+        self.assertIn("Deduped records: 1", prompt)
+
     def test_patch_loop_eval_regression_flags_repeated_bad_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

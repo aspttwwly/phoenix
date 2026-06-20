@@ -193,6 +193,46 @@ class PhoenixPatchPlanStoreTests(unittest.TestCase):
         self.assertIn("Phoenix Work Order Queue", markdown)
         self.assertIn("Blocked queued task", json.dumps(loaded, ensure_ascii=False))
 
+    def test_work_order_queue_dossier_summarizes_readiness_and_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = PhoenixPatchPlanStore(root)
+            first = store.build_work_order(
+                target_version="v2.8",
+                active_stage="v2.8",
+                editable_paths=["phoenix_autopilot.py"],
+                requirement="First task completed.",
+            )
+            second = store.build_work_order(
+                target_version="v2.8",
+                active_stage="v2.8",
+                editable_paths=["model_committee_gui.py"],
+                requirement="Second task blocked.",
+            )
+            queue = store.build_work_order_queue([first, second], title="v2.8 queue")
+            queue["items"][0]["status"] = "completed"
+            queue["items"][0]["memory_summary"] = "Research Memory project=p records=2 errors=0"
+            queue["items"][0]["evidence_chain"].append({"kind": "patch_loop", "summary": "verified"})
+            queue["items"][1]["status"] = "semantic_review_blocked"
+            queue["items"][1]["blockers"] = ["Needs semantic approval."]
+            queue["items"][1]["eval_regression_summary"] = "ok=False passed=0 failed=1 inconclusive=0"
+
+            dossier = store.build_work_order_queue_dossier(queue, target_version="v2.8")
+            paths = store.write_work_order_queue_dossier(dossier)
+            latest_exists = Path(paths["latest_json_path"]).exists()
+            markdown = Path(paths["summary_path"]).read_text(encoding="utf-8")
+
+        self.assertEqual(dossier["schema"], "phoenix_work_order_queue_dossier_v1")
+        self.assertEqual(dossier["readiness"], "blocked")
+        self.assertEqual(dossier["counts"]["completed"], 1)
+        self.assertEqual(dossier["counts"]["blocked"], 1)
+        self.assertEqual(dossier["completion_percent"], 50.0)
+        self.assertEqual(dossier["failed_eval_tasks"], [second["work_order_id"]])
+        self.assertGreaterEqual(dossier["evidence_count"], 3)
+        self.assertTrue(latest_exists)
+        self.assertIn("Phoenix Work Order Queue Dossier", markdown)
+        self.assertIn("Retry or skip blocked task", "\n".join(dossier["recommended_actions"]))
+
 
 class PhoenixAutopilotPatchWorkOrderTests(unittest.TestCase):
     def test_autopilot_creates_patch_work_order_and_stage_plan_progress(self) -> None:
@@ -267,8 +307,11 @@ class PhoenixAutopilotPatchWorkOrderTests(unittest.TestCase):
 
             result = autopilot.run_work_order_queue(queue)
             loaded = autopilot.patch_plan_store.read_latest_work_order_queue()
+            dossier_exists = Path(result["dossier_paths"]["json_path"]).exists()
 
         self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["dossier"]["readiness"], "blocked")
+        self.assertTrue(dossier_exists)
         self.assertEqual(result["executed"], 2)
         self.assertEqual(loaded["items"][0]["status"], "completed")
         self.assertEqual(loaded["items"][1]["status"], "semantic_review_blocked")

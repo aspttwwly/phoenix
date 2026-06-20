@@ -14,6 +14,7 @@ except ImportError:  # pragma: no cover - supports running as a script.
 
 PATCH_WORK_ORDER_SCHEMA_VERSION = "phoenix_patch_work_order_v1"
 WORK_ORDER_QUEUE_SCHEMA_VERSION = "phoenix_work_order_queue_v1"
+WORK_ORDER_QUEUE_DOSSIER_SCHEMA_VERSION = "phoenix_work_order_queue_dossier_v1"
 
 
 def _utc_now() -> str:
@@ -27,6 +28,23 @@ def _slug(value: str) -> str:
 
 def _clean_list(values: Optional[Iterable[Any]]) -> List[str]:
     return [str(item).strip() for item in values or [] if str(item).strip()]
+
+
+def _unique_preserving_order(values: Iterable[Any]) -> List[str]:
+    seen = set()
+    unique: List[str] = []
+    for raw in values:
+        item = str(raw or "").strip()
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        unique.append(item)
+    return unique
+
+
+def _eval_summary_has_failure(summary: str) -> bool:
+    values = re.findall(r"failed=(\d+)", str(summary or ""))
+    return any(int(value) > 0 for value in values)
 
 
 class PhoenixPatchPlanStore:
@@ -286,6 +304,222 @@ class PhoenixPatchPlanStore:
 
     def read_latest_work_order_queue(self) -> Dict[str, Any]:
         return self.read_work_order_queue(self.work_order_queue_root / "latest.json")
+
+    def build_work_order_queue_dossier(
+        self,
+        queue: Dict[str, Any],
+        *,
+        target_version: str = "",
+        title: str = "",
+    ) -> Dict[str, Any]:
+        items = [dict(item) for item in queue.get("items") or []]
+        counts: Dict[str, int] = {}
+        blockers: List[str] = list(queue.get("blockers") or [])
+        evidence_chain: List[Dict[str, Any]] = []
+        memory_summaries: List[str] = []
+        eval_summaries: List[str] = []
+        failed_eval_tasks: List[str] = []
+        recovery_actions: List[Dict[str, Any]] = []
+        skipped_tasks: List[Dict[str, str]] = []
+        for item in items:
+            status = str(item.get("status") or "unknown")
+            counts[status] = counts.get(status, 0) + 1
+            work_order_id = str(item.get("work_order_id") or "")
+            task_blockers = [str(blocker) for blocker in item.get("blockers") or [] if str(blocker).strip()]
+            blockers.extend(f"{work_order_id}: {blocker}" for blocker in task_blockers)
+            if item.get("memory_summary"):
+                memory_summaries.append(str(item.get("memory_summary")))
+            eval_summary = str(item.get("eval_regression_summary") or "").strip()
+            if eval_summary:
+                eval_summaries.append(eval_summary)
+                if _eval_summary_has_failure(eval_summary):
+                    failed_eval_tasks.append(work_order_id)
+            if item.get("skip_reason"):
+                skipped_tasks.append(
+                    {
+                        "task_id": str(item.get("task_id") or ""),
+                        "work_order_id": work_order_id,
+                        "reason": str(item.get("skip_reason") or ""),
+                    }
+                )
+            if status not in {"completed", "skipped", "queued", "retry_ready"} or task_blockers:
+                recovery_actions.append(
+                    {
+                        "task_id": str(item.get("task_id") or ""),
+                        "work_order_id": work_order_id,
+                        "status": status,
+                        "action": "retry_or_skip",
+                        "reason": "; ".join(task_blockers) or str(item.get("result_summary") or status),
+                    }
+                )
+            for evidence in item.get("evidence_chain") or []:
+                evidence_chain.append(
+                    {
+                        "task_id": str(item.get("task_id") or ""),
+                        "work_order_id": work_order_id,
+                        "kind": str(evidence.get("kind") or "evidence"),
+                        "summary": str(evidence.get("summary") or ""),
+                        "json_path": str(evidence.get("json_path") or ""),
+                        "summary_path": str(evidence.get("summary_path") or ""),
+                        "path": str(evidence.get("path") or ""),
+                    }
+                )
+        total = len(items)
+        completed = counts.get("completed", 0)
+        skipped = counts.get("skipped", 0)
+        runnable = counts.get("queued", 0) + counts.get("retry_ready", 0)
+        blocked_count = len(recovery_actions)
+        completion_percent = round((completed / total) * 100, 1) if total else 0.0
+        settled_percent = round(((completed + skipped) / total) * 100, 1) if total else 0.0
+        readiness = "empty"
+        if total:
+            if blocked_count:
+                readiness = "blocked"
+            elif runnable:
+                readiness = "incomplete"
+            elif failed_eval_tasks:
+                readiness = "needs_eval_review"
+            elif skipped:
+                readiness = "needs_skip_review"
+            elif completed == total:
+                readiness = "ready"
+            else:
+                readiness = "needs_review"
+        recommended_actions: List[str] = []
+        if readiness == "empty":
+            recommended_actions.append("Create a Work Order Queue before running autonomous patch work.")
+        if recovery_actions:
+            first = recovery_actions[0]
+            recommended_actions.append(
+                f"Retry or skip blocked task {first.get('work_order_id') or first.get('task_id')} before resuming the queue."
+            )
+        if runnable and not recovery_actions:
+            recommended_actions.append("Resume the queue to continue queued or retry-ready Work Orders.")
+        if skipped_tasks:
+            recommended_actions.append("Review skipped tasks before release acceptance.")
+        if failed_eval_tasks:
+            recommended_actions.append("Inspect failed Research Memory eval regression signals before release acceptance.")
+        if readiness == "ready":
+            recommended_actions.append("Proceed to candidate commit and release preflight when other release evidence is ready.")
+        if not recommended_actions:
+            recommended_actions.append(str(queue.get("next_action") or "Inspect the queue evidence before continuing."))
+        return {
+            "schema": WORK_ORDER_QUEUE_DOSSIER_SCHEMA_VERSION,
+            "queue_id": str(queue.get("queue_id") or ""),
+            "created_at": _utc_now(),
+            "target_version": target_version or str(queue.get("target_version") or ""),
+            "title": title.strip() or f"Queue dossier for {queue.get('queue_id') or 'latest'}",
+            "queue_status": str(queue.get("status") or ""),
+            "readiness": readiness,
+            "completion_percent": completion_percent,
+            "settled_percent": settled_percent,
+            "counts": {
+                "total": total,
+                "completed": completed,
+                "skipped": skipped,
+                "runnable": runnable,
+                "blocked": blocked_count,
+                "by_status": counts,
+            },
+            "blockers": _unique_preserving_order(blockers),
+            "recovery_actions": recovery_actions,
+            "skipped_tasks": skipped_tasks,
+            "memory_summaries": _unique_preserving_order(memory_summaries),
+            "eval_regression_summaries": _unique_preserving_order(eval_summaries),
+            "failed_eval_tasks": _unique_preserving_order(failed_eval_tasks),
+            "evidence_count": len(evidence_chain),
+            "evidence_chain": evidence_chain,
+            "recommended_actions": recommended_actions,
+            "next_action": recommended_actions[0],
+        }
+
+    def write_work_order_queue_dossier(self, dossier: Dict[str, Any]) -> Dict[str, str]:
+        queue_id = _slug(str(dossier.get("queue_id") or "latest"))
+        dossier["queue_id"] = queue_id
+        dossier_dir = (self.work_order_queue_root / queue_id).resolve()
+        try:
+            dossier_dir.relative_to(self.work_order_queue_root.resolve())
+        except ValueError as exc:
+            raise ValueError("Work Order queue dossier path escapes managed root.") from exc
+        dossier_dir.mkdir(parents=True, exist_ok=True)
+        json_path = dossier_dir / "dossier.json"
+        md_path = dossier_dir / "dossier.md"
+        json_path.write_text(json.dumps(dossier, ensure_ascii=False, indent=2), encoding="utf-8")
+        md_path.write_text(self.format_work_order_queue_dossier_markdown(dossier), encoding="utf-8")
+        latest_json = self.work_order_queue_root / "latest_dossier.json"
+        latest_md = self.work_order_queue_root / "latest_dossier.md"
+        latest_json.write_text(json.dumps(dossier, ensure_ascii=False, indent=2), encoding="utf-8")
+        latest_md.write_text(self.format_work_order_queue_dossier_markdown(dossier), encoding="utf-8")
+        return {
+            "queue_id": queue_id,
+            "json_path": str(json_path),
+            "summary_path": str(md_path),
+            "latest_json_path": str(latest_json),
+            "latest_summary_path": str(latest_md),
+        }
+
+    def format_work_order_queue_dossier_markdown(self, dossier: Dict[str, Any]) -> str:
+        counts = dossier.get("counts") or {}
+        lines = [
+            f"# Phoenix Work Order Queue Dossier: {dossier.get('queue_id')}",
+            "",
+            f"- Schema: `{dossier.get('schema')}`",
+            f"- Readiness: `{dossier.get('readiness')}`",
+            f"- Queue status: `{dossier.get('queue_status')}`",
+            f"- Target: `{dossier.get('target_version') or '(none)'}`",
+            f"- Created: `{dossier.get('created_at')}`",
+            f"- Completion: `{dossier.get('completion_percent')}%`",
+            f"- Settled: `{dossier.get('settled_percent')}%`",
+            f"- Evidence items: `{dossier.get('evidence_count', 0)}`",
+            "",
+            "## Counts",
+            "",
+            f"- Total: `{counts.get('total', 0)}`",
+            f"- Completed: `{counts.get('completed', 0)}`",
+            f"- Skipped: `{counts.get('skipped', 0)}`",
+            f"- Runnable: `{counts.get('runnable', 0)}`",
+            f"- Blocked: `{counts.get('blocked', 0)}`",
+            "",
+            "## Recommended Actions",
+            "",
+        ]
+        for action in dossier.get("recommended_actions") or []:
+            lines.append(f"- {action}")
+        blockers = dossier.get("blockers") or []
+        if blockers:
+            lines.extend(["", "## Blockers", ""])
+            lines.extend(f"- {item}" for item in blockers)
+        recovery = dossier.get("recovery_actions") or []
+        if recovery:
+            lines.extend(["", "## Recovery Actions", ""])
+            for item in recovery:
+                lines.append(
+                    f"- `{item.get('action')}` for `{item.get('work_order_id') or item.get('task_id')}`: {item.get('reason')}"
+                )
+        skipped = dossier.get("skipped_tasks") or []
+        if skipped:
+            lines.extend(["", "## Skipped Tasks", ""])
+            for item in skipped:
+                lines.append(f"- `{item.get('work_order_id')}`: {item.get('reason')}")
+        memory = dossier.get("memory_summaries") or []
+        if memory:
+            lines.extend(["", "## Research Memory", ""])
+            lines.extend(f"- {item}" for item in memory)
+        evals = dossier.get("eval_regression_summaries") or []
+        if evals:
+            lines.extend(["", "## Eval Regression", ""])
+            lines.extend(f"- {item}" for item in evals)
+        evidence = dossier.get("evidence_chain") or []
+        lines.extend(["", "## Evidence Chain", ""])
+        if not evidence:
+            lines.append("- (none)")
+        for item in evidence:
+            path = item.get("summary_path") or item.get("json_path") or item.get("path") or ""
+            suffix = f" -> `{path}`" if path else ""
+            lines.append(
+                f"- `{item.get('kind')}` task `{item.get('work_order_id')}`: {item.get('summary')}{suffix}"
+            )
+        return "\n".join(lines).rstrip() + "\n"
 
     def format_work_order_queue_markdown(self, queue: Dict[str, Any]) -> str:
         items = queue.get("items") or []

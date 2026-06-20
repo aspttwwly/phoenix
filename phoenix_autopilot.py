@@ -823,6 +823,7 @@ class PhoenixAutopilot:
             "paths": paths,
             "runtime_errors": runtime_errors,
         }
+        self._attach_work_order_queue_dossier(result, queue)
         result["text"] = self.format_work_order_queue_result(result)
         return result
 
@@ -976,6 +977,7 @@ class PhoenixAutopilot:
             "blockers": queue.get("blockers") or [],
             "next_action": queue.get("next_action"),
         }
+        self._attach_work_order_queue_dossier(result, queue)
         result["text"] = self.format_work_order_queue_result(result)
         return result
 
@@ -987,6 +989,36 @@ class PhoenixAutopilot:
 
     def resume_work_order_queue(self, *, max_tasks: Optional[int] = None) -> Dict[str, Any]:
         return self.run_work_order_queue(max_tasks=max_tasks)
+
+    def generate_work_order_queue_dossier(self, queue: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if queue is None:
+            queue = self.patch_plan_store.read_latest_work_order_queue()
+        queue = dict(queue or {})
+        dossier = self.patch_plan_store.build_work_order_queue_dossier(
+            queue,
+            target_version=str(self.autopilot_config.get("target_version") or ""),
+            title=f"Phoenix {self.autopilot_config.get('target_version') or 'work'} queue dossier",
+        )
+        paths = self.patch_plan_store.write_work_order_queue_dossier(dossier)
+        result = {
+            "schema": "phoenix_work_order_queue_dossier_result_v1",
+            "status": dossier.get("readiness"),
+            "queue": queue,
+            "dossier": dossier,
+            "paths": paths,
+            "blockers": dossier.get("blockers") or [],
+            "next_action": dossier.get("next_action"),
+        }
+        result["text"] = self.format_work_order_queue_dossier_result(result)
+        return result
+
+    def _attach_work_order_queue_dossier(self, result: Dict[str, Any], queue: Dict[str, Any]) -> None:
+        try:
+            dossier_result = self.generate_work_order_queue_dossier(queue)
+            result["dossier"] = dossier_result.get("dossier") or {}
+            result["dossier_paths"] = dossier_result.get("paths") or {}
+        except Exception as exc:
+            result["dossier_error"] = str(exc)
 
     def _update_work_order_queue_task(self, *, action: str, task_id: str = "", reason: str = "") -> Dict[str, Any]:
         queue = self.patch_plan_store.read_latest_work_order_queue()
@@ -1046,6 +1078,7 @@ class PhoenixAutopilot:
             "blockers": queue.get("blockers") or [],
             "next_action": queue.get("next_action"),
         }
+        self._attach_work_order_queue_dossier(result, queue)
         result["text"] = self.format_work_order_queue_result(result)
         return result
 
@@ -1128,6 +1161,8 @@ class PhoenixAutopilot:
     def format_work_order_queue_result(self, result: Dict[str, Any]) -> str:
         queue = result.get("queue") or {}
         paths = result.get("paths") or {}
+        dossier = result.get("dossier") or {}
+        dossier_paths = result.get("dossier_paths") or {}
         lines = [
             "# Phoenix Work Order Queue",
             "",
@@ -1135,16 +1170,30 @@ class PhoenixAutopilot:
             f"Queue: {queue.get('queue_id')}",
             f"Title: {queue.get('title')}",
             f"Executed this run: {result.get('executed', 0)}",
-            "",
-            "Files:",
-            f"- JSON: {paths.get('json_path')}",
-            f"- Markdown: {paths.get('summary_path')}",
-            "",
-            "Next action:",
-            str(queue.get("next_action") or result.get("next_action") or ""),
-            "",
-            "Tasks:",
         ]
+        if dossier:
+            lines.extend(
+                [
+                    f"Readiness: {dossier.get('readiness')}",
+                    f"Completion: {dossier.get('completion_percent')}%",
+                    f"Evidence items: {dossier.get('evidence_count', 0)}",
+                ]
+            )
+        lines.extend(
+            [
+                "",
+                "Files:",
+                f"- JSON: {paths.get('json_path')}",
+                f"- Markdown: {paths.get('summary_path')}",
+                f"- Dossier JSON: {dossier_paths.get('json_path', '')}",
+                f"- Dossier Markdown: {dossier_paths.get('summary_path', '')}",
+                "",
+                "Next action:",
+                str(queue.get("next_action") or result.get("next_action") or ""),
+                "",
+                "Tasks:",
+            ]
+        )
         for item in queue.get("items") or []:
             lines.append(
                 f"- #{item.get('position')} {item.get('status')} "
@@ -1168,6 +1217,44 @@ class PhoenixAutopilot:
         if blockers:
             lines.extend(["", "Queue blockers:"])
             lines.extend(f"- {item}" for item in blockers)
+        if result.get("dossier_error"):
+            lines.extend(["", f"Dossier error: {result.get('dossier_error')}"])
+        return "\n".join(lines).rstrip()
+
+    def format_work_order_queue_dossier_result(self, result: Dict[str, Any]) -> str:
+        dossier = result.get("dossier") or {}
+        paths = result.get("paths") or {}
+        counts = dossier.get("counts") or {}
+        lines = [
+            "# Phoenix Work Order Queue Dossier",
+            "",
+            f"Status: {dossier.get('readiness')}",
+            f"Queue: {dossier.get('queue_id')}",
+            f"Completion: {dossier.get('completion_percent')}%",
+            f"Settled: {dossier.get('settled_percent')}%",
+            f"Evidence items: {dossier.get('evidence_count', 0)}",
+            f"Tasks: total={counts.get('total', 0)} completed={counts.get('completed', 0)} "
+            f"skipped={counts.get('skipped', 0)} runnable={counts.get('runnable', 0)} blocked={counts.get('blocked', 0)}",
+            "",
+            "Files:",
+            f"- JSON: {paths.get('json_path')}",
+            f"- Markdown: {paths.get('summary_path')}",
+            "",
+            "Recommended actions:",
+        ]
+        lines.extend(f"- {item}" for item in dossier.get("recommended_actions") or [])
+        blockers = dossier.get("blockers") or []
+        if blockers:
+            lines.extend(["", "Blockers:"])
+            lines.extend(f"- {item}" for item in blockers)
+        memory = dossier.get("memory_summaries") or []
+        if memory:
+            lines.extend(["", "Research Memory:"])
+            lines.extend(f"- {item}" for item in memory)
+        evals = dossier.get("eval_regression_summaries") or []
+        if evals:
+            lines.extend(["", "Eval regression:"])
+            lines.extend(f"- {item}" for item in evals)
         return "\n".join(lines).rstrip()
 
     def run_patch_repair_loop(
@@ -1541,6 +1628,7 @@ class PhoenixAutopilot:
             "active_stage": stage,
             "query": "",
             "hit_count": 0,
+            "deduped_count": 0,
             "hits": {
                 "failures": [],
                 "eval_cases": [],
@@ -1578,6 +1666,10 @@ class PhoenixAutopilot:
             }
             for output_kind, store_kind in kind_map.items():
                 records = self.research_store.read_records(project_id, store_kind)
+                context["deduped_count"] = int(context.get("deduped_count") or 0) + self._research_duplicate_count(
+                    output_kind,
+                    records,
+                )
                 hits = self._rank_research_memory_records(
                     records,
                     output_kind,
@@ -1631,7 +1723,41 @@ class PhoenixAutopilot:
                 continue
             ranked.append((score, index, record))
         ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        return [self._summarize_research_record(kind, record, score) for score, _index, record in ranked[:limit]]
+        deduped: List[Tuple[float, Dict[str, Any]]] = []
+        seen_fingerprints = set()
+        for score, _index, record in ranked:
+            fingerprint = self._research_record_fingerprint(kind, record)
+            if fingerprint in seen_fingerprints:
+                continue
+            seen_fingerprints.add(fingerprint)
+            deduped.append((score, record))
+            if len(deduped) >= limit:
+                break
+        return [self._summarize_research_record(kind, record, score) for score, record in deduped]
+
+    def _research_duplicate_count(self, kind: str, records: List[Dict[str, Any]]) -> int:
+        seen = set()
+        duplicates = 0
+        for record in records:
+            fingerprint = self._research_record_fingerprint(kind, record)
+            if fingerprint in seen:
+                duplicates += 1
+            seen.add(fingerprint)
+        return duplicates
+
+    def _research_record_fingerprint(self, kind: str, record: Dict[str, Any]) -> str:
+        if kind == "failures":
+            fields = [record.get("task"), record.get("output"), record.get("expected"), record.get("reason")]
+        elif kind == "eval_cases":
+            fields = [record.get("input"), record.get("expected"), record.get("bad_output"), record.get("grading_note")]
+        elif kind == "decisions":
+            fields = [record.get("decision"), record.get("rationale")]
+        elif kind == "hypotheses":
+            fields = [record.get("statement"), record.get("confidence")]
+        else:
+            fields = [record.get("summary"), record.get("source_type"), record.get("source_path"), record.get("content")]
+        text = "\n".join(str(item or "").strip().lower() for item in fields if str(item or "").strip())
+        return re.sub(r"\s+", " ", text)[:2000] or str(record.get("id") or "")
 
     def _memory_tokens(self, text: str) -> List[str]:
         return [
@@ -1725,6 +1851,7 @@ class PhoenixAutopilot:
             "enabled": bool(memory_context.get("enabled")),
             "project_id": memory_context.get("project_id", ""),
             "hit_count": memory_context.get("hit_count", 0),
+            "deduped_count": memory_context.get("deduped_count", 0),
             "hits": {kind: len(items or []) for kind, items in hits.items()},
             "errors": list(memory_context.get("errors") or []),
         }
@@ -1742,6 +1869,7 @@ class PhoenixAutopilot:
             "",
             "Relevant Research Memory:",
             f"- Project: {memory_context.get('project_id') or '(none)'}",
+            f"- Deduped records: {memory_context.get('deduped_count', 0)}",
             "- Use these records as constraints. Avoid repeating bad outputs, respect prior decisions, and satisfy relevant eval expectations.",
         ]
         labels = [

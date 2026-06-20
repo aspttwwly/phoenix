@@ -431,3 +431,22 @@ Acceptance criteria:
 - Queue files stay under ignored local `patch_sessions/`.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v2.7 from candidate to released.
+
+## v2.8 - Autonomy Closure Slice
+
+Goal: merge the autonomy hardening and memory/evidence reliability work into one larger release so Phoenix can self-assess queued work, expose release-relevant evidence, and keep repeated memory records from overwhelming patch prompts.
+
+Core outcomes:
+- Work Order Queue runs, recovery actions, and manual dossier generation produce `phoenix_work_order_queue_dossier_v1` JSON/Markdown evidence.
+- Queue dossiers summarize readiness, completion percentage, settled percentage, status counts, blockers, recovery recommendations, skipped tasks, memory summaries, eval-regression summaries, and flattened evidence links.
+- GUI exposes a `Generate Queue Dossier` action and Action Queue shows readiness/completion/evidence details for the latest queue.
+- Patch Loop Research Memory lookup deduplicates repeated failure/eval/decision/hypothesis/evidence records before prompt injection.
+- Memory-context summaries expose deduped record counts for later reliability review.
+
+Acceptance criteria:
+- A queue with completed and blocked tasks produces a blocked dossier with the correct completion percentage and recovery recommendation.
+- A queue run automatically writes dossier files next to queue evidence.
+- Duplicate Research Memory records appear only once in Patch Loop memory prompts.
+- Queue dossier generation does not apply patches or bypass manifest, approval, Semantic Gate, controlled apply, verification, or release preflight.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.8 from candidate to released.

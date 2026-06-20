@@ -1219,6 +1219,7 @@ class CommitteeApp(tk.Tk):
         ttk.Button(right, text="Resume Work Order Queue", command=self._resume_work_order_queue).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Retry Blocked Queue Task", command=self._retry_work_order_queue_task).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Skip Blocked Queue Task", command=self._skip_work_order_queue_task).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Generate Queue Dossier", command=self._generate_work_order_queue_dossier).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Run Patch/Repair Loop", command=self._run_autopilot_patch_loop).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Start Loop", command=lambda: self._run_autopilot_loop(resume=False)).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Stop Loop", command=self._stop_autopilot_loop).pack(fill=tk.X, pady=(8, 0))
@@ -2233,10 +2234,18 @@ class CommitteeApp(tk.Tk):
             queue = {}
         if queue:
             queue_status = str(queue.get("status") or "unknown")
+            dossier = self._patch_plan_store().build_work_order_queue_dossier(
+                queue,
+                target_version=str(self.autopilot_target_version_var.get() or ""),
+                title="Phoenix queue action summary",
+            )
             if queue_status not in {"completed", "empty"}:
                 detail_lines = [
                     f"Queue: {queue.get('queue_id')}",
                     f"Status: {queue_status}",
+                    f"Readiness: {dossier.get('readiness')}",
+                    f"Completion: {dossier.get('completion_percent')}%",
+                    f"Evidence items: {dossier.get('evidence_count', 0)}",
                     f"Next action: {queue.get('next_action') or '(none)'}",
                     "",
                     "Tasks:",
@@ -2254,6 +2263,10 @@ class CommitteeApp(tk.Tk):
                         detail_lines.append(f"  memory: {task.get('memory_summary')}")
                     if task.get("eval_regression_summary"):
                         detail_lines.append(f"  eval: {task.get('eval_regression_summary')}")
+                actions = dossier.get("recommended_actions") or []
+                if actions:
+                    detail_lines.extend(["", "Recommended actions:"])
+                    detail_lines.extend(f"- {item}" for item in actions)
                 self.action_items.append(
                     {
                         "title": f"Work Order Queue is {queue_status}",
@@ -3250,6 +3263,25 @@ class CommitteeApp(tk.Tk):
         )
         self._run_background(
             "Work Order queue skip",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_work_order_queue,
+        )
+
+    def _generate_work_order_queue_dossier(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().generate_work_order_queue_dossier()
+
+        self._replace_text(
+            self.autopilot_status_text,
+            "Generating Work Order Queue dossier...\n\n"
+            "Phoenix will summarize completion, blockers, recovery actions, Research Memory, eval regression, and evidence links.",
+        )
+        self._run_background(
+            "Work Order queue dossier",
             work,
             target_text=self.autopilot_status_text,
             on_finish=self._after_work_order_queue,
