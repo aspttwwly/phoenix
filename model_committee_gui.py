@@ -1025,6 +1025,7 @@ class CommitteeApp(tk.Tk):
         ttk.Button(right, text="Set DeepSeek Runtime Key", command=self._set_deepseek_runtime_key).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Test DeepSeek Gate", command=self._test_deepseek_gate).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Release Preflight", command=self._preview_release_preflight).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Commit Candidate", command=self._commit_release_candidate).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Run Release Gate", command=self._run_release_gate, style="Accent.TButton").pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Preview Git Checkpoint", command=self._preview_autopilot_checkpoint).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Save Autopilot Settings", command=self._save_autopilot_settings).pack(fill=tk.X, pady=(8, 0))
@@ -2512,6 +2513,77 @@ class CommitteeApp(tk.Tk):
             messagebox.showerror("Release preflight failed", str(exc))
             return
         self._replace_text(self.autopilot_status_text, format_release_preflight(result))
+
+    def _commit_release_candidate(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        version = self.autopilot_target_var.get().strip() or str(self.autopilot_config.get("target_version") or "")
+        if not version.startswith("v"):
+            messagebox.showerror("Invalid target version", "Target version must look like v1.5.")
+            return
+        root = Path(__file__).resolve().parent
+        script = root / "candidate_commit.py"
+        if not script.exists():
+            messagebox.showerror("Candidate commit missing", f"Candidate commit runner was not found:\n{script}")
+            return
+
+        def work() -> Dict[str, Any]:
+            completed = subprocess.run(
+                [sys.executable, str(script), version],
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                timeout=1800,
+                check=False,
+            )
+            return {
+                "text": self._format_candidate_commit_result(version, completed),
+                "returncode": completed.returncode,
+                "stdout": completed.stdout,
+                "stderr": completed.stderr,
+                "version": version,
+            }
+
+        self._replace_text(
+            self.autopilot_status_text,
+            f"Candidate commit for {version} is running...\n\n"
+            "Phoenix will run local verification and commit only release-relevant candidate files.",
+        )
+        self._run_background(
+            "Candidate commit",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_candidate_commit,
+        )
+
+    def _format_candidate_commit_result(self, version: str, completed: subprocess.CompletedProcess[str]) -> str:
+        lines = [
+            "# Phoenix Candidate Commit",
+            "",
+            f"Version: {version}",
+            f"Command: {sys.executable} candidate_commit.py {version}",
+            f"Return code: {completed.returncode}",
+            "",
+            "STDOUT:",
+            completed.stdout.strip() or "(empty)",
+        ]
+        if completed.stderr.strip():
+            lines.extend(["", "STDERR:", completed.stderr.strip()])
+        if completed.returncode == 0:
+            lines.extend(["", "Result: candidate implementation committed. Run Release Preflight next."])
+        else:
+            lines.extend(["", "Result: candidate commit failed or was blocked. Resolve the listed blockers."])
+        return "\n".join(lines).rstrip()
+
+    def _after_candidate_commit(self, result: Any) -> None:
+        self._refresh_report_index()
+        self._update_dashboard_state()
+        self._refresh_action_queue()
+        self._refresh_stage_plan_ui()
+        if isinstance(result, dict):
+            version = str(result.get("version") or "")
+            if result.get("returncode") == 0 and version:
+                self._log(f"Candidate commit completed for {version}.")
 
     def _run_release_gate(self) -> None:
         if not self._save_autopilot_settings():

@@ -187,3 +187,22 @@ Acceptance criteria:
 - `committee_config.json` remains ignored as local-only state.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v1.4 from candidate to released.
+
+## v1.5 - Candidate Commit Automation Layer
+
+Goal: make Phoenix able to commit release candidates through a reusable local workflow before DeepSeek release gates run.
+
+Core outcomes:
+- Candidate commits are handled by a generic `candidate_commit.py <version>` runner.
+- Candidate commit runs local compile and unittest verification before staging files.
+- Only release-relevant dirty files are staged; local-only config and runtime evidence stay out of git.
+- Autopilot UI includes a `Commit Candidate` button.
+- Version-specific candidate BAT files become thin wrappers around the generic runner.
+
+Acceptance criteria:
+- Phoenix can commit a candidate implementation without a version-specific hardcoded file list.
+- Dirty `committee_config.json` remains uncommitted during candidate commit.
+- Candidate commit blocks when draft docs are missing, the target tag exists, verification fails, or no candidate files are dirty.
+- After candidate commit, Release Preflight can become READY for the same version.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v1.5 from candidate to released.
