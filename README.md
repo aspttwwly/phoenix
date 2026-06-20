@@ -36,7 +36,7 @@ For v1.2 and later release candidates, use the generic release runner:
 python release_gate.py v1.2
 ```
 
-or double-click the version-specific BAT when one exists, such as `run_v1_2_release_gate.bat`.
+You can also run this from the Phoenix GUI: open `Autopilot`, set `Target version`, then click `Run Release Gate`. Version-specific BAT files remain available as a fallback, such as `run_v1_2_release_gate.bat`.
 
 ## What Phoenix Does
 

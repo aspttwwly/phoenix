@@ -5,6 +5,8 @@ import json
 import math
 import os
 import re
+import subprocess
+import sys
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -1019,6 +1021,7 @@ class CommitteeApp(tk.Tk):
         ttk.Button(right, text="Resume Loop", command=lambda: self._run_autopilot_loop(resume=True)).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Set DeepSeek Runtime Key", command=self._set_deepseek_runtime_key).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Test DeepSeek Gate", command=self._test_deepseek_gate).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Run Release Gate", command=self._run_release_gate, style="Accent.TButton").pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Preview Git Checkpoint", command=self._preview_autopilot_checkpoint).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Save Autopilot Settings", command=self._save_autopilot_settings).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Reload Autopilot Settings", command=self._load_autopilot_fields).pack(fill=tk.X, pady=(8, 0))
@@ -2487,6 +2490,77 @@ class CommitteeApp(tk.Tk):
         if preview.get("error"):
             lines.extend(["", f"Error: {preview.get('error')}"])
         return "\n".join(lines).rstrip()
+
+    def _run_release_gate(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        version = self.autopilot_target_var.get().strip() or str(self.autopilot_config.get("target_version") or "")
+        if not version.startswith("v"):
+            messagebox.showerror("Invalid target version", "Target version must look like v1.2 or v1.3.")
+            return
+        root = Path(__file__).resolve().parent
+        script = root / "release_gate.py"
+        if not script.exists():
+            messagebox.showerror("Release gate missing", f"Release gate runner was not found:\n{script}")
+            return
+
+        def work() -> Dict[str, Any]:
+            completed = subprocess.run(
+                [sys.executable, str(script), version],
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                timeout=1800,
+                check=False,
+            )
+            return {
+                "text": self._format_release_gate_result(version, completed),
+                "returncode": completed.returncode,
+                "stdout": completed.stdout,
+                "stderr": completed.stderr,
+                "version": version,
+            }
+
+        self._replace_text(
+            self.autopilot_status_text,
+            f"Release gate for {version} is running...\n\n"
+            "This makes a live DeepSeek call. If it passes, Phoenix will promote release docs, commit, and tag the version.",
+        )
+        self._run_background(
+            "Release gate",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_release_gate,
+        )
+
+    def _format_release_gate_result(self, version: str, completed: subprocess.CompletedProcess[str]) -> str:
+        lines = [
+            "# Phoenix Release Gate",
+            "",
+            f"Version: {version}",
+            f"Command: {sys.executable} release_gate.py {version}",
+            f"Return code: {completed.returncode}",
+            "",
+            "STDOUT:",
+            completed.stdout.strip() or "(empty)",
+        ]
+        if completed.stderr.strip():
+            lines.extend(["", "STDERR:", completed.stderr.strip()])
+        if completed.returncode == 0:
+            lines.extend(["", "Result: release gate passed. Commit and tag should now exist."])
+        else:
+            lines.extend(["", "Result: release gate failed. No official release tag should have been created by this run."])
+        return "\n".join(lines).rstrip()
+
+    def _after_release_gate(self, result: Any) -> None:
+        self._refresh_report_index()
+        self._update_dashboard_state()
+        self._refresh_action_queue()
+        self._refresh_stage_plan_ui()
+        if isinstance(result, dict):
+            version = str(result.get("version") or "")
+            if result.get("returncode") == 0 and version:
+                self._log(f"Release gate passed for {version}.")
 
     def _autopilot_runner(self) -> PhoenixAutopilot:
         self._with_runtime_keys()
