@@ -86,6 +86,116 @@ except ImportError:  # pragma: no cover - supports running this file directly.
     from phoenix_stage_plan import PhoenixStagePlanStore
 
 
+def semantic_gate_summary_from_patch_loop(result: Dict[str, Any]) -> Dict[str, Any]:
+    summary: Dict[str, Any] = {
+        "status": "not_evaluated",
+        "loop_id": "",
+        "iteration": "",
+        "session_id": "",
+        "required": bool(result.get("semantic_review_required", True)) if isinstance(result, dict) else True,
+        "ok": None,
+        "verdict": "NO REVIEW",
+        "reason": "No Autopilot patch-loop semantic review has run yet.",
+        "models": [],
+        "dry_run": False,
+        "apply_blocked": None,
+        "apply_blocked_text": "Not evaluated",
+        "evidence_files": [],
+    }
+    if not isinstance(result, dict):
+        return summary
+
+    summary["loop_id"] = str(result.get("loop_id") or "")
+    summary["status"] = str(result.get("status") or summary["status"])
+    summary["required"] = bool(result.get("semantic_review_required", summary["required"]))
+    iterations = [item for item in result.get("iterations") or [] if isinstance(item, dict)]
+    latest: Dict[str, Any] = {}
+    for item in reversed(iterations):
+        if item.get("semantic_review"):
+            latest = item
+            break
+    if not latest:
+        if iterations:
+            last = iterations[-1]
+            summary["iteration"] = str(last.get("iteration") or "")
+            summary["session_id"] = str(last.get("session_id") or "")
+        next_action = str(result.get("next_action") or "").strip()
+        if next_action:
+            summary["reason"] = next_action
+        return summary
+
+    semantic = latest.get("semantic_review") or {}
+    artifacts = (latest.get("artifacts") or {}).get("semantic_review") or {}
+    summary["iteration"] = str(latest.get("iteration") or "")
+    summary["session_id"] = str(latest.get("session_id") or "")
+    summary["required"] = bool(semantic.get("required", summary["required"]))
+    summary["ok"] = bool(semantic.get("ok"))
+    summary["verdict"] = str(semantic.get("verdict") or "NO_VERDICT").strip().upper()
+    summary["reason"] = str(semantic.get("reason") or semantic.get("error") or "(none)").strip()
+    summary["models"] = [str(item) for item in semantic.get("models") or [] if str(item).strip()]
+    summary["dry_run"] = bool(semantic.get("dry_run"))
+
+    apply_blocked = semantic.get("apply_blocked")
+    if apply_blocked is None:
+        apply_blocked = bool(summary["required"] and not semantic.get("ok"))
+    if str(latest.get("status") or "") == "semantic_review_blocked":
+        apply_blocked = True
+    summary["apply_blocked"] = bool(apply_blocked)
+    summary["apply_blocked_text"] = "Yes" if apply_blocked else "No"
+
+    evidence_files: List[Dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add_evidence(label: str, value: Any) -> None:
+        path = str(value or "").strip()
+        if not path or path in seen:
+            return
+        seen.add(path)
+        evidence_files.append({"label": label, "path": path})
+
+    embedded = semantic.get("evidence_files") or {}
+    if isinstance(embedded, dict):
+        for key, value in embedded.items():
+            add_evidence(str(key), value)
+    elif isinstance(embedded, list):
+        for idx, value in enumerate(embedded, start=1):
+            add_evidence(f"evidence_{idx}", value)
+    if isinstance(artifacts, dict):
+        for key, value in artifacts.items():
+            add_evidence(str(key), value)
+    add_evidence("report_path", semantic.get("report_path"))
+    summary["evidence_files"] = evidence_files
+    return summary
+
+
+def format_semantic_gate_summary(summary: Dict[str, Any]) -> str:
+    models = ", ".join(summary.get("models") or []) or "none"
+    evidence = summary.get("evidence_files") or []
+    lines = [
+        "# Semantic Gate",
+        "",
+        f"Loop: {summary.get('loop_id') or '(none)'}",
+        f"Iteration: {summary.get('iteration') or '(none)'}",
+        f"Session: {summary.get('session_id') or '(none)'}",
+        f"Verdict: {summary.get('verdict')}",
+        f"Required: {summary.get('required')}",
+        f"Review OK: {summary.get('ok') if summary.get('ok') is not None else 'not evaluated'}",
+        f"Dry run: {summary.get('dry_run')}",
+        f"Apply blocked by gate: {summary.get('apply_blocked_text')}",
+        f"Models: {models}",
+        "",
+        "Reason:",
+        str(summary.get("reason") or "(none)"),
+        "",
+        "Evidence files:",
+    ]
+    if evidence:
+        lines.extend(f"- {item.get('label')}: {item.get('path')}" for item in evidence)
+    else:
+        lines.append("- (none)")
+    return "\n".join(lines).rstrip()
+
+
 class CommitteeApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
@@ -967,7 +1077,7 @@ class CommitteeApp(tk.Tk):
             style="Muted.TLabel",
             wraplength=760,
         ).pack(anchor=tk.W, pady=(2, 8))
-        self.stage_plan_status_text = tk.Text(left, height=13, wrap=tk.WORD)
+        self.stage_plan_status_text = tk.Text(left, height=9, wrap=tk.WORD)
         self.stage_plan_status_text.pack(fill=tk.X, pady=(0, 14))
         self._style_text(self.stage_plan_status_text)
 
@@ -995,6 +1105,9 @@ class CommitteeApp(tk.Tk):
         self.autopilot_patch_loop_require_approval_var = tk.BooleanVar()
         self.autopilot_patch_loop_semantic_review_var = tk.BooleanVar()
         self.autopilot_patch_loop_verify_var = tk.StringVar()
+        self.autopilot_semantic_gate_verdict_var = tk.StringVar(value="NO REVIEW")
+        self.autopilot_semantic_gate_apply_var = tk.StringVar(value="Apply blocked: Not evaluated")
+        self.autopilot_semantic_gate_meta_var = tk.StringVar(value="Loop: none | Models: none")
 
         grid = ttk.Frame(left, style="Panel.TFrame")
         grid.pack(fill=tk.X, pady=(0, 12))
@@ -1031,8 +1144,59 @@ class CommitteeApp(tk.Tk):
         ttk.Checkbutton(patch_checks, text="Require patch approval", variable=self.autopilot_patch_loop_require_approval_var).pack(side=tk.LEFT, padx=(0, 16))
         ttk.Checkbutton(patch_checks, text="Require semantic review", variable=self.autopilot_patch_loop_semantic_review_var).pack(side=tk.LEFT)
 
+        semantic_panel = tk.Frame(
+            left,
+            bg=self.colors["panel_2"],
+            highlightthickness=1,
+            highlightbackground=self.colors["line"],
+        )
+        semantic_panel.pack(fill=tk.X, pady=(0, 12))
+        semantic_header = tk.Frame(semantic_panel, bg=self.colors["panel_2"])
+        semantic_header.pack(fill=tk.X, padx=12, pady=(10, 4))
+        tk.Label(
+            semantic_header,
+            text="Semantic Gate",
+            bg=self.colors["panel_2"],
+            fg=self.colors["text"],
+            font=("Segoe UI Semibold", 12),
+        ).pack(side=tk.LEFT)
+        ttk.Button(semantic_header, text="Open Evidence", command=self._open_latest_semantic_gate_evidence).pack(side=tk.RIGHT)
+
+        semantic_metrics = tk.Frame(semantic_panel, bg=self.colors["panel_2"])
+        semantic_metrics.pack(fill=tk.X, padx=12, pady=(0, 6))
+        self.autopilot_semantic_gate_verdict_label = tk.Label(
+            semantic_metrics,
+            textvariable=self.autopilot_semantic_gate_verdict_var,
+            bg=self.colors["panel_2"],
+            fg=self.colors["muted"],
+            font=("Segoe UI Semibold", 18),
+            width=16,
+            anchor=tk.W,
+        )
+        self.autopilot_semantic_gate_verdict_label.pack(side=tk.LEFT)
+        self.autopilot_semantic_gate_apply_label = tk.Label(
+            semantic_metrics,
+            textvariable=self.autopilot_semantic_gate_apply_var,
+            bg=self.colors["panel_2"],
+            fg=self.colors["muted"],
+            font=("Segoe UI Semibold", 10),
+            anchor=tk.W,
+        )
+        self.autopilot_semantic_gate_apply_label.pack(side=tk.LEFT, padx=(10, 0))
+        tk.Label(
+            semantic_panel,
+            textvariable=self.autopilot_semantic_gate_meta_var,
+            bg=self.colors["panel_2"],
+            fg=self.colors["muted"],
+            anchor=tk.W,
+            justify=tk.LEFT,
+        ).pack(fill=tk.X, padx=12, pady=(0, 6))
+        self.autopilot_semantic_gate_text = tk.Text(semantic_panel, height=6, wrap=tk.WORD)
+        self.autopilot_semantic_gate_text.pack(fill=tk.X, padx=12, pady=(0, 12))
+        self._style_text(self.autopilot_semantic_gate_text)
+
         ttk.Label(left, text="Autopilot Status").pack(anchor=tk.W)
-        self.autopilot_status_text = tk.Text(left, height=22, wrap=tk.WORD)
+        self.autopilot_status_text = tk.Text(left, height=14, wrap=tk.WORD)
         self.autopilot_status_text.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
         self._style_text(self.autopilot_status_text)
 
@@ -1062,6 +1226,7 @@ class CommitteeApp(tk.Tk):
         self.autopilot_record_var = tk.StringVar(value=f"Config: {self.autopilot_config_path}")
         ttk.Label(right, textvariable=self.autopilot_record_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(14, 0))
         self._load_autopilot_fields()
+        self._refresh_semantic_gate_panel()
         self._replace_text(
             self.autopilot_status_text,
             "Ready.\n\nAutopilot will run one controlled cycle and write records under docs/autopilot, docs/verification, and docs/committee_reviews.",
@@ -2465,11 +2630,90 @@ class CommitteeApp(tk.Tk):
         if hasattr(self, "autopilot_status_text"):
             stamp = _dt.datetime.now().strftime("%H:%M:%S")
             self._replace_text(self.autopilot_status_text, f"Autopilot settings reloaded at {stamp}.")
+        if hasattr(self, "autopilot_semantic_gate_text"):
+            self._refresh_semantic_gate_panel()
 
     def _autopilot_selected_models(self) -> List[str]:
         if not hasattr(self, "autopilot_models_list"):
             return []
         return [self.autopilot_models_list.get(idx) for idx in self.autopilot_models_list.curselection()]
+
+    def _latest_patch_loop_result(self) -> Dict[str, Any]:
+        path = Path(__file__).resolve().parent / "patch_sessions" / "autopilot_loops" / "latest.json"
+        if not path.exists():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        except Exception as exc:
+            return {
+                "schema": "phoenix_autopilot_patch_loop_v1",
+                "status": "unreadable",
+                "next_action": f"Latest patch-loop record could not be read: {exc}",
+                "iterations": [],
+            }
+        return data if isinstance(data, dict) else {}
+
+    def _refresh_semantic_gate_panel(self, result: Optional[Dict[str, Any]] = None) -> None:
+        if not hasattr(self, "autopilot_semantic_gate_text"):
+            return
+        loop_result: Dict[str, Any]
+        if isinstance(result, dict) and result.get("schema") == "phoenix_autopilot_patch_loop_v1":
+            loop_result = result
+        else:
+            loop_result = self._latest_patch_loop_result()
+        summary = semantic_gate_summary_from_patch_loop(loop_result)
+        self.autopilot_semantic_gate_summary = summary
+
+        verdict = str(summary.get("verdict") or "NO REVIEW")
+        apply_text = str(summary.get("apply_blocked_text") or "Not evaluated")
+        models = ", ".join(summary.get("models") or []) or "none"
+        loop_id = str(summary.get("loop_id") or "none")
+        iteration = str(summary.get("iteration") or "none")
+
+        self.autopilot_semantic_gate_verdict_var.set(verdict)
+        self.autopilot_semantic_gate_apply_var.set(f"Apply blocked: {apply_text}")
+        self.autopilot_semantic_gate_meta_var.set(f"Loop: {loop_id} | Iteration: {iteration} | Models: {models}")
+        self._replace_text(self.autopilot_semantic_gate_text, format_semantic_gate_summary(summary))
+
+        verdict_color = self.colors["muted"]
+        apply_color = self.colors["muted"]
+        if summary.get("apply_blocked") is True:
+            verdict_color = self.colors["danger"]
+            apply_color = self.colors["danger"]
+        elif verdict == "APPROVE" and summary.get("apply_blocked") is False:
+            verdict_color = self.colors["ok"]
+            apply_color = self.colors["ok"]
+        elif verdict in {"BLOCK", "NEEDS_CHANGES", "NO_VERDICT"}:
+            verdict_color = self.colors["warn"]
+            apply_color = self.colors["warn"]
+        self.autopilot_semantic_gate_verdict_label.configure(fg=verdict_color)
+        self.autopilot_semantic_gate_apply_label.configure(fg=apply_color)
+
+    def _open_latest_semantic_gate_evidence(self) -> None:
+        if not hasattr(self, "autopilot_semantic_gate_summary"):
+            self._refresh_semantic_gate_panel()
+        summary = getattr(self, "autopilot_semantic_gate_summary", {})
+        evidence = summary.get("evidence_files") or []
+        preferred = ""
+        for item in evidence:
+            if item.get("label") == "summary_path":
+                preferred = str(item.get("path") or "")
+                break
+        if not preferred and evidence:
+            preferred = str(evidence[0].get("path") or "")
+        if not preferred:
+            if hasattr(self, "autopilot_status_text"):
+                self._replace_text(self.autopilot_status_text, format_semantic_gate_summary(summary))
+            return
+        path = Path(preferred)
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            messagebox.showerror("Open semantic evidence failed", str(exc))
+            return
+        if hasattr(self, "autopilot_status_text"):
+            self._replace_text(self.autopilot_status_text, f"Semantic Gate evidence: {path}\n\n{text}")
+        self._log(f"Loaded Semantic Gate evidence: {path}")
 
     def _save_autopilot_settings(self) -> bool:
         try:
@@ -2870,6 +3114,15 @@ class CommitteeApp(tk.Tk):
                 "Phoenix will use the latest Patch Work Order, generate a diff, write review evidence, and only apply "
                 "if the saved controls explicitly allow it.",
             )
+        self._refresh_semantic_gate_panel(
+            {
+                "schema": "phoenix_autopilot_patch_loop_v1",
+                "status": "running",
+                "semantic_review_required": bool(self.autopilot_patch_loop_semantic_review_var.get()),
+                "next_action": "Patch/repair loop is running. Semantic Gate will update after the second-model review completes.",
+                "iterations": [],
+            }
+        )
 
         def work() -> Dict[str, Any]:
             return self._autopilot_runner().run_patch_repair_loop()
@@ -2945,6 +3198,7 @@ class CommitteeApp(tk.Tk):
 
     def _after_autopilot_cycle(self, result: Any) -> None:
         if isinstance(result, dict):
+            self._refresh_semantic_gate_panel(result)
             records = result.get("records") or {}
             if not records and result.get("cycles"):
                 cycles = result.get("cycles") or []

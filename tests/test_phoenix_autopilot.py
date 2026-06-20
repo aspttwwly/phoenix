@@ -467,6 +467,8 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertEqual(result["status"], "blocked")
         iteration = result["iterations"][0]
         self.assertEqual(iteration["status"], "repair_work_order_created")
+        self.assertFalse(iteration["semantic_review"]["apply_blocked"])
+        self.assertEqual(iteration["semantic_review"]["verdict"], "APPROVE")
         self.assertFalse(iteration["verify_result"]["ok"])
         self.assertTrue(failure_exists)
         self.assertEqual(latest["source"], "verification_failure_repair")
@@ -515,6 +517,10 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertEqual(result["status"], "semantic_review_blocked")
         iteration = result["iterations"][0]
         self.assertEqual(iteration["status"], "semantic_review_blocked")
+        self.assertTrue(iteration["semantic_review"]["apply_blocked"])
+        self.assertIn("evidence_files", iteration["semantic_review"])
+        self.assertEqual(iteration["semantic_review"]["reason"], "Semantic risk was found.")
+        self.assertEqual(iteration["semantic_review"]["models"], ["semantic_test_model"])
         self.assertEqual(target_text, "print('old')\n")
         self.assertNotIn("apply_result", iteration)
         self.assertTrue(review_exists)

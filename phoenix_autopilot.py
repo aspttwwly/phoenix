@@ -943,6 +943,8 @@ class PhoenixAutopilot:
                     diff_text=diff_text,
                     manifest=manifest,
                 )
+            semantic_apply_blocked = bool(semantic_review_required and not semantic_gate.get("ok"))
+            semantic_gate["apply_blocked"] = semantic_apply_blocked
             semantic_files = self._write_patch_semantic_review(session_id, semantic_gate)
             iteration["semantic_review"] = {
                 "required": semantic_review_required,
@@ -951,9 +953,12 @@ class PhoenixAutopilot:
                 "reason": semantic_gate.get("reason") or semantic_gate.get("error") or "",
                 "models": semantic_gate.get("models") or [],
                 "dry_run": bool(semantic_gate.get("dry_run")),
+                "report_path": semantic_gate.get("report_path", ""),
+                "apply_blocked": semantic_apply_blocked,
+                "evidence_files": semantic_files,
             }
             iteration["artifacts"]["semantic_review"] = semantic_files
-            if semantic_review_required and not semantic_gate.get("ok"):
+            if semantic_apply_blocked:
                 message = (
                     "Semantic review gate blocked apply: "
                     f"{semantic_gate.get('verdict') or 'NO_VERDICT'} - "
@@ -1100,8 +1105,19 @@ class PhoenixAutopilot:
             if semantic:
                 lines.append(
                     f"  semantic review: ok={semantic.get('ok')} verdict={semantic.get('verdict')} "
+                    f"apply_blocked={semantic.get('apply_blocked')} "
                     f"models={', '.join(semantic.get('models') or []) or 'none'}"
                 )
+                reason = str(semantic.get("reason") or "").strip()
+                if reason:
+                    lines.append(f"  semantic reason: {reason[:500]}")
+                evidence = semantic.get("evidence_files") or (item.get("artifacts") or {}).get("semantic_review") or {}
+                if evidence:
+                    lines.append("  semantic evidence:")
+                    if isinstance(evidence, dict):
+                        lines.extend(f"    - {key}: {value}" for key, value in evidence.items())
+                    else:
+                        lines.append(f"    - {evidence}")
             for blocker in item.get("blockers") or []:
                 lines.append(f"  blocker: {blocker}")
         return "\n".join(lines).rstrip()
@@ -1409,6 +1425,7 @@ class PhoenixAutopilot:
             f"- Verdict: `{review.get('verdict')}`",
             f"- OK: `{review.get('ok')}`",
             f"- Dry run: `{review.get('dry_run')}`",
+            f"- Apply blocked by gate: `{review.get('apply_blocked', False)}`",
             f"- Models: `{', '.join(review.get('models') or [])}`",
             f"- Report: `{review.get('report_path', '')}`",
             "",

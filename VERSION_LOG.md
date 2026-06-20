@@ -23,6 +23,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v1.9 | Released | 2026-06-20 | `v1.9` | Verification Failure Repair Loop Layer: failed verification creates a failure sample, repair Work Order, and model-ready repair diff request. | `docs/verification/v1.9.md` | `docs/committee_reviews/v1.9-final.md` |
 | v2.0 | Released | 2026-06-20 | `v2.0` | Autopilot Patch/Repair Loop Slice: bounded loop for diff proposal, manifest/pipeline evidence, approval stop, controlled apply/verify, and repair Work Order generation. | `docs/verification/v2.0.md` | `docs/committee_reviews/v2.0-final.md` |
 | v2.1 | Released | 2026-06-20 | `v2.1` | Semantic Review Gate Slice: Autopilot controlled apply now requires a second-model semantic APPROVE verdict before writing files. | `docs/verification/v2.1.md` | `docs/committee_reviews/v2.1-final.md` |
+| v2.2 | Candidate | 2026-06-20 | `(pending)` | Semantic Gate Visualization Slice: GUI surfaces second-model verdict, reason, models, evidence files, and apply-block status for Autopilot patch loops. | `docs/verification/v2.2-draft.md` | `docs/committee_reviews/v2.2-draft.md` |
 
 ## Current Working Notes
 
@@ -52,3 +53,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.0 released after live DeepSeek gate `autopilot_20260620_223236`.
 - v2.1 candidate adds an apply-time semantic review gate that blocks controlled apply unless a second model returns an explicit APPROVE verdict.
 - v2.1 released after live DeepSeek gate `autopilot_20260620_225936`.
+- v2.2 candidate makes Semantic Gate evidence visible in the Autopilot GUI without relaxing the apply gate.

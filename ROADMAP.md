@@ -281,3 +281,57 @@ Acceptance criteria:
 - Generate Repair Diff refuses to run if the latest work order is not a verification repair work order.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v1.9 from candidate to released.
+
+## v2.0 - Autopilot Patch/Repair Loop Slice
+
+Goal: let Autopilot run a bounded patch proposal, manifest, apply, verify, and repair loop while preserving explicit safety stops.
+
+Core outcomes:
+- Autopilot can generate or accept a diff from the latest Patch Work Order.
+- Patch-loop sessions write proposal, manifest, pipeline, verification failure, and repair Work Order evidence under ignored local `patch_sessions/`.
+- Default behavior stops before apply unless controlled apply is explicitly enabled and approval rules allow it.
+- Verification failure creates a repair Work Order for the next iteration.
+
+Acceptance criteria:
+- Patch-loop proposal mode writes evidence and leaves files unchanged.
+- Controlled apply can verify a patch when approval settings permit it.
+- Verification failure writes a reusable failure sample and repair Work Order.
+- Runtime patch-loop records remain outside release commits.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.0 from candidate to released.
+
+## v2.1 - Semantic Review Gate Slice
+
+Goal: require a second-model semantic approval before Autopilot controlled apply can write files.
+
+Core outcomes:
+- Autopilot runs a semantic review before controlled apply when configured.
+- Review output is parsed from explicit `VERDICT: APPROVE`, `VERDICT: BLOCK`, or `VERDICT: NEEDS_CHANGES` lines.
+- Missing models, dry-run review, API failure, missing verdict, `BLOCK`, and `NEEDS_CHANGES` block apply when the gate is required.
+- Semantic review evidence is persisted in each patch session.
+
+Acceptance criteria:
+- A blocking semantic verdict prevents file writes.
+- An approving live verdict allows the existing controlled apply and verify path to continue.
+- Patch-loop records show semantic review status, verdict, models, and blockers.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.1 from candidate to released.
+
+## v2.2 - Semantic Gate Visualization Slice
+
+Goal: make the second-model Semantic Gate visible in the Autopilot GUI so users can inspect why a patch was allowed or blocked.
+
+Core outcomes:
+- Autopilot includes an always-visible Semantic Gate panel beside patch-loop controls.
+- The panel shows the latest verdict, rationale, review model aliases, evidence files, loop/session identifiers, and whether the gate blocked apply.
+- The panel refreshes after an Autopilot patch loop and can restore the latest ignored local patch-loop record on reload.
+- Patch-loop records include machine-readable `apply_blocked`, `report_path`, and evidence file mappings for semantic reviews.
+- Opening Semantic Gate evidence loads the persisted Markdown/JSON review into the Autopilot status area.
+
+Acceptance criteria:
+- A blocking semantic review is shown as apply-blocking in the GUI.
+- An approving semantic review is shown as non-blocking.
+- Waiting-for-approval loops show the Semantic Gate as not evaluated rather than silently blank.
+- Evidence file paths are visible without committing `runs/` or `patch_sessions/`.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.2 from candidate to released.
