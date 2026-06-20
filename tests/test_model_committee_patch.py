@@ -326,6 +326,30 @@ deleted file mode 100644
         self.assertTrue(Path(paths["summary_path"]).exists())
         self.assertIn("Patch Pipeline", Path(paths["summary_path"]).read_text(encoding="utf-8"))
 
+    def test_verification_failure_sample_written_to_session(self) -> None:
+        session_id = self.workflow.start_session("repair failed verify", selected_paths=["broken.py"])
+        verify_result = {
+            "ok": False,
+            "command": "python -m py_compile <touched .py files>",
+            "stdout": "",
+            "stderr": "SyntaxError: invalid syntax",
+        }
+        sample = self.workflow.build_verification_failure_sample(
+            verify_result,
+            touched_files=["broken.py"],
+            requirement="Fix broken syntax.",
+            work_order={"work_order_id": "wo-verify"},
+        )
+
+        paths = self.workflow.write_verification_failure_sample(session_id, sample)
+
+        self.assertTrue(Path(paths["failure_path"]).exists())
+        self.assertTrue(Path(paths["summary_path"]).exists())
+        written = Path(paths["failure_path"]).read_text(encoding="utf-8")
+        self.assertIn("phoenix_verification_failure_v1", written)
+        self.assertIn("SyntaxError", written)
+        self.assertIn("failure_files", written)
+
 
 if __name__ == "__main__":
     unittest.main()

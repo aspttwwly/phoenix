@@ -578,6 +578,92 @@ class ControlledPatchWorkflow:
         self.record_event(session_id, "patch_pipeline_written", payload)
         return payload
 
+    def build_verification_failure_sample(
+        self,
+        verify_result: Dict[str, Any],
+        *,
+        touched_files: Optional[Iterable[str | Path]] = None,
+        requirement: str = "",
+        work_order: Optional[Dict[str, Any]] = None,
+        manifest: Optional[Dict[str, Any]] = None,
+        pipeline: Optional[Dict[str, Any]] = None,
+        apply_result: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        return {
+            "schema": "phoenix_verification_failure_v1",
+            "created_at": _dt.datetime.now().isoformat(timespec="seconds"),
+            "allowed_root": str(self.workspace_root),
+            "requirement": requirement,
+            "work_order": work_order or {},
+            "touched_files": self.normalize_allowed_paths(touched_files or []),
+            "verify_result": verify_result,
+            "manifest": {
+                "risk_level": (manifest or {}).get("risk_level"),
+                "can_apply": (manifest or {}).get("can_apply"),
+                "approved": (manifest or {}).get("approved"),
+                "touched_files": list((manifest or {}).get("touched_files") or []),
+                "manifest_files": (manifest or {}).get("manifest_files") or {},
+            },
+            "pipeline": {
+                "next_action": (pipeline or {}).get("next_action"),
+                "pipeline_files": (pipeline or {}).get("pipeline_files") or {},
+                "stages": list((pipeline or {}).get("stages") or []),
+            },
+            "apply_result": apply_result or {},
+            "repair_instruction": (
+                "Generate a minimal follow-up diff that fixes the verification failure. "
+                "Do not apply changes automatically. Preserve the original work order scope and behavior."
+            ),
+        }
+
+    def format_verification_failure_markdown(self, sample: Dict[str, Any]) -> str:
+        lines = [
+            "# Phoenix Verification Failure Sample",
+            "",
+            f"- Schema: `{sample.get('schema')}`",
+            f"- Created: `{sample.get('created_at')}`",
+            f"- Allowed root: `{sample.get('allowed_root')}`",
+            "",
+            "## Work Order",
+            "",
+        ]
+        work_order = sample.get("work_order") or {}
+        if work_order:
+            lines.extend(
+                [
+                    f"- ID: `{work_order.get('work_order_id', '')}`",
+                    f"- Target: `{work_order.get('target_version', '')}`",
+                    f"- Stage: `{work_order.get('active_stage', '')}`",
+                ]
+            )
+        else:
+            lines.append("- none")
+        lines.extend(["", "## Touched Files", ""])
+        lines.extend([f"- `{path}`" for path in sample.get("touched_files") or []] or ["- none"])
+        lines.extend(["", "## Verification Result", "", "```json"])
+        lines.append(json.dumps(sample.get("verify_result") or {}, ensure_ascii=False, indent=2))
+        lines.append("```")
+        lines.extend(["", "## Repair Instruction", "", str(sample.get("repair_instruction") or "")])
+        return "\n".join(lines).rstrip() + "\n"
+
+    def write_verification_failure_sample(self, session_id: str, sample: Dict[str, Any]) -> Dict[str, str]:
+        if not session_id:
+            raise ValueError("Patch session ID is required.")
+        session_dir = (self.session_root / session_id).resolve()
+        try:
+            session_dir.relative_to(self.session_root.resolve())
+        except ValueError as exc:
+            raise ValueError("Patch session path is outside managed session root.") from exc
+        session_dir.mkdir(parents=True, exist_ok=True)
+        json_path = session_dir / "verification_failure.json"
+        md_path = session_dir / "verification_failure.md"
+        sample["failure_files"] = {"failure_path": str(json_path), "summary_path": str(md_path)}
+        json_path.write_text(json.dumps(sample, ensure_ascii=False, indent=2), encoding="utf-8")
+        md_path.write_text(self.format_verification_failure_markdown(sample), encoding="utf-8")
+        payload = {"failure_path": str(json_path), "summary_path": str(md_path)}
+        self.record_event(session_id, "verification_failure_sample_written", payload)
+        return payload
+
     def create_backup(self, relative_paths: Iterable[str]) -> str:
         stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_dir = self.backup_root / stamp

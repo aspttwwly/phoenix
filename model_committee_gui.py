@@ -925,6 +925,7 @@ class CommitteeApp(tk.Tk):
         ttk.Button(right, text="Generate From Work Order", command=self._patch_generate_from_work_order, style="Accent.TButton").pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Work Order Review Pipeline", command=self._patch_work_order_review_pipeline).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Apply + Verify Approved", command=self._patch_apply_verify_approved).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Generate Repair Diff", command=self._patch_generate_repair_diff).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="1. Plan / Patch Proposal", command=self._patch_generate_proposal).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="2. Check Diff", command=self._patch_check_diff).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="3. Patch Manifest", command=self._patch_write_manifest).pack(fill=tk.X, pady=(8, 0))
@@ -3118,6 +3119,9 @@ class CommitteeApp(tk.Tk):
         self.patch_backup_dir_var.set("")
         self.patch_last_touched_files = []
         self.patch_last_apply_result = {}
+        self.patch_last_verify_result = {}
+        self.patch_last_failure_sample = {}
+        self.patch_last_repair_work_order = {}
         self.patch_allowed_relative_paths = list(inputs.get("editable_paths") or [])
         self.patch_active_work_order = dict(work_order)
         self.patch_active_work_order_inputs = dict(inputs)
@@ -3429,6 +3433,9 @@ class CommitteeApp(tk.Tk):
         self.patch_backup_dir_var.set("")
         self.patch_last_touched_files = []
         self.patch_last_apply_result = {}
+        self.patch_last_verify_result = {}
+        self.patch_last_failure_sample = {}
+        self.patch_last_repair_work_order = {}
         self.patch_allowed_relative_paths = list(relative_files)
         active_work_order = dict(getattr(self, "patch_active_work_order", {}) or {})
         metadata: Dict[str, Any] = {"models": models, "source": "work_order" if active_work_order else "proposal"}
@@ -3770,8 +3777,10 @@ class CommitteeApp(tk.Tk):
                 check_result = workflow.check_patch(diff_text, allowed_paths=allowed or None)
                 touched = list(check_result.touched_files or [])
         result = workflow.verify(touched, self.patch_verify_command_var.get().strip())
+        self.patch_last_verify_result = dict(result)
         self._patch_set_status(json.dumps(result, ensure_ascii=False, indent=2))
         self._patch_record_event("verified", result)
+        pipeline = None
         manifest = getattr(self, "patch_last_manifest", None)
         if isinstance(manifest, dict):
             try:
@@ -3788,7 +3797,96 @@ class CommitteeApp(tk.Tk):
                 )
             except Exception as exc:
                 self._log(f"Patch pipeline update after verify failed: {exc}")
+        if not result.get("ok"):
+            failure_text = self._patch_handle_verification_failure(result, touched, pipeline if isinstance(pipeline, dict) else None)
+            if failure_text:
+                self._patch_set_status(
+                    json.dumps(result, ensure_ascii=False, indent=2)
+                    + "\n\n---\n"
+                    + failure_text
+                )
         return result
+
+    def _patch_handle_verification_failure(
+        self,
+        verify_result: Dict[str, Any],
+        touched_files: Iterable[str],
+        pipeline: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        try:
+            allowed = self._patch_prepare_allowed_targets()
+        except ValueError:
+            allowed = list(touched_files)
+        requirement = self.patch_requirement_text.get("1.0", tk.END).strip()
+        manifest = getattr(self, "patch_last_manifest", {}) if isinstance(getattr(self, "patch_last_manifest", {}), dict) else {}
+        work_order = dict(getattr(self, "patch_active_work_order", {}) or {})
+        apply_result = dict(getattr(self, "patch_last_apply_result", {}) or {})
+        try:
+            session_id = self._patch_ensure_session(requirement=requirement, selected_paths=allowed)
+            workflow = self._patch_workflow()
+            failure_sample = workflow.build_verification_failure_sample(
+                verify_result,
+                touched_files=touched_files,
+                requirement=requirement,
+                work_order=self._active_patch_work_order_summary(),
+                manifest=manifest,
+                pipeline=pipeline or getattr(self, "patch_last_pipeline", {}),
+                apply_result=apply_result,
+            )
+            failure_paths = workflow.write_verification_failure_sample(session_id, failure_sample)
+            failure_sample["failure_files"] = failure_paths
+            repair_work_order = self._patch_plan_store().build_repair_work_order_from_failure(
+                original_work_order=work_order,
+                failure_sample=failure_sample,
+                editable_paths=allowed,
+            )
+            repair_paths = self._patch_plan_store().write_work_order(repair_work_order)
+        except Exception as exc:
+            self._log(f"Verification failure repair work order failed: {exc}")
+            return f"Verification failed, but Phoenix could not create a repair work order: {exc}"
+        self.patch_last_failure_sample = failure_sample
+        self.patch_last_repair_work_order = repair_work_order
+        self._patch_record_event(
+            "verification_failure_repair_work_order_created",
+            {
+                "failure_files": failure_paths,
+                "repair_work_order": repair_paths,
+            },
+        )
+        lines = [
+            "# Verification Failure Captured",
+            "",
+            f"Failure sample: {failure_paths.get('failure_path')}",
+            f"Repair Work Order: {repair_paths.get('json_path')}",
+            f"Latest Work Order: {repair_paths.get('latest_json_path')}",
+            "",
+            "Phoenix created a repair Work Order from the failed verification.",
+            "Click `Generate Repair Diff` to ask the patch models for a minimal repair diff.",
+        ]
+        return "\n".join(lines)
+
+    def _patch_generate_repair_diff(self) -> None:
+        repair_work_order = dict(getattr(self, "patch_last_repair_work_order", {}) or {})
+        if not repair_work_order:
+            try:
+                latest = self._patch_plan_store().read_latest_work_order()
+            except Exception as exc:
+                messagebox.showerror("Repair Work Order", f"No repair work order is available: {exc}")
+                return
+            if str(latest.get("source") or "") != "verification_failure_repair":
+                messagebox.showerror("Repair Work Order", "Latest Work Order is not a verification repair work order.")
+                return
+            repair_work_order = latest
+        try:
+            inputs = self._patch_apply_work_order_inputs(repair_work_order)
+        except Exception as exc:
+            messagebox.showerror("Repair Work Order", str(exc))
+            return
+        self._patch_set_status(
+            self._format_patch_work_order_loaded(repair_work_order, inputs)
+            + "\n\nGenerating a repair diff from the verification failure..."
+        )
+        self._patch_generate_proposal()
 
     def _patch_apply_verify_approved(self) -> None:
         if not getattr(self, "patch_active_work_order", None):
@@ -3807,12 +3905,23 @@ class CommitteeApp(tk.Tk):
                     apply_result=apply_result.to_dict(),
                     verify_result=verify_result,
                 )
+                repair_note = ""
+                if not verify_result.get("ok"):
+                    repair_order = getattr(self, "patch_last_repair_work_order", {}) or {}
+                    failure_sample = getattr(self, "patch_last_failure_sample", {}) or {}
+                    repair_note = (
+                        "\n\nRepair loop:\n"
+                        + f"- Failure sample: {(failure_sample.get('failure_files') or {}).get('failure_path', '')}\n"
+                        + f"- Repair Work Order: {repair_order.get('work_order_id', '')}\n"
+                        + "- Click `Generate Repair Diff` to request a minimal repair patch."
+                    )
                 self._patch_set_status(
                     "# Apply + Verify Pipeline\n\n"
                     + "Apply result:\n"
                     + json.dumps(apply_result.to_dict(), ensure_ascii=False, indent=2)
                     + "\n\nVerify result:\n"
                     + json.dumps(verify_result, ensure_ascii=False, indent=2)
+                    + repair_note
                     + "\n\n---\n"
                     + self._patch_pipeline_status(pipeline)
                 )

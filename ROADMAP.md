@@ -262,3 +262,22 @@ Acceptance criteria:
 - After apply, verification status is recorded in the pipeline.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v1.8 from candidate to released.
+
+## v1.9 - Verification Failure Repair Loop Layer
+
+Goal: turn failed verification into a reusable failure sample and a repair Work Order that can request a minimal follow-up diff.
+
+Core outcomes:
+- Failed Patch Lab verification writes `verification_failure.json` and Markdown evidence into the patch session.
+- Failure samples record verification command, stdout, stderr, touched files, work order context, manifest context, pipeline context, and apply result.
+- Phoenix builds a repair Work Order from the failed verification and publishes it as the latest work order.
+- Patch Lab includes `Generate Repair Diff` to load the repair Work Order and ask patch models for a minimal fix diff.
+- Apply + Verify surfaces the repair loop evidence when verification fails instead of hiding it behind the final pipeline status.
+
+Acceptance criteria:
+- Verify success does not create a repair Work Order.
+- Verify failure creates a local failure sample and repair Work Order without applying any new patch.
+- Repair Work Orders preserve the original editable scope and reject private/runtime files.
+- Generate Repair Diff refuses to run if the latest work order is not a verification repair work order.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v1.9 from candidate to released.

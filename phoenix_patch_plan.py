@@ -225,6 +225,10 @@ class PhoenixPatchPlanStore:
         if open_blockers:
             requirement_sections.extend(["", "Open blockers to consider:"])
             requirement_sections.extend(f"- {item}" for item in open_blockers)
+        repair_context = work_order.get("repair_context") or {}
+        if repair_context:
+            requirement_sections.extend(["", "Repair context:"])
+            requirement_sections.append(json.dumps(repair_context, ensure_ascii=False, indent=2))
         if rejected_paths:
             requirement_sections.extend(["", "Rejected editable paths:"])
             requirement_sections.extend(f"- {item.get('path')}: {item.get('reason')}" for item in rejected_paths)
@@ -238,6 +242,90 @@ class PhoenixPatchPlanStore:
             "active_stage": str(work_order.get("active_stage") or ""),
             "rejected_paths": rejected_paths,
         }
+
+    def build_repair_work_order_from_failure(
+        self,
+        *,
+        original_work_order: Optional[Dict[str, Any]],
+        failure_sample: Dict[str, Any],
+        editable_paths: Optional[Iterable[str | Path]] = None,
+        source: str = "verification_failure_repair",
+    ) -> Dict[str, Any]:
+        original = original_work_order or {}
+        verify_result = failure_sample.get("verify_result") or {}
+        touched = list(editable_paths or failure_sample.get("touched_files") or original.get("editable_paths") or [])
+        command = str(verify_result.get("command") or "").strip()
+        stderr = str(verify_result.get("stderr") or "").strip()
+        stdout = str(verify_result.get("stdout") or "").strip()
+        safe_paths, rejected_paths = self.normalize_editable_paths(touched)
+        target_version = str(original.get("target_version") or "repair")
+        active_stage = str(original.get("active_stage") or target_version)
+        parent_id = str(original.get("work_order_id") or "")
+        failure_id = _slug(f"verify-failure-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}")
+        requirement_lines = [
+            "Repair the verification failure from the previous Patch Lab attempt.",
+            "",
+            f"Parent work order: {parent_id or '(none)'}",
+            f"Verification command: {command or '(default)'}",
+            "",
+            "Original requirement:",
+            str(original.get("requirement") or failure_sample.get("requirement") or "").strip() or "(empty)",
+            "",
+            "Verification stderr:",
+            stderr or "(empty)",
+        ]
+        if stdout:
+            requirement_lines.extend(["", "Verification stdout:", stdout])
+        work_order = {
+            "schema": PATCH_WORK_ORDER_SCHEMA_VERSION,
+            "work_order_id": _slug(f"repair-{parent_id or active_stage}-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"),
+            "created_at": _utc_now(),
+            "source": source,
+            "target_version": target_version,
+            "active_stage": active_stage,
+            "stage_title": f"Repair verification failure for {active_stage}",
+            "plan_id": str(original.get("plan_id") or ""),
+            "plan_status": str(original.get("plan_status") or ""),
+            "objective": str(original.get("objective") or ""),
+            "requirement": "\n".join(requirement_lines).strip(),
+            "next_action": "Generate a minimal repair diff that makes verification pass; do not apply automatically.",
+            "open_blocker_count": 1,
+            "open_blockers": ["Previous patch verification failed."],
+            "acceptance_criteria": [
+                "The same verification command passes.",
+                "The repair diff stays within editable_paths.",
+                "The repair preserves the original work order behavior.",
+            ],
+            "safety_limits": [
+                "Generate unified diff only.",
+                "Apply only after explicit approval.",
+                "Modify only files listed in editable_paths.",
+                "Do not broaden scope to private, config, runtime, or secret-bearing files.",
+            ],
+            "editable_paths": safe_paths,
+            "rejected_paths": rejected_paths,
+            "workflow": [
+                "Patch Proposal: generate a minimal repair diff.",
+                "Review: inspect why the previous verification failed.",
+                "Approve: user confirms the repair patch.",
+                "Apply Patch: write only inside editable_paths.",
+                "Verify: rerun the same verification command.",
+                "Rollback: restore backup if the repair is not acceptable.",
+            ],
+            "status": "planned" if safe_paths else "blocked",
+            "blockers": [] if safe_paths else ["No safe editable paths were available for the repair work order."],
+            "parent_work_order_id": parent_id,
+            "failure_sample_id": failure_id,
+            "repair_context": {
+                "failure_sample_schema": failure_sample.get("schema"),
+                "verification_command": command,
+                "verification_ok": bool(verify_result.get("ok")),
+                "failure_stderr": stderr,
+                "failure_stdout": stdout,
+                "failure_artifacts": failure_sample.get("failure_files") or {},
+            },
+        }
+        return work_order
 
     def format_work_order_markdown(self, work_order: Dict[str, Any]) -> str:
         lines = [
@@ -282,6 +370,11 @@ class PhoenixPatchPlanStore:
         if blockers:
             lines.extend(["", "## Blockers", ""])
             lines.extend(f"- {item}" for item in blockers)
+        repair_context = work_order.get("repair_context") or {}
+        if repair_context:
+            lines.extend(["", "## Repair Context", "", "```json"])
+            lines.append(json.dumps(repair_context, ensure_ascii=False, indent=2))
+            lines.append("```")
         lines.extend(["", "## Workflow", ""])
         lines.extend(f"- {item}" for item in work_order.get("workflow") or [])
         return "\n".join(lines).rstrip() + "\n"

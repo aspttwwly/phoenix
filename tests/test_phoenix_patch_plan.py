@@ -122,6 +122,44 @@ class PhoenixPatchPlanStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no safe editable paths"):
                 store.patch_lab_inputs(work_order)
 
+    def test_build_repair_work_order_from_verification_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = PhoenixPatchPlanStore(root)
+            original = store.build_work_order(
+                target_version="v1.9",
+                active_stage="v1.9",
+                editable_paths=["model_committee_gui.py"],
+                requirement="Implement repair loop.",
+            )
+            failure_sample = {
+                "schema": "phoenix_verification_failure_v1",
+                "requirement": original["requirement"],
+                "touched_files": ["model_committee_gui.py", "committee_config.json"],
+                "failure_files": {"failure_path": str(root / "patch_sessions" / "x" / "verification_failure.json")},
+                "verify_result": {
+                    "ok": False,
+                    "command": "python -m py_compile <touched .py files>",
+                    "stdout": "",
+                    "stderr": "SyntaxError: invalid syntax",
+                },
+            }
+
+            repair = store.build_repair_work_order_from_failure(
+                original_work_order=original,
+                failure_sample=failure_sample,
+            )
+            inputs = store.patch_lab_inputs(repair)
+
+            self.assertEqual(repair["source"], "verification_failure_repair")
+            self.assertEqual(repair["parent_work_order_id"], original["work_order_id"])
+            self.assertEqual(repair["editable_paths"], ["model_committee_gui.py"])
+            self.assertEqual(repair["status"], "planned")
+            self.assertIn("SyntaxError", repair["repair_context"]["failure_stderr"])
+            self.assertIn("Repair context", inputs["requirement"])
+            rejected = "\n".join(item["path"] for item in repair["rejected_paths"])
+            self.assertIn("committee_config.json", rejected)
+
 
 class PhoenixAutopilotPatchWorkOrderTests(unittest.TestCase):
     def test_autopilot_creates_patch_work_order_and_stage_plan_progress(self) -> None:
