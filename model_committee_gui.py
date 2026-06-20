@@ -917,12 +917,13 @@ class CommitteeApp(tk.Tk):
         ttk.Label(right, textvariable=self.patch_session_id_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(4, 0))
         ttk.Button(right, text="1. Plan / Patch Proposal", command=self._patch_generate_proposal, style="Accent.TButton").pack(fill=tk.X, pady=(12, 0))
         ttk.Button(right, text="2. Check Diff", command=self._patch_check_diff).pack(fill=tk.X, pady=(8, 0))
-        ttk.Button(right, text="3. Review Proposal", command=self._patch_review_proposal).pack(fill=tk.X, pady=(8, 0))
-        ttk.Checkbutton(right, text="4. Approve patch", variable=self.patch_approved_var).pack(anchor=tk.W, pady=(12, 0))
-        ttk.Button(right, text="5. Apply Patch", command=self._patch_apply).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="3. Patch Manifest", command=self._patch_write_manifest).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="4. Review Proposal", command=self._patch_review_proposal).pack(fill=tk.X, pady=(8, 0))
+        ttk.Checkbutton(right, text="5. Approve patch", variable=self.patch_approved_var).pack(anchor=tk.W, pady=(12, 0))
+        ttk.Button(right, text="6. Apply Patch", command=self._patch_apply).pack(fill=tk.X, pady=(8, 0))
         ttk.Label(right, text="Verify command").pack(anchor=tk.W, pady=(14, 2))
         ttk.Entry(right, textvariable=self.patch_verify_command_var).pack(fill=tk.X)
-        ttk.Button(right, text="6. Verify", command=self._patch_verify).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="7. Verify", command=self._patch_verify).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Rollback", command=self._patch_rollback).pack(fill=tk.X, pady=(8, 0))
 
         ttk.Label(right, text="Patch Status").pack(anchor=tk.W, pady=(16, 2))
@@ -2995,6 +2996,76 @@ class CommitteeApp(tk.Tk):
         except Exception as exc:
             self._log(f"Patch session event failed: {exc}")
 
+    def _patch_build_and_write_manifest(
+        self,
+        diff_text: str,
+        allowed: Iterable[str],
+        approved: bool = False,
+    ) -> Dict[str, Any]:
+        requirement = self.patch_requirement_text.get("1.0", tk.END).strip()
+        session_id = self._patch_ensure_session(requirement=requirement, selected_paths=allowed)
+        workflow = self._patch_workflow()
+        manifest = workflow.build_patch_manifest(
+            diff_text,
+            requirement=requirement,
+            allowed_paths=allowed,
+            approved=approved,
+            verification_command=self.patch_verify_command_var.get().strip(),
+        )
+        paths = workflow.write_patch_manifest(session_id, manifest)
+        manifest["manifest_files"] = paths
+        self.patch_last_manifest = manifest
+        return manifest
+
+    def _patch_manifest_status(self, manifest: Dict[str, Any]) -> str:
+        check = manifest.get("check") or {}
+        paths = manifest.get("manifest_files") or {}
+        lines = [
+            "# Patch Manifest",
+            "",
+            f"Risk: {manifest.get('risk_level')}",
+            f"Approved: {manifest.get('approved')}",
+            f"Can apply: {manifest.get('can_apply')}",
+            f"Check: {check.get('message')}",
+            f"Manifest: {paths.get('manifest_path', '')}",
+            "",
+            "Touched files:",
+        ]
+        lines.extend([f"- {path}" for path in manifest.get("touched_files") or []] or ["- none"])
+        lines.extend(["", "Risk reasons:"])
+        lines.extend([f"- {reason}" for reason in manifest.get("risk_reasons") or []] or ["- none"])
+        lines.extend(["", "Verification plan:"])
+        for step in manifest.get("verification_plan") or []:
+            lines.append(f"- {step.get('name')}: {step.get('command') or '(manual)'}")
+        lines.extend(["", "---", json.dumps(manifest, ensure_ascii=False, indent=2)])
+        return "\n".join(lines)
+
+    def _patch_write_manifest(self) -> None:
+        diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
+        if not diff_text:
+            messagebox.showerror("Missing patch", "Paste or generate a unified diff first.")
+            return
+        try:
+            allowed = self._patch_prepare_allowed_targets()
+        except ValueError as exc:
+            messagebox.showerror("Missing editable scope", str(exc))
+            return
+        try:
+            manifest = self._patch_build_and_write_manifest(
+                diff_text,
+                allowed,
+                approved=self.patch_approved_var.get(),
+            )
+        except Exception as exc:
+            messagebox.showerror("Patch manifest failed", str(exc))
+            return
+        if manifest.get("check", {}).get("ok"):
+            self.patch_last_touched_files = list(manifest.get("touched_files") or [])
+        else:
+            self.patch_approved_var.set(False)
+            self.patch_last_touched_files = []
+        self._patch_set_status(self._patch_manifest_status(manifest))
+
     def _patch_enforce_allowed_targets(self, result: PatchApplyResult) -> PatchApplyResult:
         allowed = self._patch_allowed_target_set()
         if not result.ok or not allowed:
@@ -3182,7 +3253,18 @@ class CommitteeApp(tk.Tk):
         else:
             self.patch_approved_var.set(False)
             self.patch_last_touched_files = []
-        self._patch_set_status(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        try:
+            manifest = self._patch_build_and_write_manifest(
+                diff_text,
+                allowed,
+                approved=self.patch_approved_var.get(),
+            )
+            self._patch_set_status(self._patch_manifest_status(manifest))
+        except Exception as exc:
+            self._patch_set_status(
+                json.dumps(result.to_dict(), ensure_ascii=False, indent=2)
+                + f"\n\nPatch manifest could not be written: {exc}"
+            )
         self._patch_record_event("diff_checked", result.to_dict())
 
     def _patch_review_proposal(self) -> None:
@@ -3200,12 +3282,25 @@ class CommitteeApp(tk.Tk):
         if not check_result.ok:
             self.patch_approved_var.set(False)
             self.patch_last_touched_files = []
-            self._patch_set_status("Review blocked because diff check failed:\n" + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2))
+            try:
+                manifest = self._patch_build_and_write_manifest(diff_text, allowed, approved=False)
+                detail = self._patch_manifest_status(manifest)
+            except Exception:
+                detail = json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
+            self._patch_set_status("Review blocked because diff check failed:\n" + detail)
             self._patch_record_event("review_blocked", check_result.to_dict())
             return
         self.patch_last_touched_files = list(check_result.touched_files or [])
         analysis = check_result.analysis or {}
-        self._patch_record_event("review_requested", {"touched_files": self.patch_last_touched_files, "analysis": analysis})
+        manifest = self._patch_build_and_write_manifest(diff_text, allowed, approved=False)
+        self._patch_record_event(
+            "review_requested",
+            {
+                "touched_files": self.patch_last_touched_files,
+                "analysis": analysis,
+                "manifest_path": manifest.get("manifest_files", {}).get("manifest_path", ""),
+            },
+        )
         task = (
             "Review this patch proposal for safety, path risk, regression risk, and missing verification. "
             "Do not apply it. Give a concise approve/block recommendation.\n\n"
@@ -3215,6 +3310,8 @@ class CommitteeApp(tk.Tk):
             + "\n"
             "Patch safety analysis:\n"
             f"```json\n{json.dumps(analysis, ensure_ascii=False, indent=2)}\n```\n\n"
+            "Patch manifest:\n"
+            f"```json\n{json.dumps(manifest, ensure_ascii=False, indent=2)}\n```\n\n"
             f"Patch proposal:\n```diff\n{diff_text}\n```"
         )
 
@@ -3254,10 +3351,27 @@ class CommitteeApp(tk.Tk):
         check_result = workflow.check_patch(diff_text, allowed_paths=allowed)
         if not check_result.ok:
             self.patch_approved_var.set(False)
-            self._patch_set_status("Apply blocked because diff check failed:\n" + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2))
+            try:
+                manifest = self._patch_build_and_write_manifest(diff_text, allowed, approved=False)
+                detail = self._patch_manifest_status(manifest)
+            except Exception:
+                detail = json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
+            self._patch_set_status("Apply blocked because diff check failed:\n" + detail)
             self._patch_record_event("apply_blocked", check_result.to_dict())
             return
-        self._patch_record_event("apply_approved", {"touched_files": list(check_result.touched_files or [])})
+        manifest = self._patch_build_and_write_manifest(diff_text, allowed, approved=True)
+        if not manifest.get("can_apply"):
+            self.patch_approved_var.set(False)
+            self._patch_set_status("Apply blocked by patch manifest:\n" + self._patch_manifest_status(manifest))
+            self._patch_record_event("apply_blocked_by_manifest", manifest)
+            return
+        self._patch_record_event(
+            "apply_approved",
+            {
+                "touched_files": list(check_result.touched_files or []),
+                "manifest_path": manifest.get("manifest_files", {}).get("manifest_path", ""),
+            },
+        )
         result = workflow.apply_patch(diff_text, approved=True, allowed_paths=allowed)
         if result.ok:
             self.patch_backup_dir_var.set(result.backup_dir)

@@ -173,6 +173,90 @@ deleted file mode 100644
         self.assertTrue((session_dir / "events.jsonl").exists())
         self.assertTrue((session_dir / "summary.md").exists())
 
+    def test_patch_manifest_requires_approval_to_apply(self) -> None:
+        self.write_file("a.py", "print('a')\n")
+        patch = """diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1 +1 @@
+-print('a')
++print('changed')
+"""
+        manifest = self.workflow.build_patch_manifest(patch, requirement="change a", allowed_paths=["a.py"])
+
+        self.assertTrue(manifest["check"]["ok"])
+        self.assertFalse(manifest["approved"])
+        self.assertFalse(manifest["can_apply"])
+        self.assertEqual(manifest["approval_state"], "awaiting_user_approval")
+
+    def test_patch_manifest_is_apply_ready_after_approval(self) -> None:
+        self.write_file("a.py", "print('a')\n")
+        patch = """diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1 +1 @@
+-print('a')
++print('changed')
+"""
+        manifest = self.workflow.build_patch_manifest(patch, requirement="change a", allowed_paths=["a.py"], approved=True)
+
+        self.assertTrue(manifest["check"]["ok"])
+        self.assertTrue(manifest["approved"])
+        self.assertTrue(manifest["can_apply"])
+        self.assertEqual(manifest["risk_level"], "low")
+
+    def test_patch_manifest_risk_level_high_when_check_blocked(self) -> None:
+        self.write_file("committee_config.json", "{}\n")
+        patch = """diff --git a/committee_config.json b/committee_config.json
+--- a/committee_config.json
++++ b/committee_config.json
+@@ -1 +1 @@
+-{}
++{"api_key": "nope"}
+"""
+        manifest = self.workflow.build_patch_manifest(
+            patch,
+            requirement="unsafe config change",
+            allowed_paths=["committee_config.json"],
+            approved=True,
+        )
+
+        self.assertFalse(manifest["check"]["ok"])
+        self.assertFalse(manifest["can_apply"])
+        self.assertEqual(manifest["risk_level"], "high")
+        self.assertTrue(manifest["risk_reasons"])
+
+    def test_patch_manifest_written_to_session(self) -> None:
+        self.write_file("a.py", "print('a')\n")
+        patch = """diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1 +1 @@
+-print('a')
++print('changed')
+"""
+        session_id = self.workflow.start_session("change a", selected_paths=["a.py"])
+        manifest = self.workflow.build_patch_manifest(patch, requirement="change a", allowed_paths=["a.py"])
+        paths = self.workflow.write_patch_manifest(session_id, manifest)
+
+        self.assertTrue(Path(paths["manifest_path"]).exists())
+        self.assertTrue(Path(paths["summary_path"]).exists())
+        self.assertIn("Patch Manifest", Path(paths["summary_path"]).read_text(encoding="utf-8"))
+
+    def test_patch_manifest_verification_plan_for_python_files(self) -> None:
+        self.write_file("a.py", "print('a')\n")
+        patch = """diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1 +1 @@
+-print('a')
++print('changed')
+"""
+        manifest = self.workflow.build_patch_manifest(patch, requirement="change a", allowed_paths=["a.py"])
+        commands = [step["command"] for step in manifest["verification_plan"]]
+
+        self.assertTrue(any("py_compile" in command for command in commands))
+
 
 if __name__ == "__main__":
     unittest.main()

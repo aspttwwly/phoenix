@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v1.1 is the latest official milestone. Phoenix now has a practical self-iteration layer with DeepSeek-gated release evidence, checkpoint preview, and clearer Autopilot runtime diagnostics.
+Current state: v1.2 is the latest official milestone, with v1.3 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, and a GUI release-gate entry point for candidate promotion.
 
 ## Start
 
@@ -20,7 +20,7 @@ python model_committee_gui.py
 
 The older `start_model_committee.bat` launcher is still available for compatibility.
 
-## v1.1 Release Gate
+## Release Gate
 
 To rerun the v1.1 live DeepSeek release gate in a normal desktop environment, double-click:
 
@@ -33,10 +33,26 @@ The runner promotes release documents, commits release evidence, and creates tag
 For v1.2 and later release candidates, use the generic release runner:
 
 ```powershell
-python release_gate.py v1.2
+python release_gate.py v1.3
 ```
 
-You can also run this from the Phoenix GUI: open `Autopilot`, set `Target version`, then click `Run Release Gate`. Version-specific BAT files remain available as a fallback, such as `run_v1_2_release_gate.bat`.
+You can also run this from the Phoenix GUI: open `Autopilot`, set `Target version`, then click `Run Release Gate`. Version-specific BAT files remain available as a fallback, such as `run_v1_2_release_gate.bat` and `run_v1_3_release_gate.bat`.
+
+For v1.3 specifically, run this first if the candidate implementation has not been committed yet:
+
+```text
+commit_v1_3_candidate.bat
+```
+
+Then run the release gate from the GUI or `run_v1_3_release_gate.bat`.
+
+If `v1.3` was tagged before the candidate implementation commit, run:
+
+```text
+repair_v1_3_release_tag.bat
+```
+
+This verifies locally, commits the v1.3 implementation files, and moves the local `v1.3` tag to the complete rollback point.
 
 ## What Phoenix Does
 
@@ -54,6 +70,7 @@ You can also run this from the Phoenix GUI: open `Autopilot`, set `Target versio
 - Inspect reports, raw prompts, model outputs, and trace files.
 - Use Patch Lab for controlled script rewrites: plan, patch proposal, review, approve, apply, verify, and rollback.
 - Inspect structured patch safety analysis before applying multi-file diffs.
+- Write a Patch Manifest before review or apply, including approval state, apply readiness, risk reasons, touched files, and verification plan.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Start, stop, and resume the Autopilot loop with local loop-state evidence.
 - Create controlled git checkpoints and tags only when explicit git controls and safe paths are configured.
@@ -81,6 +98,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - Patch application is restricted to the selected editable file set.
 - Patch paths must be relative to the allowed root and pass `git apply --check`.
 - Patch Lab records plan, check, review, apply, verify, and rollback events in ignored local `patch_sessions/` folders.
+- Patch Lab writes JSON and Markdown patch manifests into ignored local `patch_sessions/` folders.
 - Managed folders such as `.git`, `runs/`, `captures/`, `chat_sessions/`, and `.model_committee_backups/` are blocked from patch edits.
 - A backup is created before patch application and can be rolled back.
 - Camera capture and voice recording are started only by explicit button clicks; they do not run in the background.
@@ -92,10 +110,11 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 3. Select one or more `Target files / folders`, or click `Use Root` to review the whole allowed root.
 4. Describe the bug, change request, or codebase review objective in `Requirement`.
 5. Click `Plan / Patch Proposal`.
-6. Click `Check Diff`, then `Review Proposal`.
-7. Approve only after reading the diff and review.
-8. Click `Apply Patch`, then `Verify`.
-9. Use `Rollback` if the result is not acceptable.
+6. Click `Check Diff`, then inspect or refresh `Patch Manifest`.
+7. Click `Review Proposal`.
+8. Approve only after reading the diff, manifest, and review.
+9. Click `Apply Patch`, then `Verify`.
+10. Use `Rollback` if the result is not acceptable.
 
 Folder targets are expanded into supported text/code files using the current Settings context budget. A generated patch is only accepted when every touched file is inside the selected editable file set.
 

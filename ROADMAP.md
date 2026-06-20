@@ -149,3 +149,22 @@ Acceptance criteria:
 - Risk warnings do not replace human approval, but they are recorded in patch session events.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v1.2 from candidate to released.
+
+## v1.3 - Patch Manifest Evidence Layer
+
+Goal: make every local code rewrite produce a durable, reviewable patch manifest before review or apply.
+
+Core outcomes:
+- Patch Lab writes a structured manifest for each checked patch.
+- The manifest records requirement, allowed root, touched files, approval state, apply readiness, risk level, risk reasons, safety check result, and verification plan.
+- Check Diff, Review Proposal, and Apply Patch all share the same manifest evidence path.
+- Committee patch review receives the manifest alongside the diff.
+- Patch sessions keep both JSON and Markdown manifest files for later audit.
+
+Acceptance criteria:
+- A user can inspect a patch manifest without applying the patch.
+- A patch cannot be marked apply-ready without both a passing check and explicit approval.
+- Blocked/private-file changes are represented as high-risk manifests.
+- Python file patches include a compile verification suggestion unless a custom verify command is supplied.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v1.3 from candidate to released.

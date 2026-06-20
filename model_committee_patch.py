@@ -279,6 +279,161 @@ class ControlledPatchWorkflow:
             return PatchApplyResult(False, f"Patch check failed:\n{check.stderr or check.stdout}", touched_files=paths, analysis=analysis)
         return PatchApplyResult(True, "Patch check passed.", touched_files=paths, analysis=analysis)
 
+    def _patch_risk(self, check_result: PatchApplyResult) -> Tuple[str, List[str]]:
+        analysis = check_result.analysis or {}
+        warnings = [str(item) for item in analysis.get("warnings") or []]
+        files = list(analysis.get("files") or [])
+        reasons: List[str] = []
+        if not check_result.ok:
+            reasons.append(check_result.message)
+        for warning in warnings:
+            if warning not in reasons:
+                reasons.append(warning)
+        for item in files:
+            path = str(item.get("path") or "")
+            if not item.get("allowed", True):
+                reasons.append(f"{path}: outside selected editable set.")
+            if item.get("status") == "deleted":
+                reasons.append(f"{path}: file deletion requires extra review.")
+
+        file_count = int(analysis.get("file_count") or 0)
+        total_changes = int(analysis.get("total_additions") or 0) + int(analysis.get("total_deletions") or 0)
+        if file_count >= 8:
+            reasons.append(f"Large patch scope: {file_count} files.")
+        if total_changes >= 400:
+            reasons.append(f"Large patch volume: {total_changes} changed lines.")
+
+        high_markers = (
+            "blocked",
+            "private",
+            "configuration",
+            "managed/system",
+            "outside selected",
+            "directory trees",
+            "recursive",
+            "secret",
+        )
+        joined = "\n".join(reasons).lower()
+        if not check_result.ok or any(marker in joined for marker in high_markers):
+            level = "high"
+        elif warnings or file_count >= 4 or total_changes >= 120:
+            level = "medium"
+        else:
+            level = "low"
+        return level, sorted(set(reason for reason in reasons if reason))
+
+    def _verification_plan(self, touched_files: Iterable[str], verification_command: str = "") -> List[Dict[str, Any]]:
+        steps: List[Dict[str, Any]] = []
+        command = verification_command.strip()
+        if command:
+            steps.append(
+                {
+                    "name": "custom_verification",
+                    "command": command,
+                    "reason": "User-provided verification command.",
+                }
+            )
+        py_files = [str(rel) for rel in touched_files if str(rel).lower().endswith(".py")]
+        if py_files:
+            steps.append(
+                {
+                    "name": "python_compile",
+                    "command": "python -m py_compile " + " ".join(shlex.quote(path) for path in py_files),
+                    "files": py_files,
+                    "reason": "Compile touched Python files before accepting the patch.",
+                }
+            )
+        else:
+            steps.append(
+                {
+                    "name": "manual_or_project_verification",
+                    "command": "",
+                    "reason": "No touched Python files were detected; use project-specific tests or manual review.",
+                }
+            )
+        return steps
+
+    def build_patch_manifest(
+        self,
+        patch_text: str,
+        requirement: str = "",
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+        approved: bool = False,
+        verification_command: str = "",
+    ) -> Dict[str, Any]:
+        check_result = self.check_patch(patch_text, allowed_paths=allowed_paths)
+        touched = list(check_result.touched_files or [])
+        risk_level, risk_reasons = self._patch_risk(check_result)
+        approval_state = "approved" if approved else "awaiting_user_approval"
+        return {
+            "schema": "phoenix_patch_manifest_v1",
+            "created_at": _dt.datetime.now().isoformat(timespec="seconds"),
+            "allowed_root": str(self.workspace_root),
+            "requirement": requirement,
+            "approved": bool(approved),
+            "approval_state": approval_state,
+            "approval_required": True,
+            "can_apply": bool(check_result.ok and approved),
+            "check": check_result.to_dict(),
+            "touched_files": touched,
+            "risk_level": risk_level,
+            "risk_reasons": risk_reasons,
+            "verification_command": verification_command.strip(),
+            "verification_plan": self._verification_plan(touched, verification_command),
+        }
+
+    def format_patch_manifest_markdown(self, manifest: Dict[str, Any]) -> str:
+        lines = [
+            "# Phoenix Patch Manifest",
+            "",
+            f"- Schema: `{manifest.get('schema')}`",
+            f"- Created: `{manifest.get('created_at')}`",
+            f"- Allowed root: `{manifest.get('allowed_root')}`",
+            f"- Approved: `{manifest.get('approved')}`",
+            f"- Can apply: `{manifest.get('can_apply')}`",
+            f"- Risk level: `{manifest.get('risk_level')}`",
+            "",
+            "## Requirement",
+            "",
+            str(manifest.get("requirement") or "(none)"),
+            "",
+            "## Touched Files",
+            "",
+        ]
+        touched = list(manifest.get("touched_files") or [])
+        lines.extend([f"- `{path}`" for path in touched] or ["- none"])
+        lines.extend(["", "## Risk Reasons", ""])
+        reasons = list(manifest.get("risk_reasons") or [])
+        lines.extend([f"- {reason}" for reason in reasons] or ["- none"])
+        lines.extend(["", "## Verification Plan", ""])
+        for step in manifest.get("verification_plan") or []:
+            command = step.get("command") or "(manual)"
+            lines.append(f"- `{step.get('name')}`: {command}")
+            reason = step.get("reason")
+            if reason:
+                lines.append(f"  Reason: {reason}")
+        lines.extend(["", "## Check Result", "", "```json"])
+        lines.append(json.dumps(manifest.get("check") or {}, ensure_ascii=False, indent=2))
+        lines.append("```")
+        return "\n".join(lines).rstrip() + "\n"
+
+    def write_patch_manifest(self, session_id: str, manifest: Dict[str, Any]) -> Dict[str, str]:
+        if not session_id:
+            raise ValueError("Patch session ID is required.")
+        session_dir = (self.session_root / session_id).resolve()
+        try:
+            session_dir.relative_to(self.session_root.resolve())
+        except ValueError as exc:
+            raise ValueError("Patch session path is outside managed session root.") from exc
+        session_dir.mkdir(parents=True, exist_ok=True)
+        json_path = session_dir / "patch_manifest.json"
+        md_path = session_dir / "patch_manifest.md"
+        json_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        md_path.write_text(self.format_patch_manifest_markdown(manifest), encoding="utf-8")
+        payload = {"manifest_path": str(json_path), "summary_path": str(md_path), "risk_level": manifest.get("risk_level")}
+        self.record_event(session_id, "patch_manifest_written", payload)
+        return payload
+
     def create_backup(self, relative_paths: Iterable[str]) -> str:
         stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_dir = self.backup_root / stamp
