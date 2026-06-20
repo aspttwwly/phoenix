@@ -81,6 +81,30 @@ deleted file mode 100644
         self.assertTrue(rollback.ok, rollback.message)
         self.assertEqual((self.root / "old_file.py").read_text(encoding="utf-8"), "print('old')\n")
 
+    def test_apply_and_rollback_changed_file(self) -> None:
+        self.write_file("changed.py", "value = 1\n")
+        patch = """diff --git a/changed.py b/changed.py
+--- a/changed.py
++++ b/changed.py
+@@ -1 +1 @@
+-value = 1
++value = 2
+"""
+        result = self.workflow.apply_patch(patch, approved=True, allowed_paths=["changed.py"])
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((self.root / "changed.py").read_text(encoding="utf-8"), "value = 2\n")
+
+        rollback = self.workflow.rollback(result.backup_dir)
+        self.assertTrue(rollback.ok, rollback.message)
+        self.assertEqual((self.root / "changed.py").read_text(encoding="utf-8"), "value = 1\n")
+
+    def test_verify_reports_compile_failure(self) -> None:
+        self.write_file("broken.py", "def nope(:\n")
+        result = self.workflow.verify(["broken.py"])
+        self.assertFalse(result["ok"])
+        self.assertIn("py_compile", result["command"])
+        self.assertTrue(result["stderr"])
+
     def test_session_records_events(self) -> None:
         session_id = self.workflow.start_session("fix thing", selected_paths=["a.py"])
         session_dir = Path(self.workflow.record_event(session_id, "checked", {"ok": True}))

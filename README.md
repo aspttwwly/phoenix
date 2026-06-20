@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v0.4 is the latest official milestone; v0.5 is in progress as the controlled code-agent upgrade.
+Current state: v0.5 is the latest official milestone; v0.6 is the next Cognitive R&D System upgrade.
 
 ## Start
 
