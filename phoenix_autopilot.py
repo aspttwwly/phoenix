@@ -10,8 +10,10 @@ from typing import Any, Dict, Iterable, List, Optional
 
 try:
     from .model_committee import CommitteeRunner, explain_provider_error
+    from .phoenix_reliability import ProviderReliabilityStore
 except ImportError:  # pragma: no cover - supports running as a script.
     from model_committee import CommitteeRunner, explain_provider_error
+    from phoenix_reliability import ProviderReliabilityStore
 
 
 DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
@@ -103,6 +105,7 @@ class PhoenixAutopilot:
         self.autopilot_config = json.loads(json.dumps(DEFAULT_AUTOPILOT_CONFIG))
         if isinstance(autopilot_config, dict):
             self.autopilot_config.update(autopilot_config)
+        self.reliability_store = ProviderReliabilityStore(self.root)
 
     def run_cycle(self) -> Dict[str, Any]:
         stage = str(self.autopilot_config.get("active_stage") or "v0.4")
@@ -111,6 +114,7 @@ class PhoenixAutopilot:
         selected_models = self._selected_models()
 
         health = self._provider_health(selected_models)
+        self.reliability_store.record_health(cycle_id, health)
         verification = self._run_verification()
         committee = self._run_committee_review(stage, target, cycle_id, selected_models, health, verification)
         decision = self._decision(verification, committee)
@@ -333,7 +337,7 @@ class PhoenixAutopilot:
             }
 
     def _committee_config_for_models(self, models: List[str]) -> Dict[str, Any]:
-        config = json.loads(json.dumps(self._config_with_deepseek_key_file()))
+        config = json.loads(json.dumps(self.reliability_store.enrich_config(self._config_with_deepseek_key_file())))
         if not models:
             return config
         configured_models = config.get("models", {})
@@ -396,11 +400,14 @@ class PhoenixAutopilot:
             f"docs/committee_reviews/{stage}.md",
             f"docs/releases/{stage}.md",
             "phoenix_autopilot.py",
+            "phoenix_reliability.py",
             "phoenix_research.py",
             "phoenix_routing.py",
             "model_committee_patch.py",
             "model_committee_gui.py",
             "tests/test_model_committee_patch.py",
+            "tests/test_phoenix_autopilot.py",
+            "tests/test_phoenix_reliability.py",
             "tests/test_phoenix_research.py",
             "tests/test_phoenix_routing.py",
             "docs/schemas/research_memory_v1.md",

@@ -34,6 +34,7 @@ python model_committee_gui.py
 - Use Patch Lab for controlled script rewrites: plan, patch proposal, review, approve, apply, verify, and rollback.
 - Use Autopilot to run one staged provider-health, verification, committee-review, and DeepSeek-gate cycle.
 - Use Provider Health Check to diagnose API-key, endpoint, timeout, Ollama, quota, and model-list failures.
+- Accumulate ignored local provider-health history for future reliability-aware routing.
 - Follow `ROADMAP.md` for staged goals and acceptance criteria.
 
 ## Autonomous Iteration

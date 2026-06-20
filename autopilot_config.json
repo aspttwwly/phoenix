@@ -22,6 +22,7 @@
       "model_committee_gui.py",
       "model_committee_patch.py",
       "phoenix_autopilot.py",
+      "phoenix_reliability.py",
       "phoenix_research.py",
       "phoenix_routing.py"
     ],
@@ -31,6 +32,7 @@
       "unittest",
       "tests.test_model_committee_patch",
       "tests.test_phoenix_autopilot",
+      "tests.test_phoenix_reliability",
       "tests.test_phoenix_research",
       "tests.test_phoenix_routing"
     ]
