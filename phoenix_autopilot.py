@@ -11,10 +11,12 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 try:
     from .model_committee import CommitteeRunner, explain_provider_error
     from .phoenix_reliability import ProviderReliabilityStore
+    from .phoenix_patch_plan import PhoenixPatchPlanStore
     from .phoenix_stage_plan import PhoenixStagePlanStore
 except ImportError:  # pragma: no cover - supports running as a script.
     from model_committee import CommitteeRunner, explain_provider_error
     from phoenix_reliability import ProviderReliabilityStore
+    from phoenix_patch_plan import PhoenixPatchPlanStore
     from phoenix_stage_plan import PhoenixStagePlanStore
 
 
@@ -44,12 +46,15 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
         "phoenix_autopilot.py",
         "model_committee_gui.py",
         "model_committee_patch.py",
+        "phoenix_patch_plan.py",
         "phoenix_stage_plan.py",
         "tests/test_phoenix_autopilot.py",
+        "tests/test_phoenix_patch_plan.py",
         "README.md",
         "ROADMAP.md",
         "VERSION_LOG.md",
     ],
+    "patch_work_order_files": [],
     "review_max_file_chars": 12000,
     "review_max_total_context_chars": 45000,
     "review_max_context_files": 14,
@@ -61,6 +66,7 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
             "model_committee.py",
             "model_committee_gui.py",
             "model_committee_patch.py",
+            "phoenix_patch_plan.py",
             "phoenix_autopilot.py",
             "phoenix_reliability.py",
             "phoenix_research.py",
@@ -73,6 +79,7 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
             "unittest",
             "tests.test_model_committee_patch",
             "tests.test_phoenix_autopilot",
+            "tests.test_phoenix_patch_plan",
             "tests.test_phoenix_reliability",
             "tests.test_phoenix_research",
             "tests.test_phoenix_routing",
@@ -151,6 +158,7 @@ class PhoenixAutopilot:
         if isinstance(autopilot_config, dict):
             self.autopilot_config.update(autopilot_config)
         self.reliability_store = ProviderReliabilityStore(self.root)
+        self.patch_plan_store = PhoenixPatchPlanStore(self.root)
         self.stage_plan_store = PhoenixStagePlanStore(self.root)
 
     def run_cycle(self) -> Dict[str, Any]:
@@ -658,6 +666,117 @@ class PhoenixAutopilot:
                     result["details"].append(f"Tag is available: {tag_name}.")
         return result
 
+    def create_patch_work_order(self, requirement: str = "") -> Dict[str, Any]:
+        stage = str(self.autopilot_config.get("active_stage") or "v0.4")
+        target = str(self.autopilot_config.get("target_version") or "v1.0")
+        runtime_errors: List[str] = []
+        try:
+            plan = self._ensure_stage_plan(stage, target)
+        except Exception as exc:
+            plan = {}
+            runtime_errors.append(f"Stage-plan initialization failed: {exc}")
+        state: Dict[str, Any] = {}
+        plan_id = str(plan.get("plan_id") or self.autopilot_config.get("stage_plan_id") or f"{target}-autonomous-rd-loop")
+        if plan:
+            try:
+                state = self.stage_plan_store.current_state(plan_id)
+            except Exception as exc:
+                runtime_errors.append(f"Stage-plan state read failed: {exc}")
+
+        editable_paths = self._patch_work_order_files(stage)
+        work_order = self.patch_plan_store.build_work_order(
+            stage_plan=plan,
+            stage_plan_state=state,
+            target_version=target,
+            active_stage=stage,
+            requirement=requirement,
+            editable_paths=editable_paths,
+            source="autopilot",
+        )
+        paths = self.patch_plan_store.write_work_order(work_order)
+        record_error = ""
+        if plan and plan_id:
+            try:
+                self.stage_plan_store.record_progress(
+                    plan_id=plan_id,
+                    stage_id=stage,
+                    event_type="patch_work_order_created",
+                    summary=f"Patch work order created: {work_order.get('work_order_id')}",
+                    details={
+                        "target_version": target,
+                        "work_order_id": work_order.get("work_order_id"),
+                        "editable_path_count": len(work_order.get("editable_paths") or []),
+                        "rejected_path_count": len(work_order.get("rejected_paths") or []),
+                        "status": work_order.get("status"),
+                    },
+                    blockers=work_order.get("blockers") or [],
+                    completed_work=[
+                        "Converted the current stage-plan state into a local Patch Lab work order.",
+                        "No patch was generated or applied.",
+                    ],
+                    artifacts=[paths.get("json_path", ""), paths.get("summary_path", "")],
+                )
+                state = self.stage_plan_store.current_state(plan_id)
+            except Exception as exc:
+                record_error = str(exc)
+                runtime_errors.append(f"Patch work order progress record failed: {exc}")
+        result = {
+            "status": work_order.get("status"),
+            "target_version": target,
+            "active_stage": stage,
+            "work_order": work_order,
+            "paths": paths,
+            "stage_plan_state": state,
+            "runtime_errors": runtime_errors,
+            "record_error": record_error,
+        }
+        result["text"] = self.format_patch_work_order_result(result)
+        return result
+
+    def format_patch_work_order_result(self, result: Dict[str, Any]) -> str:
+        work_order = result.get("work_order") or {}
+        paths = result.get("paths") or {}
+        editable = work_order.get("editable_paths") or []
+        rejected = work_order.get("rejected_paths") or []
+        lines = [
+            "# Phoenix Patch Work Order",
+            "",
+            f"Status: {work_order.get('status')}",
+            f"Work order: {work_order.get('work_order_id')}",
+            f"Target: {result.get('target_version')}",
+            f"Stage: {result.get('active_stage')}",
+            f"Plan: {work_order.get('plan_id') or '(none)'}",
+            "",
+            "Files:",
+            f"- JSON: {paths.get('json_path')}",
+            f"- Markdown: {paths.get('summary_path')}",
+            "",
+            "Requirement:",
+            str(work_order.get("requirement") or "").strip(),
+            "",
+            f"Editable paths ({len(editable)}):",
+        ]
+        lines.extend(f"- {item}" for item in editable[:30])
+        if len(editable) > 30:
+            lines.append(f"- ... {len(editable) - 30} more")
+        if not editable:
+            lines.append("- (none)")
+        if rejected:
+            lines.extend(["", f"Rejected paths ({len(rejected)}):"])
+            lines.extend(f"- {item.get('path')}: {item.get('reason')}" for item in rejected[:12])
+        errors = result.get("runtime_errors") or []
+        if errors:
+            lines.extend(["", "Runtime notes:"])
+            lines.extend(f"- {item}" for item in errors)
+        lines.extend(
+            [
+                "",
+                "Next action:",
+                "Open Patch Lab, generate a patch proposal against these editable paths, then run Review -> Approve -> Apply -> Verify.",
+            ]
+        )
+        return "\n".join(lines).rstrip()
+
     def _git_commit_checkpoint(self, result: Dict[str, Any]) -> bool:
         paths = self._git_checkpoint_paths()
         if not paths:
@@ -1077,11 +1196,13 @@ class PhoenixAutopilot:
             "phoenix_reliability.py",
             "phoenix_research.py",
             "phoenix_routing.py",
+            "phoenix_patch_plan.py",
             "phoenix_stage_plan.py",
             "model_committee_patch.py",
             "model_committee_gui.py",
             "tests/test_model_committee_patch.py",
             "tests/test_phoenix_autopilot.py",
+            "tests/test_phoenix_patch_plan.py",
             "tests/test_phoenix_reliability.py",
             "tests/test_phoenix_research.py",
             "tests/test_phoenix_routing.py",
@@ -1103,6 +1224,21 @@ class PhoenixAutopilot:
             if item not in merged:
                 merged.append(item)
         return merged
+
+    def _patch_work_order_files(self, stage: str) -> List[str]:
+        configured = self.autopilot_config.get("patch_work_order_files") or []
+        if isinstance(configured, str):
+            raw_items = [
+                item.strip()
+                for item in configured.replace(";", "\n").replace(",", "\n").splitlines()
+                if item.strip()
+            ]
+        else:
+            raw_items = [str(item).strip() for item in configured if str(item).strip()]
+        if not raw_items:
+            raw_items = self._review_files(stage)
+        safe, _rejected = self.patch_plan_store.normalize_editable_paths(raw_items)
+        return [str(self.root / item) for item in safe]
 
     def _deepseek_ok(self, payload: Dict[str, Any]) -> bool:
         deepseek_provider_ids = self._deepseek_provider_ids()

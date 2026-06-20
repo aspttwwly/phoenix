@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+try:
+    from .model_committee_patch import ControlledPatchWorkflow
+except ImportError:  # pragma: no cover - supports running as a script.
+    from model_committee_patch import ControlledPatchWorkflow
+
+
+PATCH_WORK_ORDER_SCHEMA_VERSION = "phoenix_patch_work_order_v1"
+
+
+def _utc_now() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def _slug(value: str) -> str:
+    clean = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff_.-]+", "-", value.strip()).strip("-")
+    return clean[:80] or "patch-work-order"
+
+
+def _clean_list(values: Optional[Iterable[Any]]) -> List[str]:
+    return [str(item).strip() for item in values or [] if str(item).strip()]
+
+
+class PhoenixPatchPlanStore:
+    """Writes local, auditable patch work orders without applying any patch."""
+
+    blocked_top_level_paths = ControlledPatchWorkflow.blocked_top_level_paths | {
+        ".secrets",
+        "provider_health",
+        "research_projects",
+        "stage_plans",
+    }
+    blocked_file_names = ControlledPatchWorkflow.blocked_file_names | {
+        "autopilot_config.json",
+    }
+
+    def __init__(self, root: str | Path) -> None:
+        self.root = Path(root).resolve()
+        self.work_orders_root = self.root / "patch_sessions" / "work_orders"
+
+    def normalize_editable_paths(self, paths: Iterable[str | Path]) -> Tuple[List[str], List[Dict[str, str]]]:
+        safe: List[str] = []
+        rejected: List[Dict[str, str]] = []
+        for raw in paths:
+            value = str(raw).strip()
+            if not value:
+                continue
+            try:
+                rel = self.safe_relative_path(value)
+            except Exception as exc:
+                rejected.append({"path": value, "reason": str(exc)})
+                continue
+            if rel not in safe:
+                safe.append(rel)
+        return safe, rejected
+
+    def safe_relative_path(self, raw: str | Path) -> str:
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = self.root / path
+        resolved = path.resolve()
+        try:
+            rel = resolved.relative_to(self.root)
+        except ValueError as exc:
+            raise ValueError(f"Path escapes Phoenix root: {raw}") from exc
+        rel_parts = tuple(part for part in rel.parts if part)
+        lower_parts = {part.lower() for part in rel_parts}
+        if lower_parts & {item.lower() for item in self.blocked_top_level_paths}:
+            blocked = sorted(lower_parts & {item.lower() for item in self.blocked_top_level_paths})[0]
+            raise ValueError(f"Runtime or managed path is not editable: {blocked}")
+        if rel.name.lower() in {item.lower() for item in self.blocked_file_names}:
+            raise ValueError(f"Private or configuration file is not editable: {rel.as_posix()}")
+        return rel.as_posix()
+
+    def build_work_order(
+        self,
+        *,
+        stage_plan: Optional[Dict[str, Any]] = None,
+        stage_plan_state: Optional[Dict[str, Any]] = None,
+        target_version: str,
+        active_stage: str,
+        requirement: str = "",
+        editable_paths: Optional[Iterable[str | Path]] = None,
+        source: str = "autopilot",
+    ) -> Dict[str, Any]:
+        plan = stage_plan or {}
+        state = stage_plan_state or {}
+        state_stage = state.get("active_stage") or {}
+        plan_stages = [item for item in plan.get("stages") or [] if isinstance(item, dict)]
+        matching_stage = next(
+            (item for item in plan_stages if str(item.get("id") or "") == active_stage),
+            state_stage if isinstance(state_stage, dict) else {},
+        )
+        safe_paths, rejected_paths = self.normalize_editable_paths(editable_paths or [])
+        title = str(matching_stage.get("title") or active_stage or target_version).strip()
+        objective = str(matching_stage.get("objective") or plan.get("objective") or "").strip()
+        criteria = _clean_list(matching_stage.get("acceptance_criteria") or plan.get("acceptance_criteria") or [])
+        safety_limits = _clean_list(plan.get("safety_limits") or [])
+        open_blockers = state.get("open_blockers") or []
+        default_requirement = (
+            f"Advance Phoenix {target_version} for stage {active_stage}: {objective or title}. "
+            "Generate a small, reviewable patch proposal only; do not apply changes automatically."
+        )
+        now = _utc_now()
+        work_order_id = _slug(
+            f"{active_stage}-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        )
+        return {
+            "schema": PATCH_WORK_ORDER_SCHEMA_VERSION,
+            "work_order_id": work_order_id,
+            "created_at": now,
+            "source": source,
+            "target_version": target_version,
+            "active_stage": active_stage,
+            "stage_title": title,
+            "plan_id": str(state.get("plan_id") or plan.get("plan_id") or ""),
+            "plan_status": str(state.get("status") or plan.get("status") or ""),
+            "objective": objective,
+            "requirement": requirement.strip() or default_requirement,
+            "next_action": str(state.get("next_action") or f"Continue {title}."),
+            "open_blocker_count": len(open_blockers),
+            "open_blockers": open_blockers,
+            "acceptance_criteria": criteria,
+            "safety_limits": safety_limits
+            or [
+                "Generate unified diff only.",
+                "Apply only after explicit approval.",
+                "Modify only files listed in editable_paths.",
+                "Run local verification before release tagging.",
+            ],
+            "editable_paths": safe_paths,
+            "rejected_paths": rejected_paths,
+            "workflow": [
+                "Plan: models propose the smallest repair/design slice.",
+                "Patch Proposal: create a unified diff against editable_paths only.",
+                "Review: another model reviews patch risk and acceptance fit.",
+                "Approve: user or release gate marks the patch as approved.",
+                "Apply Patch: Patch Lab writes only inside the allowed root.",
+                "Verify: run compile/tests/dry-run.",
+                "Rollback: restore backup if verification fails.",
+            ],
+            "status": "planned" if safe_paths else "blocked",
+            "blockers": [] if safe_paths else ["No safe editable paths were available for this work order."],
+        }
+
+    def write_work_order(self, work_order: Dict[str, Any]) -> Dict[str, str]:
+        work_order_id = _slug(str(work_order.get("work_order_id") or "patch-work-order"))
+        order_dir = (self.work_orders_root / work_order_id).resolve()
+        try:
+            order_dir.relative_to(self.work_orders_root.resolve())
+        except ValueError as exc:
+            raise ValueError("Patch work order path escapes managed root.") from exc
+        order_dir.mkdir(parents=True, exist_ok=True)
+        json_path = order_dir / "work_order.json"
+        md_path = order_dir / "work_order.md"
+        json_path.write_text(json.dumps(work_order, ensure_ascii=False, indent=2), encoding="utf-8")
+        md_path.write_text(self.format_work_order_markdown(work_order), encoding="utf-8")
+        latest_json = self.work_orders_root / "latest.json"
+        latest_md = self.work_orders_root / "latest.md"
+        latest_json.write_text(json.dumps(work_order, ensure_ascii=False, indent=2), encoding="utf-8")
+        latest_md.write_text(self.format_work_order_markdown(work_order), encoding="utf-8")
+        return {
+            "work_order_id": work_order_id,
+            "json_path": str(json_path),
+            "summary_path": str(md_path),
+            "latest_json_path": str(latest_json),
+            "latest_summary_path": str(latest_md),
+        }
+
+    def format_work_order_markdown(self, work_order: Dict[str, Any]) -> str:
+        lines = [
+            f"# Phoenix Patch Work Order: {work_order.get('work_order_id')}",
+            "",
+            f"- Schema: `{work_order.get('schema')}`",
+            f"- Status: `{work_order.get('status')}`",
+            f"- Target: `{work_order.get('target_version')}`",
+            f"- Stage: `{work_order.get('active_stage')}`",
+            f"- Plan: `{work_order.get('plan_id')}`",
+            f"- Created: `{work_order.get('created_at')}`",
+            "",
+            "## Requirement",
+            "",
+            str(work_order.get("requirement") or "").strip() or "(empty)",
+            "",
+            "## Next Action",
+            "",
+            str(work_order.get("next_action") or "").strip() or "(empty)",
+            "",
+            "## Editable Paths",
+            "",
+        ]
+        editable_paths = work_order.get("editable_paths") or []
+        lines.extend(f"- `{item}`" for item in editable_paths)
+        if not editable_paths:
+            lines.append("- (none)")
+        rejected = work_order.get("rejected_paths") or []
+        if rejected:
+            lines.extend(["", "## Rejected Paths", ""])
+            for item in rejected:
+                lines.append(f"- `{item.get('path')}`: {item.get('reason')}")
+        criteria = work_order.get("acceptance_criteria") or []
+        if criteria:
+            lines.extend(["", "## Acceptance Criteria", ""])
+            lines.extend(f"- {item}" for item in criteria)
+        safety = work_order.get("safety_limits") or []
+        if safety:
+            lines.extend(["", "## Safety Limits", ""])
+            lines.extend(f"- {item}" for item in safety)
+        blockers = work_order.get("blockers") or []
+        if blockers:
+            lines.extend(["", "## Blockers", ""])
+            lines.extend(f"- {item}" for item in blockers)
+        lines.extend(["", "## Workflow", ""])
+        lines.extend(f"- {item}" for item in work_order.get("workflow") or [])
+        return "\n".join(lines).rstrip() + "\n"

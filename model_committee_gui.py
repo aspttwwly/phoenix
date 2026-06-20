@@ -1019,6 +1019,7 @@ class CommitteeApp(tk.Tk):
 
         ttk.Label(right, text="Controls", style="Section.TLabel").pack(anchor=tk.W, pady=(18, 4))
         ttk.Button(right, text="Run One Autopilot Cycle", command=self._run_autopilot_cycle, style="Accent.TButton").pack(fill=tk.X, pady=(6, 0))
+        ttk.Button(right, text="Create Patch Work Order", command=self._create_patch_work_order).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Start Loop", command=lambda: self._run_autopilot_loop(resume=False)).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Stop Loop", command=self._stop_autopilot_loop).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Resume Loop", command=lambda: self._run_autopilot_loop(resume=True)).pack(fill=tk.X, pady=(8, 0))
@@ -2267,11 +2268,18 @@ class CommitteeApp(tk.Tk):
                 return record
         return None
 
+    def _latest_stage_plan_work_order(self, progress: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        for record in reversed(progress):
+            if record.get("event_type") == "patch_work_order_created":
+                return record
+        return None
+
     def _stage_plan_readiness(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
         progress = snapshot.get("progress") or []
         state = snapshot.get("state") or {}
         active_stage = state.get("active_stage") or {}
         latest_gate = self._latest_stage_plan_gate(progress)
+        latest_work_order = self._latest_stage_plan_work_order(progress)
         latest_details = latest_gate.get("details") if isinstance(latest_gate, dict) else {}
         latest_details = latest_details if isinstance(latest_details, dict) else {}
         verification_passed = latest_details.get("verification_passed")
@@ -2313,12 +2321,24 @@ class CommitteeApp(tk.Tk):
                 "status": "Done" if loop_controls and hasattr(PhoenixAutopilot, "load_loop_state") else ("Partial" if loop_controls else "Missing"),
                 "note": "Loop state plus Start/Stop/Resume controls are implemented; pressure testing remains a release practice." if loop_controls else "Autopilot is still a single-cycle controller; scheduled stop/resume is pending.",
             },
+            {
+                "name": "Patch work order",
+                "status": "Done" if latest_work_order else ("Partial" if hasattr(PhoenixAutopilot, "create_patch_work_order") else "Missing"),
+                "note": "Latest stage-plan work order is recorded." if latest_work_order else "Phoenix can create a local Patch Lab work order; click Create Patch Work Order to record one.",
+            },
         ]
         score_map = {"Done": 1.0, "Partial": 0.5, "Missing": 0.0}
         score = sum(score_map.get(item["status"], 0.0) for item in items)
         total = len(items)
         percent = int(round((score / total) * 100)) if total else 0
-        return {"items": items, "score": score, "total": total, "percent": percent, "latest_gate": latest_gate}
+        return {
+            "items": items,
+            "score": score,
+            "total": total,
+            "percent": percent,
+            "latest_gate": latest_gate,
+            "latest_work_order": latest_work_order,
+        }
 
     def _format_stage_plan_status(self, snapshot: Dict[str, Any], readiness: Dict[str, Any]) -> str:
         if not snapshot.get("ok"):
@@ -2341,6 +2361,15 @@ class CommitteeApp(tk.Tk):
                 f"verification {latest_details.get('verification_passed', '?')}/{latest_details.get('verification_total', '?')} | "
                 f"DeepSeek OK: {latest_details.get('deepseek_ok')} | committee OK: {latest_details.get('committee_ok')}"
             )
+        latest_work_order = readiness.get("latest_work_order") or {}
+        latest_work_order_line = "Latest patch work order: none recorded."
+        if latest_work_order:
+            details = latest_work_order.get("details") if isinstance(latest_work_order, dict) else {}
+            details = details if isinstance(details, dict) else {}
+            latest_work_order_line = (
+                f"Latest patch work order: {details.get('work_order_id') or latest_work_order.get('summary')} | "
+                f"editable paths {details.get('editable_path_count', '?')}"
+            )
         lines = [
             f"Plan: {state.get('title')} ({state.get('plan_id')})",
             f"Objective: {plan.get('objective') or '(no objective recorded)'}",
@@ -2349,6 +2378,7 @@ class CommitteeApp(tk.Tk):
             f"Progress records: {state.get('progress_count', 0)} | Open blockers: {len(open_blockers)}",
             f"Next action: {state.get('next_action')}",
             latest_gate_line,
+            latest_work_order_line,
             "",
             "Readiness checklist:",
         ]
@@ -2505,7 +2535,7 @@ class CommitteeApp(tk.Tk):
             return
         version = self.autopilot_target_var.get().strip() or str(self.autopilot_config.get("target_version") or "")
         if not version.startswith("v"):
-            messagebox.showerror("Invalid target version", "Target version must look like v1.4.")
+            messagebox.showerror("Invalid target version", "Target version must look like v1.x.")
             return
         try:
             result = self._release_preflight_result(version)
@@ -2519,7 +2549,7 @@ class CommitteeApp(tk.Tk):
             return
         version = self.autopilot_target_var.get().strip() or str(self.autopilot_config.get("target_version") or "")
         if not version.startswith("v"):
-            messagebox.showerror("Invalid target version", "Target version must look like v1.5.")
+            messagebox.showerror("Invalid target version", "Target version must look like v1.x.")
             return
         root = Path(__file__).resolve().parent
         script = root / "candidate_commit.py"
@@ -2590,7 +2620,7 @@ class CommitteeApp(tk.Tk):
             return
         version = self.autopilot_target_var.get().strip() or str(self.autopilot_config.get("target_version") or "")
         if not version.startswith("v"):
-            messagebox.showerror("Invalid target version", "Target version must look like v1.2 or v1.3.")
+            messagebox.showerror("Invalid target version", "Target version must look like v1.x.")
             return
         try:
             preflight = self._release_preflight_result(version)
@@ -2746,6 +2776,34 @@ class CommitteeApp(tk.Tk):
             target_text=self.autopilot_status_text,
             on_finish=self._after_autopilot_cycle,
         )
+
+    def _create_patch_work_order(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().create_patch_work_order()
+
+        self._replace_text(
+            self.autopilot_status_text,
+            "Creating Patch Work Order...\n\n"
+            "Phoenix will read the current stage plan and write a local patch work order. "
+            "No model call or file patch is applied in this step.",
+        )
+        self._run_background(
+            "Patch work order",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_patch_work_order,
+        )
+
+    def _after_patch_work_order(self, result: Any) -> None:
+        self._refresh_stage_plan_ui()
+        if isinstance(result, dict):
+            paths = result.get("paths") or {}
+            summary = paths.get("summary_path")
+            if summary:
+                self._log(f"Patch work order created: {summary}")
 
     def _run_autopilot_cycle(self) -> None:
         if not self._save_autopilot_settings():

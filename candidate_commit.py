@@ -19,6 +19,7 @@ DEFAULT_COMPILE_MODULES = [
     "model_committee_gui.py",
     "model_committee_patch.py",
     "phoenix_autopilot.py",
+    "phoenix_patch_plan.py",
     "phoenix_reliability.py",
     "phoenix_release.py",
     "phoenix_research.py",
@@ -28,6 +29,7 @@ DEFAULT_COMPILE_MODULES = [
 DEFAULT_TEST_MODULES = [
     "tests.test_model_committee_patch",
     "tests.test_phoenix_autopilot",
+    "tests.test_phoenix_patch_plan",
     "tests.test_phoenix_reliability",
     "tests.test_phoenix_release",
     "tests.test_phoenix_research",

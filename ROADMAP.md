@@ -206,3 +206,21 @@ Acceptance criteria:
 - After candidate commit, Release Preflight can become READY for the same version.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v1.5 from candidate to released.
+
+## v1.6 - Autopilot Patch Work Order Layer
+
+Goal: connect the autonomous stage-plan layer to Patch Lab by turning the current objective into a local, auditable patch work order before any model-generated diff is applied.
+
+Core outcomes:
+- Autopilot can create a Patch Work Order from the current target version, active stage, stage-plan state, next action, blockers, and self-iteration files.
+- Work orders are written as JSON and Markdown under ignored local `patch_sessions/work_orders/`.
+- Work orders include requirement, editable paths, rejected/private paths, acceptance criteria, safety limits, and the expected Plan -> Patch Proposal -> Review -> Approve -> Apply -> Verify -> Rollback workflow.
+- Runtime/private paths such as `committee_config.json`, `deepseek_api_key.txt`, `runs/`, `stage_plans/`, and `patch_sessions/` are excluded from editable paths.
+- Autopilot UI includes a `Create Patch Work Order` button and records the work order as stage-plan progress.
+
+Acceptance criteria:
+- Creating a work order does not call remote models and does not apply patches.
+- Safe editable files are listed in the work order; private/runtime paths are rejected with reasons.
+- Stage Plan Status shows the latest patch work order when one has been created.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v1.6 from candidate to released.
