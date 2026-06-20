@@ -1103,6 +1103,8 @@ class CommitteeApp(tk.Tk):
         self.autopilot_patch_loop_max_var = tk.StringVar()
         self.autopilot_patch_loop_allow_apply_var = tk.BooleanVar()
         self.autopilot_patch_loop_require_approval_var = tk.BooleanVar()
+        self.autopilot_patch_loop_auto_repair_var = tk.BooleanVar()
+        self.autopilot_patch_loop_repair_max_var = tk.StringVar()
         self.autopilot_patch_loop_semantic_review_var = tk.BooleanVar()
         self.autopilot_patch_loop_verify_var = tk.StringVar()
         self.autopilot_semantic_gate_verdict_var = tk.StringVar(value="NO REVIEW")
@@ -1129,6 +1131,8 @@ class CommitteeApp(tk.Tk):
         ttk.Entry(grid, textvariable=self.autopilot_patch_loop_max_var).grid(row=7, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
         ttk.Label(grid, text="Patch verify command").grid(row=8, column=0, sticky=tk.W, pady=4)
         ttk.Entry(grid, textvariable=self.autopilot_patch_loop_verify_var).grid(row=8, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        ttk.Label(grid, text="Repair attempts").grid(row=9, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_patch_loop_repair_max_var).grid(row=9, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
         grid.columnconfigure(1, weight=1)
 
         checks = ttk.Frame(left, style="Panel.TFrame")
@@ -1142,6 +1146,7 @@ class CommitteeApp(tk.Tk):
         ttk.Checkbutton(patch_checks, text="Patch loop enabled", variable=self.autopilot_patch_loop_enabled_var).pack(side=tk.LEFT, padx=(0, 16))
         ttk.Checkbutton(patch_checks, text="Allow controlled apply", variable=self.autopilot_patch_loop_allow_apply_var).pack(side=tk.LEFT, padx=(0, 16))
         ttk.Checkbutton(patch_checks, text="Require patch approval", variable=self.autopilot_patch_loop_require_approval_var).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(patch_checks, text="Auto repair after verify fail", variable=self.autopilot_patch_loop_auto_repair_var).pack(side=tk.LEFT, padx=(0, 16))
         ttk.Checkbutton(patch_checks, text="Require semantic review", variable=self.autopilot_patch_loop_semantic_review_var).pack(side=tk.LEFT)
 
         semantic_panel = tk.Frame(
@@ -2614,6 +2619,8 @@ class CommitteeApp(tk.Tk):
         self.autopilot_patch_loop_max_var.set(str(self.autopilot_config.get("patch_loop_max_iterations") or 1))
         self.autopilot_patch_loop_allow_apply_var.set(bool(self.autopilot_config.get("patch_loop_allow_apply", False)))
         self.autopilot_patch_loop_require_approval_var.set(bool(self.autopilot_config.get("patch_loop_require_approval", True)))
+        self.autopilot_patch_loop_auto_repair_var.set(bool(self.autopilot_config.get("patch_loop_auto_repair", True)))
+        self.autopilot_patch_loop_repair_max_var.set(str(self.autopilot_config.get("patch_loop_max_repair_attempts") or 1))
         self.autopilot_patch_loop_semantic_review_var.set(bool(self.autopilot_config.get("patch_loop_semantic_review_required", True)))
         self.autopilot_patch_loop_verify_var.set(str(self.autopilot_config.get("patch_loop_verify_command") or ""))
         checkpoint_paths = self.autopilot_config.get("git_checkpoint_paths") or []
@@ -2719,6 +2726,7 @@ class CommitteeApp(tk.Tk):
         try:
             max_cycles = self._positive_int_from_setting(self.autopilot_max_cycles_var, "Max cycles per start")
             patch_loop_max = self._positive_int_from_setting(self.autopilot_patch_loop_max_var, "Patch loop max")
+            repair_attempts = self._positive_int_from_setting(self.autopilot_patch_loop_repair_max_var, "Repair attempts")
         except ValueError as exc:
             messagebox.showerror("Invalid autopilot settings", str(exc))
             return False
@@ -2735,6 +2743,8 @@ class CommitteeApp(tk.Tk):
         config["patch_loop_max_iterations"] = min(max(patch_loop_max, 1), 5)
         config["patch_loop_allow_apply"] = bool(self.autopilot_patch_loop_allow_apply_var.get())
         config["patch_loop_require_approval"] = bool(self.autopilot_patch_loop_require_approval_var.get())
+        config["patch_loop_auto_repair"] = bool(self.autopilot_patch_loop_auto_repair_var.get())
+        config["patch_loop_max_repair_attempts"] = min(max(repair_attempts, 1), 4)
         config["patch_loop_semantic_review_required"] = bool(self.autopilot_patch_loop_semantic_review_var.get())
         config["patch_loop_verify_command"] = self.autopilot_patch_loop_verify_var.get().strip()
         config["git_checkpoint_paths"] = self._split_setting_list(self.autopilot_git_paths_var.get())
@@ -2759,6 +2769,7 @@ class CommitteeApp(tk.Tk):
             f"Allow git tag: {config['allow_git_tag']} ({config['git_tag_name'] or 'no tag'})\n"
             f"Patch loop: enabled={config['patch_loop_enabled']}; max={config['patch_loop_max_iterations']}; "
             f"allow_apply={config['patch_loop_allow_apply']}; require_approval={config['patch_loop_require_approval']}; "
+            f"auto_repair={config['patch_loop_auto_repair']}; repair_attempts={config['patch_loop_max_repair_attempts']}; "
             f"semantic_review={config['patch_loop_semantic_review_required']}\n"
             f"Models: {', '.join(config['models']) or 'auto'}",
         )
@@ -3108,11 +3119,17 @@ class CommitteeApp(tk.Tk):
                 "proposal, manifest, and pipeline evidence.",
             )
         else:
+            repair_note = (
+                f"Verification failure can trigger up to {self.autopilot_patch_loop_repair_max_var.get().strip() or '1'} automatic repair attempt(s)."
+                if self.autopilot_patch_loop_auto_repair_var.get()
+                else "Verification failure will stop after writing a repair Work Order."
+            )
             self._replace_text(
                 self.autopilot_status_text,
                 "Patch/repair loop starting...\n\n"
                 "Phoenix will use the latest Patch Work Order, generate a diff, write review evidence, and only apply "
-                "if the saved controls explicitly allow it.",
+                "if the saved controls explicitly allow it.\n\n"
+                + repair_note,
             )
         self._refresh_semantic_gate_panel(
             {

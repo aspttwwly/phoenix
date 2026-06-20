@@ -64,6 +64,8 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "patch_loop_require_approval": True,
     "patch_loop_verify_command": "",
     "patch_loop_models": [],
+    "patch_loop_auto_repair": True,
+    "patch_loop_max_repair_attempts": 1,
     "patch_loop_semantic_review_required": True,
     "patch_loop_semantic_review_models": [],
     "review_max_file_chars": 12000,
@@ -800,11 +802,14 @@ class PhoenixAutopilot:
         allow_apply = bool(self.autopilot_config.get("patch_loop_allow_apply", False))
         require_approval = bool(self.autopilot_config.get("patch_loop_require_approval", True))
         approved_for_apply = bool(allow_apply and not require_approval)
+        auto_repair = bool(self.autopilot_config.get("patch_loop_auto_repair", True))
+        max_repair_attempts = self._patch_loop_max_repair_attempts(max_iterations)
         semantic_review_required = bool(self.autopilot_config.get("patch_loop_semantic_review_required", True))
         verify_command = str(self.autopilot_config.get("patch_loop_verify_command") or "").strip()
         workflow = ControlledPatchWorkflow(self.root)
         iterations: List[Dict[str, Any]] = []
         blockers: List[str] = []
+        repair_attempts_used = 0
         status = "blocked"
         next_action = "Inspect the patch loop record and repair the blocker."
 
@@ -824,6 +829,10 @@ class PhoenixAutopilot:
                 "iteration": index,
                 "work_order_id": current_work_order.get("work_order_id", ""),
                 "work_order_source": current_work_order.get("source", ""),
+                "attempt_type": "repair" if str(current_work_order.get("source") or "") == "verification_failure_repair" else "initial",
+                "repair_attempt": repair_attempts_used
+                if str(current_work_order.get("source") or "") == "verification_failure_repair"
+                else 0,
                 "status": "running",
                 "session_id": "",
                 "proposal_source": "provided" if seeded_diff else "model",
@@ -847,6 +856,9 @@ class PhoenixAutopilot:
                         "work_order_id": current_work_order.get("work_order_id", ""),
                         "allow_apply": allow_apply,
                         "require_approval": require_approval,
+                        "auto_repair": auto_repair,
+                        "max_repair_attempts": max_repair_attempts,
+                        "repair_attempt": iteration.get("repair_attempt", 0),
                         "semantic_review_required": semantic_review_required,
                     },
                 )
@@ -1031,9 +1043,45 @@ class PhoenixAutopilot:
             iteration["status"] = "repair_work_order_created"
             iteration["artifacts"]["verification_failure"] = failure_files
             iteration["artifacts"]["repair_work_order"] = repair_paths
+            repair_status = {
+                "auto_repair_enabled": auto_repair,
+                "repair_attempts_used": repair_attempts_used,
+                "max_repair_attempts": max_repair_attempts,
+                "repair_work_order_id": repair_work_order.get("work_order_id", ""),
+                "will_retry": False,
+                "next_iteration": None,
+                "limit_reason": "",
+            }
             current_work_order = repair_work_order
-            status = "repair_needed"
-            next_action = "Run the next patch-loop iteration to generate a minimal repair diff."
+            if auto_repair and repair_attempts_used < max_repair_attempts and index < max_iterations:
+                repair_attempts_used += 1
+                repair_status["repair_attempts_used"] = repair_attempts_used
+                repair_status["will_retry"] = True
+                repair_status["next_iteration"] = index + 1
+                iteration["repair"] = repair_status
+                status = "repair_retry_pending"
+                next_action = (
+                    f"Automatic repair attempt {repair_attempts_used}/{max_repair_attempts} "
+                    "will generate a repair diff, run semantic review, apply, and verify next."
+                )
+                continue
+            if not auto_repair:
+                repair_status["limit_reason"] = "Auto repair is disabled."
+                status = "repair_needed"
+                next_action = "Auto repair is disabled; inspect the repair Work Order before continuing manually."
+            elif repair_attempts_used >= max_repair_attempts:
+                message = f"Auto repair attempt limit reached ({repair_attempts_used}/{max_repair_attempts})."
+                repair_status["limit_reason"] = message
+                iteration["blockers"].append(message)
+                blockers.append(message)
+                status = "blocked"
+                next_action = "Inspect the repair Work Order and raise the repair limit only if the scope is still safe."
+            else:
+                repair_status["limit_reason"] = "Patch loop reached max iterations."
+                status = "repair_needed"
+                next_action = "Patch loop reached its iteration limit after verification failure; inspect the repair Work Order."
+            iteration["repair"] = repair_status
+            break
 
         if status == "repair_needed" and len(iterations) >= max_iterations:
             status = "blocked"
@@ -1051,6 +1099,9 @@ class PhoenixAutopilot:
             "allow_apply": allow_apply,
             "require_approval": require_approval,
             "approved_for_apply": approved_for_apply,
+            "auto_repair": auto_repair,
+            "max_repair_attempts": max_repair_attempts,
+            "repair_attempts_used": repair_attempts_used,
             "semantic_review_required": semantic_review_required,
             "verify_command": verify_command,
             "iterations": iterations,
@@ -1074,6 +1125,7 @@ class PhoenixAutopilot:
             f"Iterations: {len(result.get('iterations') or [])}/{result.get('max_iterations')}",
             f"Apply allowed: {result.get('allow_apply')}",
             f"Require approval: {result.get('require_approval')}",
+            f"Auto repair: {result.get('auto_repair')} ({result.get('repair_attempts_used')}/{result.get('max_repair_attempts')})",
             f"Semantic review required: {result.get('semantic_review_required')}",
             "",
             "Next action:",
@@ -1093,6 +1145,7 @@ class PhoenixAutopilot:
         for item in result.get("iterations") or []:
             lines.append(
                 f"- #{item.get('iteration')} {item.get('status')} "
+                f"type={item.get('attempt_type', 'initial')} repair_attempt={item.get('repair_attempt', 0)} "
                 f"work_order={item.get('work_order_id')} session={item.get('session_id')}"
             )
             manifest = item.get("manifest") or {}
@@ -1118,6 +1171,17 @@ class PhoenixAutopilot:
                         lines.extend(f"    - {key}: {value}" for key, value in evidence.items())
                     else:
                         lines.append(f"    - {evidence}")
+            repair = item.get("repair") or {}
+            if repair:
+                lines.append(
+                    "  repair: "
+                    f"auto={repair.get('auto_repair_enabled')} "
+                    f"will_retry={repair.get('will_retry')} "
+                    f"attempts={repair.get('repair_attempts_used')}/{repair.get('max_repair_attempts')} "
+                    f"next_iteration={repair.get('next_iteration') or 'none'}"
+                )
+                if repair.get("limit_reason"):
+                    lines.append(f"  repair limit: {repair.get('limit_reason')}")
             for blocker in item.get("blockers") or []:
                 lines.append(f"  blocker: {blocker}")
         return "\n".join(lines).rstrip()
@@ -1128,6 +1192,15 @@ class PhoenixAutopilot:
         except (TypeError, ValueError):
             value = 1
         return min(max(value, 1), 5)
+
+    def _patch_loop_max_repair_attempts(self, max_iterations: Optional[int] = None) -> int:
+        if max_iterations is None:
+            max_iterations = self._patch_loop_max_iterations()
+        try:
+            value = int(self.autopilot_config.get("patch_loop_max_repair_attempts", 1))
+        except (TypeError, ValueError):
+            value = 1
+        return min(max(value, 0), max(max_iterations - 1, 0), 4)
 
     def _patch_loop_models(self) -> List[str]:
         configured = self.autopilot_config.get("patch_loop_models") or []
@@ -1478,6 +1551,9 @@ class PhoenixAutopilot:
                     "max_iterations": result.get("max_iterations"),
                     "allow_apply": result.get("allow_apply"),
                     "require_approval": result.get("require_approval"),
+                    "auto_repair": result.get("auto_repair"),
+                    "max_repair_attempts": result.get("max_repair_attempts"),
+                    "repair_attempts_used": result.get("repair_attempts_used"),
                     "semantic_review_required": result.get("semantic_review_required"),
                 },
                 blockers=result.get("blockers") or [],

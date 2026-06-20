@@ -335,3 +335,22 @@ Acceptance criteria:
 - Evidence file paths are visible without committing `runs/` or `patch_sessions/`.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v2.2 from candidate to released.
+
+## v2.3 - Automatic Repair Retry Slice
+
+Goal: let Autopilot recover from a failed verification by automatically attempting a bounded repair diff while preserving semantic review and apply safety.
+
+Core outcomes:
+- Patch-loop config includes `patch_loop_auto_repair` and `patch_loop_max_repair_attempts`.
+- After verification failure, Phoenix writes the failure sample and repair Work Order, then continues automatically only when repair is enabled and limits allow it.
+- Automatic repair attempts run the full safety path again: repair diff generation, manifest, Semantic Gate, controlled apply, and verification.
+- Patch-loop records show initial vs repair iterations, repair attempt numbers, retry decisions, and limit reasons.
+- The Autopilot GUI exposes auto-repair enablement and repair-attempt limits.
+
+Acceptance criteria:
+- A failed first verify can automatically proceed to a repair diff and reach verified status.
+- Repair attempts never exceed `patch_loop_max_repair_attempts` or total patch-loop iteration limits.
+- Semantic review remains required before every repair apply when configured.
+- Disabled or exhausted auto repair stops with a repair Work Order instead of silently continuing.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.3 from candidate to released.

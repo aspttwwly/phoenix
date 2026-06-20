@@ -474,6 +474,98 @@ class PhoenixAutopilotTests(unittest.TestCase):
         self.assertEqual(latest["source"], "verification_failure_repair")
         self.assertIn("def value(:", target_text)
 
+    def test_patch_loop_auto_repair_attempt_verifies_after_failure(self):
+        class SequencedRepairAutopilot(PhoenixAutopilot):
+            def __init__(self, *args, repair_diff: str, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.repair_diff = repair_diff
+                self.generated_repairs = 0
+                self.semantic_reviews = 0
+
+            def _generate_patch_loop_diff(self, **_kwargs):
+                self.generated_repairs += 1
+                return {
+                    "ok": True,
+                    "diff": self.repair_diff,
+                    "dry_run": False,
+                    "models": ["repair_model"],
+                    "report_path": "",
+                    "error": "",
+                }
+
+            def _run_patch_semantic_review(self, **_kwargs):
+                self.semantic_reviews += 1
+                return self._normalize_patch_semantic_review(
+                    {
+                        "ok": True,
+                        "verdict": "APPROVE",
+                        "reason": "Automated test approval.",
+                        "models": ["semantic_model"],
+                        "dry_run": False,
+                    }
+                ) or {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True, text=True)
+            target = root / "app.py"
+            target.write_text("def value():\n    return 1\n", encoding="utf-8")
+            failing_diff = (
+                "diff --git a/app.py b/app.py\n"
+                "--- a/app.py\n"
+                "+++ b/app.py\n"
+                "@@ -1,2 +1,2 @@\n"
+                "-def value():\n"
+                "+def value(:\n"
+                "     return 1\n"
+            )
+            repair_diff = (
+                "diff --git a/app.py b/app.py\n"
+                "--- a/app.py\n"
+                "+++ b/app.py\n"
+                "@@ -1,2 +1,2 @@\n"
+                "-def value(:\n"
+                "+def value():\n"
+                "     return 1\n"
+            )
+            autopilot = SequencedRepairAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "auto_stage_plan": False,
+                    "patch_work_order_files": ["app.py"],
+                    "patch_loop_max_iterations": 2,
+                    "patch_loop_allow_apply": True,
+                    "patch_loop_require_approval": False,
+                    "patch_loop_auto_repair": True,
+                    "patch_loop_max_repair_attempts": 1,
+                    "patch_loop_semantic_review_required": True,
+                },
+                repair_diff=repair_diff,
+            )
+            autopilot.create_patch_work_order("Keep app.py compiling.")
+
+            result = autopilot.run_patch_repair_loop(proposal_diff=failing_diff)
+            target_text = target.read_text(encoding="utf-8")
+
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["repair_attempts_used"], 1)
+        self.assertEqual(result["max_repair_attempts"], 1)
+        self.assertTrue(result["auto_repair"])
+        self.assertEqual(len(result["iterations"]), 2)
+        first, second = result["iterations"]
+        self.assertEqual(first["status"], "repair_work_order_created")
+        self.assertTrue(first["repair"]["will_retry"])
+        self.assertEqual(first["repair"]["next_iteration"], 2)
+        self.assertEqual(second["attempt_type"], "repair")
+        self.assertEqual(second["repair_attempt"], 1)
+        self.assertEqual(second["status"], "verified")
+        self.assertEqual(second["work_order_source"], "verification_failure_repair")
+        self.assertEqual(target_text, "def value():\n    return 1\n")
+        self.assertEqual(autopilot.generated_repairs, 1)
+        self.assertEqual(autopilot.semantic_reviews, 2)
+
     def test_patch_loop_semantic_review_blocks_apply(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
