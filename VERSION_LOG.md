@@ -16,7 +16,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v1.2 | Released | 2026-06-20 | `v1.2` | Multi-File Patch Safety Layer: structured diff analysis, private-config blocking, risky-line warnings, and model-visible patch safety evidence. | `docs/verification/v1.2.md` | `docs/committee_reviews/v1.2-final.md` |
 | v1.3 | Released | 2026-06-20 | `v1.3` | Patch Manifest Evidence Layer: durable patch manifests with approval state, apply readiness, risk reasons, verification plan, and committee-visible evidence. | `docs/verification/v1.3.md` | `docs/committee_reviews/v1.3-final.md` |
 | v1.4 | Released | 2026-06-20 | `v1.4` | Release Integrity Preflight Layer: GUI and release-gate preflight for committed candidate code, draft docs, tag availability, and complete rollback points. | `docs/verification/v1.4.md` | `docs/committee_reviews/v1.4-final.md` |
-| v1.5 | Candidate | 2026-06-20 | pending | Candidate Commit Automation Layer: generic candidate commit runner, GUI commit button, verification-first staging, and local-only config exclusion. | `docs/verification/v1.5-draft.md` | `docs/committee_reviews/v1.5-draft.md` |
+| v1.5 | Released | 2026-06-20 | `v1.5` | Candidate Commit Automation Layer: generic candidate commit runner, GUI commit button, verification-first staging, and local-only config exclusion. | `docs/verification/v1.5.md` | `docs/committee_reviews/v1.5-final.md` |
 
 ## Current Working Notes
 
@@ -33,3 +33,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v1.4 candidate adds release preflight to prevent incomplete release tags.
 - v1.4 released after live DeepSeek gate `autopilot_20260620_192031`.
 - v1.5 candidate adds generic candidate commit automation before release preflight/gate.
+- v1.5 released after live DeepSeek gate `autopilot_20260620_193948`.
