@@ -202,6 +202,11 @@ class PhoenixPatchPlanStore:
                     "active_stage": str(order.get("active_stage") or ""),
                     "work_order": order,
                     "blockers": blockers,
+                    "attempts": 0,
+                    "retry_count": 0,
+                    "last_attempt_at": "",
+                    "skip_reason": "",
+                    "recovery_action": "",
                     "evidence_chain": [
                         {
                             "kind": "work_order",
@@ -316,10 +321,18 @@ class PhoenixPatchPlanStore:
                     f"- Target: `{item.get('target_version')}`",
                     f"- Stage: `{item.get('active_stage')}`",
                     f"- Started: `{item.get('started_at') or '(not started)'}`",
+                    f"- Attempts: `{item.get('attempts', 0)}`",
+                    f"- Retries: `{item.get('retry_count', 0)}`",
                     f"- Completed: `{item.get('completed_at') or '(not completed)'}`",
                     f"- Result: {item.get('result_summary') or '(none)'}",
                 ]
             )
+            if item.get("skip_reason"):
+                lines.append(f"- Skip reason: {item.get('skip_reason')}")
+            if item.get("memory_summary"):
+                lines.append(f"- Memory: {item.get('memory_summary')}")
+            if item.get("eval_regression_summary"):
+                lines.append(f"- Eval regression: {item.get('eval_regression_summary')}")
             task_blockers = item.get("blockers") or []
             if task_blockers:
                 lines.extend(["", "Blockers:"])

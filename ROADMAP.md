@@ -411,3 +411,23 @@ Acceptance criteria:
 - Research Memory lookup/eval errors do not bypass existing apply safety gates.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v2.6 from candidate to released.
+
+## v2.7 - Queue Recovery Slice
+
+Goal: make the Work Order Queue recoverable after a blocked task so users can retry, skip, or resume queued work without rebuilding queue state.
+
+Core outcomes:
+- Queue tasks track attempts, retry counts, last attempt time, recovery action, skip reason, blockers, memory summaries, eval regression summaries, and evidence chains.
+- Blocked tasks can be marked retry-ready and run again through the existing patch loop.
+- Blocked tasks can be skipped with a recorded reason so later queued tasks can continue.
+- Resume only runs queued tasks that are pending or retry-ready and preserves completed, blocked, and skipped history.
+- GUI controls expose resume, retry, and skip actions from Autopilot, and the Action Queue shows recovery details.
+
+Acceptance criteria:
+- A blocked queue task can be retried and then completed while preserving both attempts.
+- A blocked queue task can be skipped and later tasks can resume.
+- Queue evidence includes task attempts, retry/skip decisions, Research Memory summaries, and eval-regression summaries when present.
+- Recovery actions do not bypass existing manifest, approval, Semantic Gate, controlled apply, or verification requirements.
+- Queue files stay under ignored local `patch_sessions/`.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.7 from candidate to released.

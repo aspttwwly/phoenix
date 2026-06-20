@@ -1216,6 +1216,9 @@ class CommitteeApp(tk.Tk):
         ttk.Button(right, text="Create Patch Work Order", command=self._create_patch_work_order).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Create Work Order Queue", command=self._create_work_order_queue).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Run Work Order Queue", command=self._run_work_order_queue).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Resume Work Order Queue", command=self._resume_work_order_queue).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Retry Blocked Queue Task", command=self._retry_work_order_queue_task).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Skip Blocked Queue Task", command=self._skip_work_order_queue_task).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Run Patch/Repair Loop", command=self._run_autopilot_patch_loop).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Start Loop", command=lambda: self._run_autopilot_loop(resume=False)).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Stop Loop", command=self._stop_autopilot_loop).pack(fill=tk.X, pady=(8, 0))
@@ -2242,8 +2245,15 @@ class CommitteeApp(tk.Tk):
                     blockers = "; ".join(task.get("blockers") or [])
                     suffix = f" | blocker: {blockers}" if blockers else ""
                     detail_lines.append(
-                        f"- #{task.get('position')} {task.get('status')} {task.get('work_order_id')}{suffix}"
+                        f"- #{task.get('position')} {task.get('status')} {task.get('work_order_id')} "
+                        f"attempts={task.get('attempts', 0)} retries={task.get('retry_count', 0)}{suffix}"
                     )
+                    if task.get("skip_reason"):
+                        detail_lines.append(f"  skip: {task.get('skip_reason')}")
+                    if task.get("memory_summary"):
+                        detail_lines.append(f"  memory: {task.get('memory_summary')}")
+                    if task.get("eval_regression_summary"):
+                        detail_lines.append(f"  eval: {task.get('eval_regression_summary')}")
                 self.action_items.append(
                     {
                         "title": f"Work Order Queue is {queue_status}",
@@ -3170,6 +3180,76 @@ class CommitteeApp(tk.Tk):
         )
         self._run_background(
             "Work Order queue run",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_work_order_queue,
+        )
+
+    def _resume_work_order_queue(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        if not self.autopilot_patch_loop_enabled_var.get():
+            messagebox.showwarning(
+                "Patch loop disabled",
+                "Enable `Patch loop enabled` before resuming the Work Order queue.",
+            )
+            return
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().resume_work_order_queue()
+
+        self._replace_text(
+            self.autopilot_status_text,
+            "Resuming Work Order Queue...\n\n"
+            "Phoenix will continue queued or retry-ready tasks and preserve recovery evidence.",
+        )
+        self._run_background(
+            "Work Order queue resume",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_work_order_queue,
+        )
+
+    def _retry_work_order_queue_task(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().retry_work_order_queue_task(reason="Retry requested from Phoenix GUI.")
+
+        self._replace_text(
+            self.autopilot_status_text,
+            "Marking blocked Work Order task for retry...\n\n"
+            "The queue will keep prior evidence and set the blocked task to retry_ready.",
+        )
+        self._run_background(
+            "Work Order queue retry",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_work_order_queue,
+        )
+
+    def _skip_work_order_queue_task(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        reason = simpledialog.askstring(
+            "Skip queue task",
+            "Reason for skipping the blocked Work Order task:",
+            parent=self,
+        )
+        if reason is None:
+            return
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().skip_work_order_queue_task(reason=reason.strip() or "Skipped from Phoenix GUI.")
+
+        self._replace_text(
+            self.autopilot_status_text,
+            "Skipping blocked Work Order task...\n\n"
+            "Phoenix will keep the task evidence, mark it skipped, and recalculate the queue.",
+        )
+        self._run_background(
+            "Work Order queue skip",
             work,
             target_text=self.autopilot_status_text,
             on_finish=self._after_work_order_queue,

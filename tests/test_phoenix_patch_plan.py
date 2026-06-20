@@ -187,6 +187,8 @@ class PhoenixPatchPlanStoreTests(unittest.TestCase):
         self.assertEqual(len(loaded["items"]), 2)
         self.assertEqual(loaded["items"][0]["status"], "queued")
         self.assertEqual(loaded["items"][1]["status"], "blocked")
+        self.assertEqual(loaded["items"][0]["attempts"], 0)
+        self.assertEqual(loaded["items"][0]["retry_count"], 0)
         self.assertTrue(loaded["items"][0]["evidence_chain"])
         self.assertIn("Phoenix Work Order Queue", markdown)
         self.assertIn("Blocked queued task", json.dumps(loaded, ensure_ascii=False))
@@ -271,8 +273,129 @@ class PhoenixAutopilotPatchWorkOrderTests(unittest.TestCase):
         self.assertEqual(loaded["items"][0]["status"], "completed")
         self.assertEqual(loaded["items"][1]["status"], "semantic_review_blocked")
         self.assertEqual(loaded["items"][1]["blockers"], ["simulated blocker"])
-        self.assertEqual(len(loaded["items"][0]["evidence_chain"]), 3)
-        self.assertEqual(len(loaded["items"][1]["evidence_chain"]), 3)
+        self.assertEqual(loaded["items"][0]["attempts"], 1)
+        self.assertEqual(loaded["items"][1]["attempts"], 1)
+        self.assertGreaterEqual(len(loaded["items"][0]["evidence_chain"]), 4)
+        self.assertGreaterEqual(len(loaded["items"][1]["evidence_chain"]), 4)
+        self.assertEqual(autopilot.seen_work_orders, [first["work_order_id"], second["work_order_id"]])
+
+    def test_work_order_queue_retry_blocked_task_then_resume(self) -> None:
+        class QueueAutopilot(PhoenixAutopilot):
+            def __init__(self, *args, statuses: list[str], **kwargs):
+                super().__init__(*args, **kwargs)
+                self.statuses = list(statuses)
+                self.seen_work_orders: list[str] = []
+
+            def run_patch_repair_loop(self, proposal_diff: str = "", semantic_review=None):
+                work_order = self.patch_plan_store.read_latest_work_order()
+                self.seen_work_orders.append(work_order["work_order_id"])
+                status = self.statuses.pop(0)
+                return {
+                    "schema": "phoenix_autopilot_patch_loop_v1",
+                    "loop_id": f"loop-{len(self.seen_work_orders)}",
+                    "status": status,
+                    "records": {
+                        "json_path": str(self.root / f"loop-{len(self.seen_work_orders)}.json"),
+                        "summary_path": str(self.root / f"loop-{len(self.seen_work_orders)}.md"),
+                    },
+                    "blockers": [] if status == "verified" else ["needs another try"],
+                    "next_action": "done" if status == "verified" else "retry after repair",
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = PhoenixPatchPlanStore(root)
+            work_order = store.build_work_order(
+                target_version="v2.7",
+                active_stage="v2.7",
+                editable_paths=["phoenix_autopilot.py"],
+                requirement="Retry blocked task.",
+            )
+            autopilot = QueueAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {"auto_stage_plan": False},
+                statuses=["semantic_review_blocked", "verified"],
+            )
+            queue = store.build_work_order_queue([work_order], title="v2.7 queue")
+
+            first = autopilot.run_work_order_queue(queue)
+            retry = autopilot.retry_work_order_queue_task(reason="Fix is ready.")
+            resumed = autopilot.resume_work_order_queue()
+            loaded = autopilot.patch_plan_store.read_latest_work_order_queue()
+
+        self.assertEqual(first["status"], "blocked")
+        self.assertEqual(retry["task"]["status"], "retry_ready")
+        self.assertEqual(loaded["status"], "completed")
+        self.assertEqual(loaded["items"][0]["status"], "completed")
+        self.assertEqual(loaded["items"][0]["attempts"], 2)
+        self.assertEqual(loaded["items"][0]["retry_count"], 1)
+        self.assertEqual(autopilot.seen_work_orders, [work_order["work_order_id"], work_order["work_order_id"]])
+        self.assertIn("All queued Work Orders", resumed["next_action"])
+
+    def test_work_order_queue_skip_blocked_task_allows_later_resume(self) -> None:
+        class QueueAutopilot(PhoenixAutopilot):
+            def __init__(self, *args, statuses: list[str], **kwargs):
+                super().__init__(*args, **kwargs)
+                self.statuses = list(statuses)
+                self.seen_work_orders: list[str] = []
+
+            def run_patch_repair_loop(self, proposal_diff: str = "", semantic_review=None):
+                work_order = self.patch_plan_store.read_latest_work_order()
+                self.seen_work_orders.append(work_order["work_order_id"])
+                status = self.statuses.pop(0)
+                return {
+                    "schema": "phoenix_autopilot_patch_loop_v1",
+                    "loop_id": f"loop-{len(self.seen_work_orders)}",
+                    "status": status,
+                    "records": {
+                        "json_path": str(self.root / f"loop-{len(self.seen_work_orders)}.json"),
+                        "summary_path": str(self.root / f"loop-{len(self.seen_work_orders)}.md"),
+                    },
+                    "blockers": [] if status == "verified" else ["blocked by scope"],
+                    "next_action": "done" if status == "verified" else "skip or retry",
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = PhoenixPatchPlanStore(root)
+            first = store.build_work_order(
+                target_version="v2.7",
+                active_stage="v2.7",
+                editable_paths=["phoenix_autopilot.py"],
+                requirement="First task blocks.",
+            )
+            second = store.build_work_order(
+                target_version="v2.7",
+                active_stage="v2.7",
+                editable_paths=["model_committee_gui.py"],
+                requirement="Second task can continue.",
+            )
+            autopilot = QueueAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {"auto_stage_plan": False},
+                statuses=["semantic_review_blocked", "verified"],
+            )
+            queue = store.build_work_order_queue([first, second], title="v2.7 queue")
+
+            blocked = autopilot.run_work_order_queue(queue)
+            still_blocked = autopilot.resume_work_order_queue()
+            skipped = autopilot.skip_work_order_queue_task(reason="Defer unsafe scope.")
+            resumed = autopilot.resume_work_order_queue()
+            loaded = autopilot.patch_plan_store.read_latest_work_order_queue()
+
+        self.assertEqual(blocked["status"], "blocked")
+        self.assertEqual(still_blocked["status"], "blocked")
+        self.assertEqual(still_blocked["executed"], 0)
+        self.assertEqual(skipped["task"]["status"], "skipped")
+        self.assertEqual(skipped["status"], "paused")
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(loaded["items"][0]["status"], "skipped")
+        self.assertEqual(loaded["items"][0]["skip_reason"], "Defer unsafe scope.")
+        self.assertEqual(loaded["items"][1]["status"], "completed")
         self.assertEqual(autopilot.seen_work_orders, [first["work_order_id"], second["work_order_id"]])
 
 

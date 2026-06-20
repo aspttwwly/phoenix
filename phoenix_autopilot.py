@@ -849,14 +849,45 @@ class PhoenixAutopilot:
         for item in items:
             if max_tasks is not None and executed >= max_tasks:
                 break
-            if str(item.get("status") or "") not in {"queued", "retry_ready"}:
+            status = str(item.get("status") or "")
+            if status in {"completed", "skipped"}:
                 continue
+            if status not in {"queued", "retry_ready"}:
+                blockers = list(item.get("blockers") or [])
+                if not blockers:
+                    blockers = [
+                        str(
+                            item.get("result_summary")
+                            or item.get("patch_loop_status")
+                            or status
+                            or "Work Order task is blocked."
+                        )
+                    ]
+                item["blockers"] = blockers
+                item["recovery_action"] = item.get("recovery_action") or "retry_or_skip"
+                item["updated_at"] = _utc_now()
+                queue["status"] = "blocked"
+                queue["blockers"] = [f"{item.get('work_order_id')}: " + "; ".join(blockers)]
+                queue["next_action"] = f"Resolve blocked task {item.get('work_order_id')} before continuing the queue."
+                paths = self.patch_plan_store.write_work_order_queue(queue)
+                stopped_on_blocker = True
+                break
             work_order = item.get("work_order") or {}
             item["status"] = "running"
             item["started_at"] = item.get("started_at") or _utc_now()
+            item["last_attempt_at"] = _utc_now()
+            item["attempts"] = int(item.get("attempts") or 0) + 1
             item["updated_at"] = _utc_now()
-            item.setdefault("blockers", [])
+            item["blockers"] = []
             item.setdefault("evidence_chain", [])
+            item["evidence_chain"].append(
+                {
+                    "kind": "queue_task_attempt",
+                    "summary": f"Started queue task attempt {item.get('attempts')} for {item.get('work_order_id')}.",
+                    "attempt": item.get("attempts"),
+                    "time": item.get("last_attempt_at"),
+                }
+            )
             self.patch_plan_store.write_work_order_queue(queue)
             work_order_paths = self.patch_plan_store.write_work_order(work_order)
             item["evidence_chain"].append(
@@ -879,10 +910,28 @@ class PhoenixAutopilot:
             )
             item["patch_loop_status"] = loop_result.get("status")
             item["result_summary"] = str(loop_result.get("next_action") or loop_result.get("status") or "")
+            item["memory_summary"] = self._queue_memory_summary(loop_result)
+            item["eval_regression_summary"] = self._queue_eval_regression_summary(loop_result)
+            if item["memory_summary"]:
+                item["evidence_chain"].append(
+                    {
+                        "kind": "research_memory",
+                        "summary": item["memory_summary"],
+                    }
+                )
+            if item["eval_regression_summary"]:
+                item["evidence_chain"].append(
+                    {
+                        "kind": "eval_regression",
+                        "summary": item["eval_regression_summary"],
+                    }
+                )
             item["updated_at"] = _utc_now()
             executed += 1
             if loop_result.get("status") == "verified":
                 item["status"] = "completed"
+                item["blockers"] = []
+                item["recovery_action"] = ""
                 item["completed_at"] = _utc_now()
                 self.patch_plan_store.write_work_order_queue(queue)
                 continue
@@ -890,6 +939,7 @@ class PhoenixAutopilot:
             item["blockers"] = list(loop_result.get("blockers") or [])
             if not item["blockers"]:
                 item["blockers"] = [str(loop_result.get("next_action") or "Work Order task did not complete.")]
+            item["recovery_action"] = "retry_or_skip"
             queue["status"] = "blocked"
             queue["blockers"] = [f"{item.get('work_order_id')}: " + "; ".join(item["blockers"])]
             queue["next_action"] = f"Resolve blocked task {item.get('work_order_id')} before continuing the queue."
@@ -929,6 +979,152 @@ class PhoenixAutopilot:
         result["text"] = self.format_work_order_queue_result(result)
         return result
 
+    def retry_work_order_queue_task(self, task_id: str = "", reason: str = "") -> Dict[str, Any]:
+        return self._update_work_order_queue_task(action="retry", task_id=task_id, reason=reason)
+
+    def skip_work_order_queue_task(self, task_id: str = "", reason: str = "") -> Dict[str, Any]:
+        return self._update_work_order_queue_task(action="skip", task_id=task_id, reason=reason)
+
+    def resume_work_order_queue(self, *, max_tasks: Optional[int] = None) -> Dict[str, Any]:
+        return self.run_work_order_queue(max_tasks=max_tasks)
+
+    def _update_work_order_queue_task(self, *, action: str, task_id: str = "", reason: str = "") -> Dict[str, Any]:
+        queue = self.patch_plan_store.read_latest_work_order_queue()
+        queue = dict(queue or {})
+        items = [dict(item) for item in queue.get("items") or []]
+        queue["items"] = items
+        task = self._select_queue_recovery_task(items, task_id)
+        if not self._is_queue_recovery_candidate(task):
+            task_name = task.get("work_order_id") or task.get("task_id") or "(unknown)"
+            raise ValueError(f"Queue task is not blocked and cannot be recovered: {task_name}")
+        now = _utc_now()
+        task.setdefault("evidence_chain", [])
+        reason = reason.strip() or ("Retry requested by user." if action == "retry" else "Skipped by user.")
+        if action == "retry":
+            task["status"] = "retry_ready"
+            task["retry_count"] = int(task.get("retry_count") or 0) + 1
+            task["blockers"] = []
+            task["completed_at"] = ""
+            task["skip_reason"] = ""
+            task["recovery_action"] = "retry_ready"
+            task["result_summary"] = reason
+            task["updated_at"] = now
+            task["evidence_chain"].append(
+                {
+                    "kind": "queue_retry",
+                    "summary": reason,
+                    "retry_count": task.get("retry_count"),
+                    "time": now,
+                }
+            )
+        elif action == "skip":
+            task["status"] = "skipped"
+            task["skip_reason"] = reason
+            task["blockers"] = []
+            task["recovery_action"] = "skipped"
+            task["result_summary"] = reason
+            task["completed_at"] = now
+            task["updated_at"] = now
+            task["evidence_chain"].append(
+                {
+                    "kind": "queue_skip",
+                    "summary": reason,
+                    "time": now,
+                }
+            )
+        else:
+            raise ValueError(f"Unsupported queue task action: {action}")
+        self._recalculate_work_order_queue(queue)
+        paths = self.patch_plan_store.write_work_order_queue(queue)
+        result = {
+            "schema": "phoenix_work_order_queue_action_v1",
+            "action": action,
+            "status": queue.get("status"),
+            "queue": queue,
+            "task": task,
+            "paths": paths,
+            "blockers": queue.get("blockers") or [],
+            "next_action": queue.get("next_action"),
+        }
+        result["text"] = self.format_work_order_queue_result(result)
+        return result
+
+    def _select_queue_recovery_task(self, items: List[Dict[str, Any]], task_id: str = "") -> Dict[str, Any]:
+        clean = str(task_id or "").strip()
+        if clean:
+            for item in items:
+                if clean in {str(item.get("task_id") or ""), str(item.get("work_order_id") or "")}:
+                    return item
+            raise ValueError(f"Queue task not found: {clean}")
+        for item in items:
+            if self._is_queue_recovery_candidate(item):
+                return item
+        raise ValueError("No blocked queue task is available for recovery.")
+
+    def _is_queue_recovery_candidate(self, item: Dict[str, Any]) -> bool:
+        status = str(item.get("status") or "")
+        if status in {"completed", "skipped", "queued", "retry_ready"}:
+            return False
+        return bool(status or item.get("blockers") or item.get("recovery_action") == "retry_or_skip")
+
+    def _recalculate_work_order_queue(self, queue: Dict[str, Any]) -> None:
+        items = queue.get("items") or []
+        blocked_items = [
+            item
+            for item in items
+            if str(item.get("status") or "") not in {"completed", "skipped", "queued", "retry_ready"}
+            or item.get("blockers")
+        ]
+        runnable = [item for item in items if str(item.get("status") or "") in {"queued", "retry_ready"}]
+        if blocked_items:
+            queue["status"] = "blocked"
+            queue["blockers"] = [
+                f"{item.get('work_order_id')}: " + "; ".join(item.get("blockers") or [str(item.get("status"))])
+                for item in blocked_items
+            ]
+            queue["next_action"] = "Retry or skip blocked queue tasks before continuing."
+        elif runnable:
+            queue["status"] = "paused"
+            queue["blockers"] = []
+            queue["next_action"] = "Run or resume the queue to continue ready Work Orders."
+        else:
+            queue["status"] = "completed" if items else "empty"
+            queue["blockers"] = []
+            queue["completed_at"] = queue.get("completed_at") or _utc_now()
+            queue["next_action"] = "All queued Work Orders completed or skipped."
+        queue["updated_at"] = _utc_now()
+
+    def _queue_memory_summary(self, loop_result: Dict[str, Any]) -> str:
+        memory = loop_result.get("research_memory") or {}
+        records = memory.get("records") or []
+        if memory:
+            return (
+                f"Research Memory project={memory.get('project_id') or '(none)'} "
+                f"records={len(records)} errors={len(memory.get('errors') or [])}"
+            )
+        counts: List[str] = []
+        for item in loop_result.get("iterations") or []:
+            context = item.get("memory_context") or {}
+            if context:
+                counts.append(str(context.get("hit_count", 0)))
+        if counts:
+            return "Memory hits by iteration: " + ", ".join(counts)
+        return ""
+
+    def _queue_eval_regression_summary(self, loop_result: Dict[str, Any]) -> str:
+        summaries: List[str] = []
+        for item in loop_result.get("iterations") or []:
+            eval_result = item.get("eval_regression") or {}
+            if not eval_result:
+                continue
+            summaries.append(
+                f"ok={eval_result.get('ok')} "
+                f"passed={eval_result.get('passed', 0)} "
+                f"failed={eval_result.get('failed', 0)} "
+                f"inconclusive={eval_result.get('inconclusive', 0)}"
+            )
+        return "; ".join(summaries)
+
     def format_work_order_queue_result(self, result: Dict[str, Any]) -> str:
         queue = result.get("queue") or {}
         paths = result.get("paths") or {}
@@ -952,10 +1148,17 @@ class PhoenixAutopilot:
         for item in queue.get("items") or []:
             lines.append(
                 f"- #{item.get('position')} {item.get('status')} "
-                f"task={item.get('task_id')} work_order={item.get('work_order_id')}"
+                f"task={item.get('task_id')} work_order={item.get('work_order_id')} "
+                f"attempts={item.get('attempts', 0)} retries={item.get('retry_count', 0)}"
             )
             if item.get("result_summary"):
                 lines.append(f"  result: {item.get('result_summary')}")
+            if item.get("skip_reason"):
+                lines.append(f"  skip: {item.get('skip_reason')}")
+            if item.get("memory_summary"):
+                lines.append(f"  memory: {item.get('memory_summary')}")
+            if item.get("eval_regression_summary"):
+                lines.append(f"  eval: {item.get('eval_regression_summary')}")
             for blocker in item.get("blockers") or []:
                 lines.append(f"  blocker: {blocker}")
             evidence = item.get("evidence_chain") or []
