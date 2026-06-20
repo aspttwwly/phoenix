@@ -9,38 +9,10 @@ from typing import Any, Dict, Iterable, List
 
 from model_committee import load_config
 from phoenix_autopilot import PhoenixAutopilot, load_autopilot_config
+from phoenix_release import PhoenixReleasePreflight
 
 
 ROOT = Path(__file__).resolve().parent
-LOCAL_ONLY_DIRTY_PATHS = {
-    "autopilot_config.json",
-    "committee_config.json",
-    "committee_config.local.json",
-    "deepseek_api_key.txt",
-}
-RUNTIME_DIRTY_PREFIXES = (
-    ".model_committee_backups/",
-    "captures/",
-    "chat_sessions/",
-    "patch_sessions/",
-    "provider_health/",
-    "runs/",
-    "stage_plans/",
-)
-RELEASE_RELEVANT_SUFFIXES = (
-    ".bat",
-    ".css",
-    ".html",
-    ".js",
-    ".json",
-    ".md",
-    ".py",
-    ".toml",
-    ".ts",
-    ".tsx",
-    ".yaml",
-    ".yml",
-)
 
 
 def run_git(args: List[str], check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -63,44 +35,6 @@ def read_text(path: Path) -> str:
 def write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.rstrip() + "\n", encoding="utf-8")
-
-
-def normalize_status_path(raw: str) -> str:
-    path = raw[3:].strip()
-    if " -> " in path:
-        path = path.split(" -> ", 1)[1].strip()
-    if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
-        path = path[1:-1]
-    return path.replace("\\", "/")
-
-
-def is_release_relevant_dirty_path(path: str) -> bool:
-    if not path:
-        return False
-    if path in LOCAL_ONLY_DIRTY_PATHS:
-        return False
-    if path.startswith(RUNTIME_DIRTY_PREFIXES):
-        return False
-    suffix = Path(path).suffix.lower()
-    return suffix in RELEASE_RELEVANT_SUFFIXES
-
-
-def ensure_release_workspace_ready(version: str) -> None:
-    status = run_git(["status", "--porcelain=v1", "--untracked-files=all"], check=True).stdout.splitlines()
-    dirty = sorted(
-        {
-            normalize_status_path(line)
-            for line in status
-            if is_release_relevant_dirty_path(normalize_status_path(line))
-        }
-    )
-    if dirty:
-        formatted = "\n".join(f"- {path}" for path in dirty)
-        raise RuntimeError(
-            "Release workspace has uncommitted candidate files. "
-            "Commit the candidate implementation before running the release gate.\n"
-            f"Relevant dirty paths:\n{formatted}"
-        )
 
 
 def find_deepseek_models(config: Dict[str, Any]) -> List[str]:
@@ -282,7 +216,7 @@ def main() -> int:
         print("ERROR: version must look like v1.2", file=sys.stderr)
         return 1
     try:
-        ensure_release_workspace_ready(version)
+        PhoenixReleasePreflight(ROOT).assert_ready(version)
         ensure_tag_available(version)
         committee_config = load_config(ROOT / "committee_config.json")
         config = release_config(version, committee_config)

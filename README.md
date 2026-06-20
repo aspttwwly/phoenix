@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v1.2 is the latest official milestone, with v1.3 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, and a GUI release-gate entry point for candidate promotion.
+Current state: v1.3 is the latest official milestone, with v1.4 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, release preflight, and a GUI release-gate entry point for candidate promotion.
 
 ## Start
 
@@ -33,20 +33,20 @@ The runner promotes release documents, commits release evidence, and creates tag
 For v1.2 and later release candidates, use the generic release runner:
 
 ```powershell
-python release_gate.py v1.3
+python release_gate.py v1.4
 ```
 
 You can also run this from the Phoenix GUI: open `Autopilot`, set `Target version`, then click `Run Release Gate`. Version-specific BAT files remain available as a fallback, such as `run_v1_2_release_gate.bat` and `run_v1_3_release_gate.bat`.
 
-For v1.3 specifically, run this first if the candidate implementation has not been committed yet:
+For v1.4 specifically, run this first if the candidate implementation has not been committed yet:
 
 ```text
-commit_v1_3_candidate.bat
+commit_v1_4_candidate.bat
 ```
 
-Then run the release gate from the GUI or `run_v1_3_release_gate.bat`.
+Then run the release gate from the GUI or `run_v1_4_release_gate.bat`.
 
-If `v1.3` was tagged before the candidate implementation commit, run:
+For older v1.3 local repairs only, if `v1.3` was tagged before the candidate implementation commit, run:
 
 ```text
 repair_v1_3_release_tag.bat
@@ -72,6 +72,7 @@ This verifies locally, commits the v1.3 implementation files, and moves the loca
 - Inspect structured patch safety analysis before applying multi-file diffs.
 - Write a Patch Manifest before review or apply, including approval state, apply readiness, risk reasons, touched files, and verification plan.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
+- Preview release readiness before running a live release gate.
 - Start, stop, and resume the Autopilot loop with local loop-state evidence.
 - Create controlled git checkpoints and tags only when explicit git controls and safe paths are configured.
 - Preview controlled git checkpoints before any staging, commit, or tag operation.
@@ -99,6 +100,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - Patch paths must be relative to the allowed root and pass `git apply --check`.
 - Patch Lab records plan, check, review, apply, verify, and rollback events in ignored local `patch_sessions/` folders.
 - Patch Lab writes JSON and Markdown patch manifests into ignored local `patch_sessions/` folders.
+- Release Gate refuses to tag a release when release-relevant candidate files are still uncommitted.
 - Managed folders such as `.git`, `runs/`, `captures/`, `chat_sessions/`, and `.model_committee_backups/` are blocked from patch edits.
 - A backup is created before patch application and can be rolled back.
 - Camera capture and voice recording are started only by explicit button clicks; they do not run in the background.

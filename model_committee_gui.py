@@ -42,6 +42,7 @@ try:
         save_autopilot_config,
     )
     from .phoenix_research import PhoenixResearchStore
+    from .phoenix_release import PhoenixReleasePreflight, format_release_preflight
     from .phoenix_routing import (
         build_model_profile,
         explain_model_selection,
@@ -72,6 +73,7 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         save_autopilot_config,
     )
     from phoenix_research import PhoenixResearchStore
+    from phoenix_release import PhoenixReleasePreflight, format_release_preflight
     from phoenix_routing import (
         build_model_profile,
         explain_model_selection,
@@ -1022,6 +1024,7 @@ class CommitteeApp(tk.Tk):
         ttk.Button(right, text="Resume Loop", command=lambda: self._run_autopilot_loop(resume=True)).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Set DeepSeek Runtime Key", command=self._set_deepseek_runtime_key).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Test DeepSeek Gate", command=self._test_deepseek_gate).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Release Preflight", command=self._preview_release_preflight).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Run Release Gate", command=self._run_release_gate, style="Accent.TButton").pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Preview Git Checkpoint", command=self._preview_autopilot_checkpoint).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Save Autopilot Settings", command=self._save_autopilot_settings).pack(fill=tk.X, pady=(8, 0))
@@ -2492,12 +2495,39 @@ class CommitteeApp(tk.Tk):
             lines.extend(["", f"Error: {preview.get('error')}"])
         return "\n".join(lines).rstrip()
 
+    def _release_preflight_result(self, version: str) -> Dict[str, Any]:
+        root = Path(__file__).resolve().parent
+        return PhoenixReleasePreflight(root).evaluate(version)
+
+    def _preview_release_preflight(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        version = self.autopilot_target_var.get().strip() or str(self.autopilot_config.get("target_version") or "")
+        if not version.startswith("v"):
+            messagebox.showerror("Invalid target version", "Target version must look like v1.4.")
+            return
+        try:
+            result = self._release_preflight_result(version)
+        except Exception as exc:
+            messagebox.showerror("Release preflight failed", str(exc))
+            return
+        self._replace_text(self.autopilot_status_text, format_release_preflight(result))
+
     def _run_release_gate(self) -> None:
         if not self._save_autopilot_settings():
             return
         version = self.autopilot_target_var.get().strip() or str(self.autopilot_config.get("target_version") or "")
         if not version.startswith("v"):
             messagebox.showerror("Invalid target version", "Target version must look like v1.2 or v1.3.")
+            return
+        try:
+            preflight = self._release_preflight_result(version)
+        except Exception as exc:
+            messagebox.showerror("Release preflight failed", str(exc))
+            return
+        if not preflight.get("ok"):
+            self._replace_text(self.autopilot_status_text, format_release_preflight(preflight))
+            messagebox.showerror("Release gate blocked", "Release preflight found blockers. See Autopilot Status.")
             return
         root = Path(__file__).resolve().parent
         script = root / "release_gate.py"

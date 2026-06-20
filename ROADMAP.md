@@ -168,3 +168,22 @@ Acceptance criteria:
 - Python file patches include a compile verification suggestion unless a custom verify command is supplied.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v1.3 from candidate to released.
+
+## v1.4 - Release Integrity Preflight Layer
+
+Goal: make every release gate prove that the candidate implementation is already committed before Phoenix can create an official tag.
+
+Core outcomes:
+- Release preflight is a reusable module shared by GUI and release scripts.
+- Preflight checks target version format, draft release files, existing tags, HEAD/tag status, and release-relevant dirty paths.
+- Local-only configuration files and runtime evidence folders are visible as warnings instead of release blockers.
+- Autopilot UI includes a `Release Preflight` button and blocks `Run Release Gate` when preflight fails.
+- `release_gate.py` refuses to run live DeepSeek release promotion when candidate code or docs are still uncommitted.
+
+Acceptance criteria:
+- A release cannot be tagged while release-relevant implementation files are dirty or untracked.
+- Missing draft release files block the release gate before any live DeepSeek call.
+- Existing tags block duplicate release attempts and show whether the tag points at HEAD.
+- `committee_config.json` remains ignored as local-only state.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v1.4 from candidate to released.
