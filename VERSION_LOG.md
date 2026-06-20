@@ -28,7 +28,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.4 | Released | 2026-06-20 | `v2.4` | Work Order Queue Slice: multiple Patch Work Orders can be queued with task status, blockers, and evidence chains. | `docs/verification/v2.4.md` | `docs/committee_reviews/v2.4-final.md` |
 | v2.5 | Released | 2026-06-21 | `v2.5` | Research Memory Bridge Slice: Patch Loop evidence, verification failures, repair decisions, and hypotheses are automatically captured in local research projects. | `docs/verification/v2.5.md` | `docs/committee_reviews/v2.5-final.md` |
 | v2.6 | Released | 2026-06-21 | `v2.6` | Closed Learning Loop Slice: Patch Loop uses Research Memory hits in proposal/review/repair prompts and runs advisory eval regression from saved eval cases. | `docs/verification/v2.6.md` | `docs/committee_reviews/v2.6-final.md` |
-| v2.7 | Candidate | 2026-06-21 | pending | Queue Recovery Slice: Work Order Queue can retry, skip, and resume blocked tasks while preserving attempts, blockers, memory/eval summaries, and evidence chains. | `docs/verification/v2.7-draft.md` | `docs/committee_reviews/v2.7-draft.md` |
+| v2.7 | Released | 2026-06-21 | `v2.7` | Queue Recovery Slice: Work Order Queue can retry, skip, and resume blocked tasks while preserving attempts, blockers, memory/eval summaries, and evidence chains. | `docs/verification/v2.7.md` | `docs/committee_reviews/v2.7-final.md` |
 
 ## Current Working Notes
 
@@ -69,3 +69,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.6 candidate feeds relevant Research Memory back into Patch Loop prompts and records advisory eval regression results after verification.
 - v2.6 released after live DeepSeek gate `autopilot_20260621_005732`.
 - v2.7 candidate adds Queue Recovery controls so blocked Work Order Queue tasks can be retried, skipped, or resumed without losing evidence chains.
+- v2.7 released after live DeepSeek gate `autopilot_20260621_011348`.
