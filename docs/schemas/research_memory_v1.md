@@ -18,6 +18,10 @@ Files:
 - `decisions.jsonl`: decisions, rationales, linked evidence, and replaced decisions.
 - `failures.jsonl`: weak model outputs, expected behavior, reason, and model.
 - `eval_cases.jsonl`: reusable evaluation cases generated from failures.
+- `debates.jsonl`: multi-model positions, consensus, disagreement, and recommended experiments.
+- `prompt_versions.jsonl`: prompt text, purpose, and metadata.
+- `routing_strategies.jsonl`: named model-routing strategies and optional linked prompt versions.
+- `routing_evaluations.jsonl`: strategy results against saved evaluation cases.
 - `events.jsonl`: chronological project activity.
 
 ## Record Principles
@@ -27,6 +31,8 @@ Files:
 - Decisions should link evidence IDs when possible.
 - If a decision changes, the new decision should set `replaces_decision_id` or explain the change in `rationale`.
 - Failed outputs should be convertible into evaluation cases.
+- Debates should preserve participant outputs separately from consensus and disagreement.
+- Routing evaluations should reference saved eval case IDs so routing choices can be compared over time.
 
 ## Git Policy
 

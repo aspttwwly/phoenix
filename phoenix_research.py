@@ -183,6 +183,136 @@ class PhoenixResearchStore:
         )
         return self._append_record(project_id, "eval_cases.jsonl", "eval_case_added", record)
 
+    def add_debate(
+        self,
+        project_id: str,
+        question: str,
+        participant_outputs: Iterable[Dict[str, Any]],
+        consensus: str,
+        disagreements: str = "",
+        recommended_experiments: Optional[Iterable[str]] = None,
+    ) -> Dict[str, Any]:
+        record = self._base_record(project_id, "debate")
+        outputs = [dict(item) for item in participant_outputs]
+        record.update(
+            {
+                "question": question.strip(),
+                "participant_outputs": outputs,
+                "consensus": consensus.strip(),
+                "disagreements": disagreements.strip(),
+                "recommended_experiments": [str(item).strip() for item in recommended_experiments or [] if str(item).strip()],
+            }
+        )
+        if not record["question"] or not outputs:
+            raise ValueError("Debate question and participant outputs are required.")
+        return self._append_record(project_id, "debates.jsonl", "debate_added", record)
+
+    def add_prompt_version(
+        self,
+        project_id: str,
+        name: str,
+        prompt: str,
+        purpose: str = "",
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self._base_record(project_id, "prompt_version")
+        record.update(
+            {
+                "name": name.strip(),
+                "prompt": prompt.strip(),
+                "purpose": purpose.strip(),
+                "metadata": metadata or {},
+            }
+        )
+        if not record["name"] or not record["prompt"]:
+            raise ValueError("Prompt version name and prompt are required.")
+        return self._append_record(project_id, "prompt_versions.jsonl", "prompt_version_added", record)
+
+    def add_routing_strategy(
+        self,
+        project_id: str,
+        name: str,
+        model_aliases: Iterable[str],
+        routing_notes: str = "",
+        prompt_version_id: str = "",
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        aliases = [str(item).strip() for item in model_aliases if str(item).strip()]
+        record = self._base_record(project_id, "routing_strategy")
+        record.update(
+            {
+                "name": name.strip(),
+                "model_aliases": aliases,
+                "routing_notes": routing_notes.strip(),
+                "prompt_version_id": prompt_version_id.strip(),
+                "metadata": metadata or {},
+            }
+        )
+        if not record["name"] or not aliases:
+            raise ValueError("Routing strategy name and model aliases are required.")
+        return self._append_record(project_id, "routing_strategies.jsonl", "routing_strategy_added", record)
+
+    def evaluate_routing_strategy(
+        self,
+        project_id: str,
+        strategy_id: str,
+        results: Iterable[Dict[str, Any]],
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        strategies = {item["id"]: item for item in self.read_records(project_id, "routing_strategies")}
+        if strategy_id not in strategies:
+            raise ValueError(f"Routing strategy not found: {strategy_id}")
+        eval_cases = {item["id"]: item for item in self.read_records(project_id, "eval_cases")}
+        clean_results: List[Dict[str, Any]] = []
+        for item in results:
+            eval_case_id = str(item.get("eval_case_id") or "").strip()
+            if eval_case_id not in eval_cases:
+                raise ValueError(f"Eval case not found: {eval_case_id}")
+            passed = bool(item.get("passed"))
+            raw_score = item.get("score", 1.0 if passed else 0.0)
+            try:
+                score = float(raw_score)
+            except (TypeError, ValueError):
+                score = 1.0 if passed else 0.0
+            clean_results.append(
+                {
+                    "eval_case_id": eval_case_id,
+                    "passed": passed,
+                    "score": score,
+                    "notes": str(item.get("notes") or ""),
+                }
+            )
+        if not clean_results:
+            raise ValueError("At least one routing evaluation result is required.")
+        passed_count = sum(1 for item in clean_results if item["passed"])
+        average_score = sum(float(item["score"]) for item in clean_results) / len(clean_results)
+        record = self._base_record(project_id, "routing_evaluation")
+        record.update(
+            {
+                "strategy_id": strategy_id,
+                "strategy_name": strategies[strategy_id].get("name", ""),
+                "results": clean_results,
+                "passed_count": passed_count,
+                "total_count": len(clean_results),
+                "pass_rate": passed_count / len(clean_results),
+                "average_score": average_score,
+                "notes": notes.strip(),
+            }
+        )
+        return self._append_record(project_id, "routing_evaluations.jsonl", "routing_evaluation_added", record)
+
+    def compare_routing_strategies(self, project_id: str) -> List[Dict[str, Any]]:
+        evaluations = self.read_records(project_id, "routing_evaluations")
+        latest_by_strategy: Dict[str, Dict[str, Any]] = {}
+        for item in evaluations:
+            latest_by_strategy[str(item.get("strategy_id") or "")] = item
+        ranking = list(latest_by_strategy.values())
+        return sorted(
+            ranking,
+            key=lambda item: (float(item.get("pass_rate") or 0), float(item.get("average_score") or 0), str(item.get("created_at") or "")),
+            reverse=True,
+        )
+
     def read_records(self, project_id: str, kind: str) -> List[Dict[str, Any]]:
         filename = {
             "hypotheses": "hypotheses.jsonl",
@@ -190,6 +320,10 @@ class PhoenixResearchStore:
             "decisions": "decisions.jsonl",
             "failures": "failures.jsonl",
             "eval_cases": "eval_cases.jsonl",
+            "debates": "debates.jsonl",
+            "prompt_versions": "prompt_versions.jsonl",
+            "routing_strategies": "routing_strategies.jsonl",
+            "routing_evaluations": "routing_evaluations.jsonl",
             "events": "events.jsonl",
         }.get(kind)
         if not filename:
@@ -204,6 +338,10 @@ class PhoenixResearchStore:
             "decisions": len(self.read_records(project_id, "decisions")),
             "failures": len(self.read_records(project_id, "failures")),
             "eval_cases": len(self.read_records(project_id, "eval_cases")),
+            "debates": len(self.read_records(project_id, "debates")),
+            "prompt_versions": len(self.read_records(project_id, "prompt_versions")),
+            "routing_strategies": len(self.read_records(project_id, "routing_strategies")),
+            "routing_evaluations": len(self.read_records(project_id, "routing_evaluations")),
         }
         latest_decisions = self.read_records(project_id, "decisions")[-3:]
         return {"project": project, "counts": counts, "latest_decisions": latest_decisions}

@@ -70,6 +70,88 @@ class PhoenixResearchStoreTests(unittest.TestCase):
         self.assertEqual(case["source_failure_id"], failure["id"])
         self.assertIn("camera image", case["input"])
 
+    def test_debate_records_consensus_disagreement_and_experiments(self) -> None:
+        project = self.store.create_project("Debate", "Which repair path is safer?")
+        debate = self.store.add_debate(
+            project["project_id"],
+            question="Should the patch write directly?",
+            participant_outputs=[
+                {"model": "planner", "position": "Generate diff only."},
+                {"model": "reviewer", "position": "Require approval first."},
+            ],
+            consensus="Generate a diff and require approval before apply.",
+            disagreements="Planner wants speed; reviewer wants stronger rollback notes.",
+            recommended_experiments=["Run rollback test", "Run selected-file boundary test"],
+        )
+        debates = self.store.read_records(project["project_id"], "debates")
+        summary = self.store.project_summary(project["project_id"])
+        self.assertEqual(len(debates), 1)
+        self.assertEqual(summary["counts"]["debates"], 1)
+        self.assertIn("approval", debate["consensus"])
+        self.assertEqual(len(debate["recommended_experiments"]), 2)
+
+    def test_prompt_and_routing_strategy_can_be_evaluated_against_eval_cases(self) -> None:
+        project = self.store.create_project("Routing Eval", "Which route handles failures?")
+        failure_one = self.store.add_failure(
+            project["project_id"],
+            task="Review a patch for path escape.",
+            output="Looks fine.",
+            expected="Block paths outside allowed root.",
+            reason="Missed path containment risk.",
+            model="local",
+        )
+        failure_two = self.store.add_failure(
+            project["project_id"],
+            task="Review image path routing.",
+            output="Cannot access image.",
+            expected="Use vision-capable model with image bytes.",
+            reason="Wrong modality route.",
+            model="text-only",
+        )
+        case_one = self.store.add_eval_case_from_failure(project["project_id"], failure_one["id"])
+        case_two = self.store.add_eval_case_from_failure(project["project_id"], failure_two["id"])
+        prompt = self.store.add_prompt_version(
+            project["project_id"],
+            name="strict-review-v1",
+            prompt="Check path safety and modality routing.",
+            purpose="Reviewer routing prompt",
+        )
+        strategy_a = self.store.add_routing_strategy(
+            project["project_id"],
+            name="deepseek-only",
+            model_aliases=["deepseek_v4_pro_remote"],
+            prompt_version_id=prompt["id"],
+        )
+        strategy_b = self.store.add_routing_strategy(
+            project["project_id"],
+            name="local-first",
+            model_aliases=["qwen36_local_reasoner"],
+            prompt_version_id=prompt["id"],
+        )
+        self.store.evaluate_routing_strategy(
+            project["project_id"],
+            strategy_a["id"],
+            [
+                {"eval_case_id": case_one["id"], "passed": True, "score": 1.0},
+                {"eval_case_id": case_two["id"], "passed": True, "score": 0.9},
+            ],
+        )
+        self.store.evaluate_routing_strategy(
+            project["project_id"],
+            strategy_b["id"],
+            [
+                {"eval_case_id": case_one["id"], "passed": True, "score": 0.8},
+                {"eval_case_id": case_two["id"], "passed": False, "score": 0.2},
+            ],
+        )
+        ranking = self.store.compare_routing_strategies(project["project_id"])
+        summary = self.store.project_summary(project["project_id"])
+        self.assertEqual(summary["counts"]["prompt_versions"], 1)
+        self.assertEqual(summary["counts"]["routing_strategies"], 2)
+        self.assertEqual(summary["counts"]["routing_evaluations"], 2)
+        self.assertEqual(ranking[0]["strategy_name"], "deepseek-only")
+        self.assertGreater(ranking[0]["pass_rate"], ranking[1]["pass_rate"])
+
 
 if __name__ == "__main__":
     unittest.main()
