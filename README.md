@@ -20,6 +20,16 @@ python model_committee_gui.py
 
 The older `start_model_committee.bat` launcher is still available for compatibility.
 
+## v1.1 Release Gate
+
+When v1.1 is ready for a live DeepSeek release gate, double-click:
+
+```text
+run_v1_1_release_gate.bat
+```
+
+The runner only promotes the v1.1 draft documents, commits release evidence, and creates tag `v1.1` after local verification and the live DeepSeek gate both pass. If DeepSeek is unreachable or rejected, it exits without creating release docs or a tag.
+
 ## What Phoenix Does
 
 - Configure local Ollama models and remote API providers.
@@ -99,6 +109,7 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_mcp.py`: MCP-facing helpers.
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
 - `phoenix_autopilot.py`: staged Autopilot controller for health checks, verification, committee review, and records.
+- `release_v1_1_gate.py`: v1.1 live DeepSeek release gate and promotion runner.
 - `phoenix_research.py`: local research memory store for projects, evidence, decisions, failures, and eval cases.
 - `autopilot_config.json`: local Autopilot stage, target, model, and gate configuration.
 - `assets/`: Phoenix logo artwork used by the GUI.

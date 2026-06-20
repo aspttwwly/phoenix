@@ -21,3 +21,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - Official acceptance includes DeepSeek when the API key is configured and reachable.
 - Runtime folders such as `runs/`, `captures/`, and `chat_sessions/` are intentionally not versioned.
 - v1.1 local implementation and tests are passing; live DeepSeek release gate is still required before tag/release.
+- `run_v1_1_release_gate.bat` can run the live gate in a normal PowerShell/Desktop environment and will only tag `v1.1` after the gate passes.
