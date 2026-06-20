@@ -27,7 +27,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.3 | Released | 2026-06-20 | `v2.3` | Automatic Repair Retry Slice: verification failure can trigger bounded repair diff, semantic review, apply, and verify attempts. | `docs/verification/v2.3.md` | `docs/committee_reviews/v2.3-final.md` |
 | v2.4 | Released | 2026-06-20 | `v2.4` | Work Order Queue Slice: multiple Patch Work Orders can be queued with task status, blockers, and evidence chains. | `docs/verification/v2.4.md` | `docs/committee_reviews/v2.4-final.md` |
 | v2.5 | Released | 2026-06-21 | `v2.5` | Research Memory Bridge Slice: Patch Loop evidence, verification failures, repair decisions, and hypotheses are automatically captured in local research projects. | `docs/verification/v2.5.md` | `docs/committee_reviews/v2.5-final.md` |
-| v2.6 | Candidate | 2026-06-21 | pending | Closed Learning Loop Slice: Patch Loop uses Research Memory hits in proposal/review/repair prompts and runs advisory eval regression from saved eval cases. | `docs/verification/v2.6-draft.md` | `docs/committee_reviews/v2.6-draft.md` |
+| v2.6 | Released | 2026-06-21 | `v2.6` | Closed Learning Loop Slice: Patch Loop uses Research Memory hits in proposal/review/repair prompts and runs advisory eval regression from saved eval cases. | `docs/verification/v2.6.md` | `docs/committee_reviews/v2.6-final.md` |
 
 ## Current Working Notes
 
@@ -66,3 +66,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.5 candidate connects Autopilot Patch Loop records to local Research Memory so failures, evidence, hypotheses, decisions, and eval cases survive across sessions.
 - v2.5 released after live DeepSeek gate `autopilot_20260621_003352`.
 - v2.6 candidate feeds relevant Research Memory back into Patch Loop prompts and records advisory eval regression results after verification.
+- v2.6 released after live DeepSeek gate `autopilot_20260621_005732`.
