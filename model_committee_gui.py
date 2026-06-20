@@ -1227,6 +1227,7 @@ class CommitteeApp(tk.Tk):
         ttk.Button(right, text="Set DeepSeek Runtime Key", command=self._set_deepseek_runtime_key).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Test DeepSeek Gate", command=self._test_deepseek_gate).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Release Preflight", command=self._preview_release_preflight).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Generate Acceptance Dossier", command=self._generate_autonomy_acceptance_dossier).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Commit Candidate", command=self._commit_release_candidate).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Run Release Gate", command=self._run_release_gate, style="Accent.TButton").pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Preview Git Checkpoint", command=self._preview_autopilot_checkpoint).pack(fill=tk.X, pady=(8, 0))
@@ -2892,6 +2893,40 @@ class CommitteeApp(tk.Tk):
             return
         self._replace_text(self.autopilot_status_text, format_release_preflight(result))
 
+    def _previous_minor_version(self, version: str) -> str:
+        match = re.match(r"^v(\d+)\.(\d+)$", str(version or "").strip())
+        if not match:
+            return ""
+        major = int(match.group(1))
+        minor = int(match.group(2))
+        if minor <= 0:
+            return ""
+        return f"v{major}.{minor - 1}"
+
+    def _generate_autonomy_acceptance_dossier(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        version = self.autopilot_target_var.get().strip() or str(self.autopilot_config.get("target_version") or "")
+        if not version.startswith("v"):
+            messagebox.showerror("Invalid target version", "Target version must look like v1.x.")
+            return
+        baseline = self._previous_minor_version(version)
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().generate_autonomy_acceptance_dossier(baseline_version=baseline)
+
+        self._replace_text(
+            self.autopilot_status_text,
+            f"Generating autonomy acceptance dossier for {version}...\n\n"
+            "Phoenix will summarize the scoped closure capabilities, release evidence, tag state, and remaining blockers.",
+        )
+        self._run_background(
+            "Autonomy acceptance dossier",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_acceptance_dossier,
+        )
+
     def _commit_release_candidate(self) -> None:
         if not self._save_autopilot_settings():
             return
@@ -3042,6 +3077,16 @@ class CommitteeApp(tk.Tk):
             version = str(result.get("version") or "")
             if result.get("returncode") == 0 and version:
                 self._log(f"Release gate passed for {version}.")
+
+    def _after_acceptance_dossier(self, result: Any) -> None:
+        self._refresh_report_index()
+        self._update_dashboard_state()
+        self._refresh_action_queue()
+        self._refresh_stage_plan_ui()
+        if isinstance(result, dict):
+            paths = result.get("paths") or {}
+            if paths.get("summary_path"):
+                self._log(f"Acceptance dossier generated: {paths.get('summary_path')}")
 
     def _autopilot_runner(self) -> PhoenixAutopilot:
         self._with_runtime_keys()

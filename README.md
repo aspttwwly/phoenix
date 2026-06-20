@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v2.7 is the latest official milestone, with v2.8 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, and memory deduping to keep repeated failure samples from flooding prompts.
+Current state: v2.8 is the latest official milestone, with v2.9 in candidate development. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, memory deduping to keep repeated failure samples from flooding prompts, and a scoped autonomy acceptance dossier for final closure review.
 
 ## Start
 
@@ -62,6 +62,7 @@ Version-specific BAT wrappers were removed after v2.4 because the generic runner
 - Feed relevant Research Memory failures, eval cases, decisions, hypotheses, and evidence back into Patch Loop proposal, Semantic Gate, and repair prompts.
 - Deduplicate repeated Research Memory hits before adding them to Patch Loop prompts.
 - Run non-blocking Research Memory eval regression after Patch Loop verification to flag repeated bad outputs.
+- Generate a scoped Autonomy Acceptance Dossier that checks closure capabilities, release evidence, tag state, and remaining blockers while explicitly deferring GPT provider integration.
 - Use Autopilot to run staged provider-health, verification, committee-review, and DeepSeek-gate cycles.
 - Preview release readiness before running a live release gate.
 - Commit release candidates from Autopilot after local verification.

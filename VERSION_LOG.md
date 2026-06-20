@@ -30,6 +30,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.6 | Released | 2026-06-21 | `v2.6` | Closed Learning Loop Slice: Patch Loop uses Research Memory hits in proposal/review/repair prompts and runs advisory eval regression from saved eval cases. | `docs/verification/v2.6.md` | `docs/committee_reviews/v2.6-final.md` |
 | v2.7 | Released | 2026-06-21 | `v2.7` | Queue Recovery Slice: Work Order Queue can retry, skip, and resume blocked tasks while preserving attempts, blockers, memory/eval summaries, and evidence chains. | `docs/verification/v2.7.md` | `docs/committee_reviews/v2.7-final.md` |
 | v2.8 | Released | 2026-06-21 | `v2.8` | Autonomy Closure Slice: queue-level dossiers summarize completion, blockers, evidence chains, recovery actions, memory/eval signals, and deduped Research Memory context. | `docs/verification/v2.8.md` | `docs/committee_reviews/v2.8-final.md` |
+| v2.9 | Candidate | 2026-06-21 | pending | Acceptance Closure Slice: scoped autonomy acceptance dossier checks closure capabilities, release evidence, tag state, and final blockers while GPT integration stays deferred. | `docs/verification/v2.9-draft.md` | `docs/committee_reviews/v2.9-draft.md` |
 
 ## Current Working Notes
 
@@ -73,3 +74,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.7 released after live DeepSeek gate `autopilot_20260621_011348`.
 - v2.8 candidate merges the planned v2.8/v2.9 closure work: queue dossiers, readiness self-assessment, recovery recommendations, flattened evidence chains, and Research Memory hit deduping.
 - v2.8 released after live DeepSeek gate `autopilot_20260621_013205`.
+- v2.9 candidate adds the final scoped autonomy acceptance dossier and GUI generation control for closure review before release.

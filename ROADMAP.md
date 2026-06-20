@@ -450,3 +450,22 @@ Acceptance criteria:
 - Queue dossier generation does not apply patches or bypass manifest, approval, Semantic Gate, controlled apply, verification, or release preflight.
 - Local compile and full unittest verification pass.
 - A live DeepSeek gate is run before promoting v2.8 from candidate to released.
+
+## v2.9 - Acceptance Closure Slice
+
+Goal: finish the scoped 100% closure pass by adding an autonomy acceptance dossier that audits the completed Phoenix self-iteration capabilities and separates them from explicitly deferred GPT provider integration.
+
+Core outcomes:
+- Release tooling can build and write `phoenix_autonomy_acceptance_dossier_v1` JSON/Markdown reports.
+- The dossier checks a capability matrix for Patch Work Orders, Patch/Repair Loop, Semantic Gate, Work Order Queue, Queue Recovery, Queue Dossier, Research Memory capture/feed/deduping, candidate commit automation, release gate automation, and the acceptance dossier itself.
+- The dossier includes release evidence state, tag state, preflight state, warnings, blockers, completion percentage, and next action.
+- Autopilot exposes `generate_autonomy_acceptance_dossier`, and the GUI has a `Generate Acceptance Dossier` control.
+- The dossier scope explicitly states that GPT provider integration is deferred and not counted against local-first Phoenix autonomy closure.
+
+Acceptance criteria:
+- A complete capability matrix reports 100% scoped completion.
+- Missing capability tokens become dossier blockers.
+- Dossier JSON/Markdown files are written under `docs/autopilot/acceptance/` only when explicitly generated.
+- Acceptance dossier generation does not apply patches, stage git files, create commits, create tags, or bypass release preflight.
+- Local compile and full unittest verification pass.
+- A live DeepSeek gate is run before promoting v2.9 from candidate to released.

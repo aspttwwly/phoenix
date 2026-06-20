@@ -14,6 +14,7 @@ try:
     from .model_committee_patch import ControlledPatchWorkflow
     from .phoenix_reliability import ProviderReliabilityStore
     from .phoenix_patch_plan import PhoenixPatchPlanStore
+    from .phoenix_release import PhoenixReleasePreflight
     from .phoenix_research import PhoenixResearchStore
     from .phoenix_stage_plan import PhoenixStagePlanStore
 except ImportError:  # pragma: no cover - supports running as a script.
@@ -21,6 +22,7 @@ except ImportError:  # pragma: no cover - supports running as a script.
     from model_committee_patch import ControlledPatchWorkflow
     from phoenix_reliability import ProviderReliabilityStore
     from phoenix_patch_plan import PhoenixPatchPlanStore
+    from phoenix_release import PhoenixReleasePreflight
     from phoenix_research import PhoenixResearchStore
     from phoenix_stage_plan import PhoenixStagePlanStore
 
@@ -1011,6 +1013,36 @@ class PhoenixAutopilot:
         }
         result["text"] = self.format_work_order_queue_dossier_result(result)
         return result
+
+    def generate_autonomy_acceptance_dossier(self, baseline_version: str = "") -> Dict[str, Any]:
+        target = str(self.autopilot_config.get("target_version") or "").strip()
+        stage = str(self.autopilot_config.get("active_stage") or target).strip()
+        if not target:
+            target = stage or "phoenix"
+        preflight = PhoenixReleasePreflight(self.root)
+        dossier = preflight.build_autonomy_acceptance_dossier(
+            target,
+            baseline_version=baseline_version,
+            scope_note=(
+                "Local-first Phoenix autonomy closure for Work Orders, Patch Loop, Semantic Gate, "
+                "Repair Loop, Queue Recovery, Research Memory, queue dossiers, candidate commits, "
+                "and release gates. GPT provider integration remains explicitly deferred."
+            ),
+        )
+        paths = preflight.write_autonomy_acceptance_dossier(dossier)
+        text = Path(paths["summary_path"]).read_text(encoding="utf-8", errors="replace")
+        return {
+            "schema": "phoenix_autonomy_acceptance_dossier_result_v1",
+            "status": dossier.get("readiness"),
+            "version": target,
+            "baseline_version": baseline_version,
+            "dossier": dossier,
+            "paths": paths,
+            "blockers": dossier.get("blockers") or [],
+            "warnings": dossier.get("warnings") or [],
+            "next_action": dossier.get("next_action"),
+            "text": text,
+        }
 
     def _attach_work_order_queue_dossier(self, result: Dict[str, Any], queue: Dict[str, Any]) -> None:
         try:
