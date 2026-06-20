@@ -379,9 +379,12 @@ class PhoenixAutopilot:
             f"docs/committee_reviews/{stage}.md",
             f"docs/releases/{stage}.md",
             "phoenix_autopilot.py",
+            "phoenix_research.py",
             "model_committee_patch.py",
             "model_committee_gui.py",
             "tests/test_model_committee_patch.py",
+            "tests/test_phoenix_research.py",
+            "docs/schemas/research_memory_v1.md",
         ]
         return [str(self.root / item) for item in candidates if (self.root / item).exists()]
 

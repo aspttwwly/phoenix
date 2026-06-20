@@ -5,6 +5,7 @@ runs/
 captures/
 chat_sessions/
 patch_sessions/
+research_projects/
 .model_committee_backups/
 docs/autopilot/autopilot_*.json
 docs/autopilot/latest.md

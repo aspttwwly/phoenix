@@ -1,0 +1,33 @@
+# Phoenix Research Memory Schema v1
+
+Phoenix v0.6 stores research memory in ignored local `research_projects/` folders. Source code and schema documentation are versioned, while project contents remain local runtime data.
+
+## Project Folder
+
+Each project lives under:
+
+```text
+research_projects/<project_id>/
+```
+
+Files:
+
+- `project.json`: title, question, description, tags, timestamps, and status.
+- `hypotheses.jsonl`: open or revised hypotheses.
+- `evidence.jsonl`: notes, reports, attachments, model outputs, paths, and metadata.
+- `decisions.jsonl`: decisions, rationales, linked evidence, and replaced decisions.
+- `failures.jsonl`: weak model outputs, expected behavior, reason, and model.
+- `eval_cases.jsonl`: reusable evaluation cases generated from failures.
+- `events.jsonl`: chronological project activity.
+
+## Record Principles
+
+- Every record has `schema`, `id`, `project_id`, `kind`, and `created_at`.
+- Evidence should remain traceable to a local source path, report path, attachment path, or model-output note.
+- Decisions should link evidence IDs when possible.
+- If a decision changes, the new decision should set `replaces_decision_id` or explain the change in `rationale`.
+- Failed outputs should be convertible into evaluation cases.
+
+## Git Policy
+
+`research_projects/` is ignored because it may contain private notes, local files, captured media references, and model outputs.

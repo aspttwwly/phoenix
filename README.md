@@ -27,6 +27,7 @@ python model_committee_gui.py
 - Preview camera frames before attaching them.
 - Route image attachments toward vision-capable models.
 - Save Command Chat sessions to local Markdown and JSONL history.
+- Keep research projects with hypotheses, evidence, decisions, failed samples, and reusable evaluation cases.
 - Control context budgets from the Settings page.
 - Inspect reports, raw prompts, model outputs, and trace files.
 - Use Patch Lab for controlled script rewrites: plan, patch proposal, review, approve, apply, verify, and rollback.
@@ -88,12 +89,14 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_mcp.py`: MCP-facing helpers.
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
 - `phoenix_autopilot.py`: staged Autopilot controller for health checks, verification, committee review, and records.
+- `phoenix_research.py`: local research memory store for projects, evidence, decisions, failures, and eval cases.
 - `autopilot_config.json`: local Autopilot stage, target, model, and gate configuration.
 - `assets/`: Phoenix logo artwork used by the GUI.
 - `ROADMAP.md`: staged Phoenix development goals and acceptance criteria.
 - `AUTONOMOUS_PROTOCOL.md`: autonomous development and acceptance contract.
 - `VERSION_LOG.md`: milestone and candidate history.
 - `docs/`: release notes, Autopilot records, verification records, and committee review records.
+- `docs/schemas/research_memory_v1.md`: local research memory schema.
 - `committee_config.json`: active model/provider/role/tag configuration.
 - `committee_config.example.json`: example configuration.
 
