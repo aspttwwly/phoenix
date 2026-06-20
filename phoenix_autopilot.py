@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,11 +11,13 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 try:
     from .model_committee import CommitteeRunner, explain_provider_error
+    from .model_committee_patch import ControlledPatchWorkflow
     from .phoenix_reliability import ProviderReliabilityStore
     from .phoenix_patch_plan import PhoenixPatchPlanStore
     from .phoenix_stage_plan import PhoenixStagePlanStore
 except ImportError:  # pragma: no cover - supports running as a script.
     from model_committee import CommitteeRunner, explain_provider_error
+    from model_committee_patch import ControlledPatchWorkflow
     from phoenix_reliability import ProviderReliabilityStore
     from phoenix_patch_plan import PhoenixPatchPlanStore
     from phoenix_stage_plan import PhoenixStagePlanStore
@@ -55,6 +58,12 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
         "VERSION_LOG.md",
     ],
     "patch_work_order_files": [],
+    "patch_loop_enabled": False,
+    "patch_loop_max_iterations": 1,
+    "patch_loop_allow_apply": False,
+    "patch_loop_require_approval": True,
+    "patch_loop_verify_command": "",
+    "patch_loop_models": [],
     "review_max_file_chars": 12000,
     "review_max_total_context_chars": 45000,
     "review_max_context_files": 14,
@@ -776,6 +785,441 @@ class PhoenixAutopilot:
             ]
         )
         return "\n".join(lines).rstrip()
+
+    def run_patch_repair_loop(self, proposal_diff: str = "") -> Dict[str, Any]:
+        stage = str(self.autopilot_config.get("active_stage") or "v0.4")
+        target = str(self.autopilot_config.get("target_version") or "v1.0")
+        loop_id = _dt.datetime.now().strftime("patch_loop_%Y%m%d_%H%M%S")
+        max_iterations = self._patch_loop_max_iterations()
+        allow_apply = bool(self.autopilot_config.get("patch_loop_allow_apply", False))
+        require_approval = bool(self.autopilot_config.get("patch_loop_require_approval", True))
+        approved_for_apply = bool(allow_apply and not require_approval)
+        verify_command = str(self.autopilot_config.get("patch_loop_verify_command") or "").strip()
+        workflow = ControlledPatchWorkflow(self.root)
+        iterations: List[Dict[str, Any]] = []
+        blockers: List[str] = []
+        status = "blocked"
+        next_action = "Inspect the patch loop record and repair the blocker."
+
+        try:
+            work_order = self.patch_plan_store.read_latest_work_order()
+        except Exception:
+            work_order = self.create_patch_work_order().get("work_order") or {}
+
+        current_work_order = work_order
+        seeded_diff = proposal_diff.strip()
+        for index in range(1, max_iterations + 1):
+            if self.stop_requested():
+                status = "stopped"
+                next_action = "Clear the Autopilot stop request before continuing the patch loop."
+                break
+            iteration: Dict[str, Any] = {
+                "iteration": index,
+                "work_order_id": current_work_order.get("work_order_id", ""),
+                "work_order_source": current_work_order.get("source", ""),
+                "status": "running",
+                "session_id": "",
+                "proposal_source": "provided" if seeded_diff else "model",
+                "artifacts": {},
+                "blockers": [],
+            }
+            iterations.append(iteration)
+            try:
+                inputs = self.patch_plan_store.patch_lab_inputs(current_work_order)
+                target_files = list(inputs.get("target_files") or [])
+                requirement = str(inputs.get("requirement") or "")
+                session_id = workflow.start_session(
+                    requirement=requirement,
+                    selected_paths=target_files,
+                    metadata={
+                        "source": "autopilot_patch_loop",
+                        "loop_id": loop_id,
+                        "iteration": index,
+                        "target_version": target,
+                        "active_stage": stage,
+                        "work_order_id": current_work_order.get("work_order_id", ""),
+                        "allow_apply": allow_apply,
+                        "require_approval": require_approval,
+                    },
+                )
+                iteration["session_id"] = session_id
+            except Exception as exc:
+                message = f"Patch loop could not prepare work order inputs: {exc}"
+                iteration["status"] = "blocked"
+                iteration["blockers"].append(message)
+                blockers.append(message)
+                break
+
+            diff_text = seeded_diff
+            model_payload: Dict[str, Any] = {}
+            if not diff_text:
+                model_payload = self._generate_patch_loop_diff(
+                    loop_id=loop_id,
+                    iteration=index,
+                    work_order=current_work_order,
+                    inputs=inputs,
+                )
+                diff_text = str(model_payload.get("diff") or "").strip()
+                iteration["model_generation"] = model_payload
+            seeded_diff = ""
+            if not diff_text:
+                message = "No unified diff was produced. Patch loop is waiting for a model proposal or manual diff."
+                iteration["status"] = "waiting_for_proposal"
+                iteration["blockers"].append(message)
+                blockers.append(message)
+                status = "waiting_for_proposal"
+                next_action = "Generate a patch proposal in Patch Lab or rerun with patch-capable models."
+                break
+            if not diff_text.endswith("\n"):
+                diff_text += "\n"
+
+            proposal_path = self._write_patch_loop_diff(session_id, diff_text)
+            iteration["artifacts"]["proposal_diff"] = proposal_path
+            manifest = workflow.build_patch_manifest(
+                diff_text,
+                requirement=requirement,
+                allowed_paths=target_files,
+                approved=approved_for_apply,
+                verification_command=verify_command,
+            )
+            manifest_files = workflow.write_patch_manifest(session_id, manifest)
+            manifest["manifest_files"] = manifest_files
+            try:
+                Path(manifest_files["manifest_path"]).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+            iteration["artifacts"]["manifest"] = manifest_files
+
+            review_status = "completed" if (manifest.get("check") or {}).get("ok") else "blocked"
+            pipeline = workflow.build_patch_pipeline_plan(
+                manifest,
+                review_status=review_status,
+                work_order=current_work_order,
+            )
+            pipeline_files = workflow.write_patch_pipeline_plan(session_id, pipeline)
+            pipeline["pipeline_files"] = pipeline_files
+            iteration["artifacts"]["pipeline"] = pipeline_files
+            iteration["manifest"] = {
+                "risk_level": manifest.get("risk_level"),
+                "can_apply": manifest.get("can_apply"),
+                "approved": manifest.get("approved"),
+                "touched_files": manifest.get("touched_files") or [],
+                "check_ok": bool((manifest.get("check") or {}).get("ok")),
+            }
+
+            if not (manifest.get("check") or {}).get("ok"):
+                message = str((manifest.get("check") or {}).get("message") or "Patch check failed.")
+                iteration["status"] = "blocked"
+                iteration["blockers"].append(message)
+                blockers.append(message)
+                status = "blocked"
+                next_action = "Ask the patch models for a corrected diff that passes `git apply --check`."
+                break
+
+            if not approved_for_apply:
+                iteration["status"] = "waiting_for_approval"
+                status = "waiting_for_approval"
+                next_action = (
+                    "Open Patch Lab, inspect the proposal/manifest/pipeline, approve deliberately, "
+                    "or enable controlled apply only for trusted scopes."
+                )
+                break
+
+            apply_result = workflow.apply_patch(diff_text, approved=True, allowed_paths=target_files).to_dict()
+            iteration["apply_result"] = apply_result
+            pipeline = workflow.build_patch_pipeline_plan(
+                manifest,
+                review_status="completed",
+                work_order=current_work_order,
+                apply_result=apply_result,
+            )
+            pipeline_files = workflow.write_patch_pipeline_plan(session_id, pipeline)
+            pipeline["pipeline_files"] = pipeline_files
+            iteration["artifacts"]["pipeline"] = pipeline_files
+            if not apply_result.get("ok"):
+                message = str(apply_result.get("message") or "Patch apply failed.")
+                iteration["status"] = "blocked"
+                iteration["blockers"].append(message)
+                blockers.append(message)
+                status = "blocked"
+                next_action = "Revise the diff or rollback before continuing."
+                break
+
+            verify_result = workflow.verify(
+                apply_result.get("touched_files") or manifest.get("touched_files") or [],
+                command=verify_command,
+            )
+            iteration["verify_result"] = verify_result
+            pipeline = workflow.build_patch_pipeline_plan(
+                manifest,
+                review_status="completed",
+                work_order=current_work_order,
+                apply_result=apply_result,
+                verify_result=verify_result,
+            )
+            pipeline_files = workflow.write_patch_pipeline_plan(session_id, pipeline)
+            pipeline["pipeline_files"] = pipeline_files
+            iteration["artifacts"]["pipeline"] = pipeline_files
+            if verify_result.get("ok"):
+                iteration["status"] = "verified"
+                status = "verified"
+                next_action = "Preserve the patch-loop evidence and proceed to release verification."
+                break
+
+            failure_sample = workflow.build_verification_failure_sample(
+                verify_result,
+                touched_files=apply_result.get("touched_files") or manifest.get("touched_files") or [],
+                requirement=requirement,
+                work_order=current_work_order,
+                manifest=manifest,
+                pipeline=pipeline,
+                apply_result=apply_result,
+            )
+            failure_files = workflow.write_verification_failure_sample(session_id, failure_sample)
+            repair_work_order = self.patch_plan_store.build_repair_work_order_from_failure(
+                original_work_order=current_work_order,
+                failure_sample=failure_sample,
+                editable_paths=apply_result.get("touched_files") or manifest.get("touched_files") or [],
+            )
+            repair_paths = self.patch_plan_store.write_work_order(repair_work_order)
+            iteration["status"] = "repair_work_order_created"
+            iteration["artifacts"]["verification_failure"] = failure_files
+            iteration["artifacts"]["repair_work_order"] = repair_paths
+            current_work_order = repair_work_order
+            status = "repair_needed"
+            next_action = "Run the next patch-loop iteration to generate a minimal repair diff."
+
+        if status == "repair_needed" and len(iterations) >= max_iterations:
+            status = "blocked"
+            next_action = "Patch loop reached its iteration limit after verification failure; inspect the repair Work Order."
+            blockers.append("Patch loop reached max iterations before verification passed.")
+
+        result = {
+            "schema": "phoenix_autopilot_patch_loop_v1",
+            "loop_id": loop_id,
+            "created_at": _utc_now(),
+            "target_version": target,
+            "active_stage": stage,
+            "status": status,
+            "max_iterations": max_iterations,
+            "allow_apply": allow_apply,
+            "require_approval": require_approval,
+            "approved_for_apply": approved_for_apply,
+            "verify_command": verify_command,
+            "iterations": iterations,
+            "blockers": blockers,
+            "next_action": next_action,
+        }
+        record_paths = self._write_patch_loop_record(result)
+        result["records"] = record_paths
+        record_paths = self._write_patch_loop_record(result)
+        result["records"] = record_paths
+        self._record_patch_loop_stage_progress(result)
+        result["text"] = self.format_patch_loop_result(result)
+        return result
+
+    def format_patch_loop_result(self, result: Dict[str, Any]) -> str:
+        lines = [
+            "# Phoenix Autopilot Patch Loop",
+            "",
+            f"Status: {result.get('status')}",
+            f"Loop: {result.get('loop_id')}",
+            f"Target: {result.get('target_version')}",
+            f"Stage: {result.get('active_stage')}",
+            f"Iterations: {len(result.get('iterations') or [])}/{result.get('max_iterations')}",
+            f"Apply allowed: {result.get('allow_apply')}",
+            f"Require approval: {result.get('require_approval')}",
+            "",
+            "Next action:",
+            str(result.get("next_action") or ""),
+            "",
+            "Records:",
+        ]
+        records = result.get("records") or {}
+        lines.extend(f"- {key}: {value}" for key, value in records.items())
+        if not records:
+            lines.append("- (none)")
+        blockers = result.get("blockers") or []
+        if blockers:
+            lines.extend(["", "Blockers:"])
+            lines.extend(f"- {item}" for item in blockers)
+        lines.extend(["", "Iterations:"])
+        for item in result.get("iterations") or []:
+            lines.append(
+                f"- #{item.get('iteration')} {item.get('status')} "
+                f"work_order={item.get('work_order_id')} session={item.get('session_id')}"
+            )
+            manifest = item.get("manifest") or {}
+            if manifest:
+                lines.append(
+                    f"  manifest: check={manifest.get('check_ok')} risk={manifest.get('risk_level')} "
+                    f"touched={len(manifest.get('touched_files') or [])}"
+                )
+            for blocker in item.get("blockers") or []:
+                lines.append(f"  blocker: {blocker}")
+        return "\n".join(lines).rstrip()
+
+    def _patch_loop_max_iterations(self) -> int:
+        try:
+            value = int(self.autopilot_config.get("patch_loop_max_iterations") or 1)
+        except (TypeError, ValueError):
+            value = 1
+        return min(max(value, 1), 5)
+
+    def _patch_loop_models(self) -> List[str]:
+        configured = self.autopilot_config.get("patch_loop_models") or []
+        if isinstance(configured, str):
+            candidates = [
+                item.strip()
+                for item in configured.replace(";", "\n").replace(",", "\n").splitlines()
+                if item.strip()
+            ]
+        else:
+            candidates = [str(item).strip() for item in configured if str(item).strip()]
+        if not candidates:
+            candidates = self._selected_models()
+        models = self.committee_config.get("models", {})
+        return [alias for alias in candidates if alias in models]
+
+    def _generate_patch_loop_diff(
+        self,
+        *,
+        loop_id: str,
+        iteration: int,
+        work_order: Dict[str, Any],
+        inputs: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        models = self._patch_loop_models()
+        allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
+        if not models:
+            return {"ok": False, "diff": "", "error": "No patch-loop models are configured."}
+        task = self._patch_loop_task(work_order, inputs, iteration)
+        try:
+            runner = CommitteeRunner(self._committee_config_for_models(models), self.committee_config_path)
+            payload = runner.run(
+                task=task,
+                mode="debug",
+                model_aliases=models,
+                files=inputs.get("target_files") or [],
+                out_dir=self.root / "runs" / loop_id / f"iteration_{iteration}",
+                dry_run=not allow_remote,
+                max_workers=1,
+            )
+            report_path = Path(str(payload.get("report_path") or ""))
+            report = report_path.read_text(encoding="utf-8", errors="replace") if report_path.exists() else ""
+            diff_text = self._extract_patch_diff(report)
+            return {
+                "ok": bool(diff_text),
+                "diff": diff_text,
+                "dry_run": not allow_remote,
+                "models": models,
+                "report_path": str(report_path) if report_path else "",
+                "error": "" if diff_text else "No fenced unified diff was found in the model report.",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "diff": "",
+                "dry_run": not allow_remote,
+                "models": models,
+                "report_path": "",
+                "error": str(exc),
+                "diagnosis": explain_provider_error(str(exc)),
+            }
+
+    def _patch_loop_task(self, work_order: Dict[str, Any], inputs: Dict[str, Any], iteration: int) -> str:
+        editable = list(inputs.get("editable_paths") or [])
+        requirement = str(inputs.get("requirement") or "").strip()
+        return (
+            "You are Phoenix Autopilot running a controlled local code rewrite loop.\n"
+            "Generate exactly one unified diff in a fenced ```diff block. Do not apply changes.\n"
+            "The diff must be compatible with `git apply`, use paths relative to the allowed root, "
+            "and only touch the editable files listed below.\n\n"
+            f"Iteration: {iteration}\n"
+            f"Work order: {work_order.get('work_order_id')}\n"
+            f"Allowed root: {inputs.get('allowed_root')}\n"
+            "Editable files:\n"
+            + "".join(f"- {path}\n" for path in editable)
+            + "\nRequirement and context:\n"
+            + requirement
+            + "\n\nReturn sections: findings, repair plan, ```diff patch proposal```, risks, verification command."
+        )
+
+    def _extract_patch_diff(self, text: str) -> str:
+        for pattern in (
+            r"```(?:diff|patch)\s*\n(.*?)```",
+            r"```(?:udiff|unified diff)\s*\n(.*?)```",
+        ):
+            match = re.search(pattern, text, flags=re.IGNORECASE | re.DOTALL)
+            if match:
+                return match.group(1).strip()
+        raw_match = re.search(r"(?ms)^(diff --git .+)$", text)
+        if raw_match:
+            return raw_match.group(1).strip()
+        return ""
+
+    def _write_patch_loop_diff(self, session_id: str, diff_text: str) -> str:
+        session_dir = (self.root / "patch_sessions" / session_id).resolve()
+        try:
+            session_dir.relative_to((self.root / "patch_sessions").resolve())
+        except ValueError as exc:
+            raise ValueError("Patch loop session path escapes managed patch_sessions.") from exc
+        session_dir.mkdir(parents=True, exist_ok=True)
+        path = session_dir / "proposal.diff"
+        path.write_text(diff_text.rstrip() + "\n", encoding="utf-8")
+        return str(path)
+
+    def _write_patch_loop_record(self, result: Dict[str, Any]) -> Dict[str, str]:
+        root = self.root / "patch_sessions" / "autopilot_loops"
+        root.mkdir(parents=True, exist_ok=True)
+        loop_id = str(result.get("loop_id") or _dt.datetime.now().strftime("patch_loop_%Y%m%d_%H%M%S"))
+        json_path = root / f"{loop_id}.json"
+        md_path = root / f"{loop_id}.md"
+        json_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        md_path.write_text(self.format_patch_loop_result(result), encoding="utf-8")
+        latest_json = root / "latest.json"
+        latest_md = root / "latest.md"
+        latest_json.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        latest_md.write_text(self.format_patch_loop_result(result), encoding="utf-8")
+        return {
+            "json_path": str(json_path),
+            "summary_path": str(md_path),
+            "latest_json_path": str(latest_json),
+            "latest_summary_path": str(latest_md),
+        }
+
+    def _record_patch_loop_stage_progress(self, result: Dict[str, Any]) -> None:
+        if not bool(self.autopilot_config.get("auto_stage_plan", True)):
+            return
+        stage = str(result.get("active_stage") or self.autopilot_config.get("active_stage") or "v0.4")
+        target = str(result.get("target_version") or self.autopilot_config.get("target_version") or "v1.0")
+        try:
+            plan = self._ensure_stage_plan(stage, target)
+            plan_id = str(plan.get("plan_id") or "")
+            if not plan_id:
+                return
+            self.stage_plan_store.record_progress(
+                plan_id=plan_id,
+                stage_id=stage,
+                event_type="autopilot_patch_loop",
+                summary=f"{result.get('loop_id')}: {result.get('status')} - {result.get('next_action')}",
+                details={
+                    "loop_id": result.get("loop_id"),
+                    "status": result.get("status"),
+                    "iterations": len(result.get("iterations") or []),
+                    "max_iterations": result.get("max_iterations"),
+                    "allow_apply": result.get("allow_apply"),
+                    "require_approval": result.get("require_approval"),
+                },
+                blockers=result.get("blockers") or [],
+                completed_work=[
+                    "Autopilot connected Patch Work Order, manifest, pipeline, apply/verify, and repair-loop evidence.",
+                    f"Patch loop status: {result.get('status')}.",
+                ],
+                artifacts=list((result.get("records") or {}).values()),
+            )
+        except Exception:
+            return
 
     def _git_commit_checkpoint(self, result: Dict[str, Any]) -> bool:
         paths = self._git_checkpoint_paths()

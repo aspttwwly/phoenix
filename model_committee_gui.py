@@ -989,6 +989,11 @@ class CommitteeApp(tk.Tk):
         self.autopilot_git_paths_var = tk.StringVar()
         self.autopilot_git_commit_message_var = tk.StringVar()
         self.autopilot_git_tag_name_var = tk.StringVar()
+        self.autopilot_patch_loop_enabled_var = tk.BooleanVar()
+        self.autopilot_patch_loop_max_var = tk.StringVar()
+        self.autopilot_patch_loop_allow_apply_var = tk.BooleanVar()
+        self.autopilot_patch_loop_require_approval_var = tk.BooleanVar()
+        self.autopilot_patch_loop_verify_var = tk.StringVar()
 
         grid = ttk.Frame(left, style="Panel.TFrame")
         grid.pack(fill=tk.X, pady=(0, 12))
@@ -1006,6 +1011,10 @@ class CommitteeApp(tk.Tk):
         ttk.Entry(grid, textvariable=self.autopilot_git_commit_message_var).grid(row=5, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
         ttk.Label(grid, text="Git tag name").grid(row=6, column=0, sticky=tk.W, pady=4)
         ttk.Entry(grid, textvariable=self.autopilot_git_tag_name_var).grid(row=6, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        ttk.Label(grid, text="Patch loop max").grid(row=7, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_patch_loop_max_var).grid(row=7, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
+        ttk.Label(grid, text="Patch verify command").grid(row=8, column=0, sticky=tk.W, pady=4)
+        ttk.Entry(grid, textvariable=self.autopilot_patch_loop_verify_var).grid(row=8, column=1, sticky=tk.EW, pady=4, padx=(8, 0))
         grid.columnconfigure(1, weight=1)
 
         checks = ttk.Frame(left, style="Panel.TFrame")
@@ -1014,6 +1023,11 @@ class CommitteeApp(tk.Tk):
         ttk.Checkbutton(checks, text="Require DeepSeek gate", variable=self.autopilot_require_deepseek_var).pack(side=tk.LEFT, padx=(0, 16))
         ttk.Checkbutton(checks, text="Allow git commit", variable=self.autopilot_allow_git_commit_var).pack(side=tk.LEFT, padx=(0, 16))
         ttk.Checkbutton(checks, text="Allow git tag", variable=self.autopilot_allow_git_tag_var).pack(side=tk.LEFT)
+        patch_checks = ttk.Frame(left, style="Panel.TFrame")
+        patch_checks.pack(fill=tk.X, pady=(0, 12))
+        ttk.Checkbutton(patch_checks, text="Patch loop enabled", variable=self.autopilot_patch_loop_enabled_var).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(patch_checks, text="Allow controlled apply", variable=self.autopilot_patch_loop_allow_apply_var).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(patch_checks, text="Require patch approval", variable=self.autopilot_patch_loop_require_approval_var).pack(side=tk.LEFT)
 
         ttk.Label(left, text="Autopilot Status").pack(anchor=tk.W)
         self.autopilot_status_text = tk.Text(left, height=22, wrap=tk.WORD)
@@ -1029,6 +1043,7 @@ class CommitteeApp(tk.Tk):
         ttk.Label(right, text="Controls", style="Section.TLabel").pack(anchor=tk.W, pady=(18, 4))
         ttk.Button(right, text="Run One Autopilot Cycle", command=self._run_autopilot_cycle, style="Accent.TButton").pack(fill=tk.X, pady=(6, 0))
         ttk.Button(right, text="Create Patch Work Order", command=self._create_patch_work_order).pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(right, text="Run Patch/Repair Loop", command=self._run_autopilot_patch_loop).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Start Loop", command=lambda: self._run_autopilot_loop(resume=False)).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Stop Loop", command=self._stop_autopilot_loop).pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Resume Loop", command=lambda: self._run_autopilot_loop(resume=True)).pack(fill=tk.X, pady=(8, 0))
@@ -2428,6 +2443,11 @@ class CommitteeApp(tk.Tk):
         self.autopilot_require_deepseek_var.set(bool(self.autopilot_config.get("require_deepseek", True)))
         self.autopilot_allow_git_commit_var.set(bool(self.autopilot_config.get("allow_git_commit", False)))
         self.autopilot_allow_git_tag_var.set(bool(self.autopilot_config.get("allow_git_tag", False)))
+        self.autopilot_patch_loop_enabled_var.set(bool(self.autopilot_config.get("patch_loop_enabled", False)))
+        self.autopilot_patch_loop_max_var.set(str(self.autopilot_config.get("patch_loop_max_iterations") or 1))
+        self.autopilot_patch_loop_allow_apply_var.set(bool(self.autopilot_config.get("patch_loop_allow_apply", False)))
+        self.autopilot_patch_loop_require_approval_var.set(bool(self.autopilot_config.get("patch_loop_require_approval", True)))
+        self.autopilot_patch_loop_verify_var.set(str(self.autopilot_config.get("patch_loop_verify_command") or ""))
         checkpoint_paths = self.autopilot_config.get("git_checkpoint_paths") or []
         if isinstance(checkpoint_paths, str):
             self.autopilot_git_paths_var.set(checkpoint_paths)
@@ -2451,6 +2471,7 @@ class CommitteeApp(tk.Tk):
     def _save_autopilot_settings(self) -> bool:
         try:
             max_cycles = self._positive_int_from_setting(self.autopilot_max_cycles_var, "Max cycles per start")
+            patch_loop_max = self._positive_int_from_setting(self.autopilot_patch_loop_max_var, "Patch loop max")
         except ValueError as exc:
             messagebox.showerror("Invalid autopilot settings", str(exc))
             return False
@@ -2463,6 +2484,11 @@ class CommitteeApp(tk.Tk):
         config["require_deepseek"] = bool(self.autopilot_require_deepseek_var.get())
         config["allow_git_commit"] = bool(self.autopilot_allow_git_commit_var.get())
         config["allow_git_tag"] = bool(self.autopilot_allow_git_tag_var.get())
+        config["patch_loop_enabled"] = bool(self.autopilot_patch_loop_enabled_var.get())
+        config["patch_loop_max_iterations"] = min(max(patch_loop_max, 1), 5)
+        config["patch_loop_allow_apply"] = bool(self.autopilot_patch_loop_allow_apply_var.get())
+        config["patch_loop_require_approval"] = bool(self.autopilot_patch_loop_require_approval_var.get())
+        config["patch_loop_verify_command"] = self.autopilot_patch_loop_verify_var.get().strip()
         config["git_checkpoint_paths"] = self._split_setting_list(self.autopilot_git_paths_var.get())
         config["git_commit_message"] = self.autopilot_git_commit_message_var.get().strip() or "chore: phoenix autopilot checkpoint"
         config["git_tag_name"] = self.autopilot_git_tag_name_var.get().strip()
@@ -2483,6 +2509,8 @@ class CommitteeApp(tk.Tk):
             f"Allow remote calls: {config['allow_remote_calls']}\n"
             f"Allow git commit: {config['allow_git_commit']} ({', '.join(config['git_checkpoint_paths']) or 'no paths'})\n"
             f"Allow git tag: {config['allow_git_tag']} ({config['git_tag_name'] or 'no tag'})\n"
+            f"Patch loop: enabled={config['patch_loop_enabled']}; max={config['patch_loop_max_iterations']}; "
+            f"allow_apply={config['patch_loop_allow_apply']}; require_approval={config['patch_loop_require_approval']}\n"
             f"Models: {', '.join(config['models']) or 'auto'}",
         )
         self._log(f"Saved autopilot settings: {self.autopilot_config_path}")
@@ -2813,6 +2841,40 @@ class CommitteeApp(tk.Tk):
             summary = paths.get("summary_path")
             if summary:
                 self._log(f"Patch work order created: {summary}")
+
+    def _run_autopilot_patch_loop(self) -> None:
+        if not self._save_autopilot_settings():
+            return
+        if not self.autopilot_patch_loop_enabled_var.get():
+            messagebox.showwarning(
+                "Patch loop disabled",
+                "Enable `Patch loop enabled` before running the Autopilot patch/repair loop.",
+            )
+            return
+        if self.autopilot_patch_loop_allow_apply_var.get() and self.autopilot_patch_loop_require_approval_var.get():
+            self._replace_text(
+                self.autopilot_status_text,
+                "Patch/repair loop starting in proposal mode.\n\n"
+                "Controlled apply is enabled, but patch approval is still required, so Phoenix will stop after writing "
+                "proposal, manifest, and pipeline evidence.",
+            )
+        else:
+            self._replace_text(
+                self.autopilot_status_text,
+                "Patch/repair loop starting...\n\n"
+                "Phoenix will use the latest Patch Work Order, generate a diff, write review evidence, and only apply "
+                "if the saved controls explicitly allow it.",
+            )
+
+        def work() -> Dict[str, Any]:
+            return self._autopilot_runner().run_patch_repair_loop()
+
+        self._run_background(
+            "Autopilot patch loop",
+            work,
+            target_text=self.autopilot_status_text,
+            on_finish=self._after_autopilot_cycle,
+        )
 
     def _run_autopilot_cycle(self) -> None:
         if not self._save_autopilot_settings():

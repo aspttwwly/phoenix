@@ -383,6 +383,87 @@ class PhoenixAutopilotTests(unittest.TestCase):
 
         self.assertEqual(files[0], str(root / "custom.py"))
 
+    def test_patch_loop_writes_manifest_and_waits_for_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True, text=True)
+            target = root / "app.py"
+            target.write_text("print('old')\n", encoding="utf-8")
+            diff = (
+                "diff --git a/app.py b/app.py\n"
+                "--- a/app.py\n"
+                "+++ b/app.py\n"
+                "@@ -1,1 +1,1 @@\n"
+                "-print('old')\n"
+                "+print('new')\n"
+            )
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "auto_stage_plan": False,
+                    "patch_work_order_files": ["app.py"],
+                    "patch_loop_allow_apply": False,
+                    "patch_loop_require_approval": True,
+                },
+            )
+            autopilot.create_patch_work_order("Change app.py output.")
+
+            result = autopilot.run_patch_repair_loop(proposal_diff=diff)
+            target_text = target.read_text(encoding="utf-8")
+            manifest_exists = Path(result["iterations"][0]["artifacts"]["manifest"]["manifest_path"]).exists()
+            pipeline_exists = Path(result["iterations"][0]["artifacts"]["pipeline"]["pipeline_path"]).exists()
+
+        self.assertEqual(result["status"], "waiting_for_approval")
+        self.assertEqual(target_text, "print('old')\n")
+        iteration = result["iterations"][0]
+        self.assertTrue(manifest_exists)
+        self.assertTrue(pipeline_exists)
+        self.assertFalse(iteration["manifest"]["approved"])
+
+    def test_patch_loop_verify_failure_creates_repair_work_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True, text=True)
+            target = root / "app.py"
+            target.write_text("def value():\n    return 1\n", encoding="utf-8")
+            diff = (
+                "diff --git a/app.py b/app.py\n"
+                "--- a/app.py\n"
+                "+++ b/app.py\n"
+                "@@ -1,2 +1,2 @@\n"
+                "-def value():\n"
+                "+def value(:\n"
+                "     return 1\n"
+            )
+            autopilot = PhoenixAutopilot(
+                root,
+                sample_config(),
+                root / "committee_config.json",
+                {
+                    "auto_stage_plan": False,
+                    "patch_work_order_files": ["app.py"],
+                    "patch_loop_max_iterations": 1,
+                    "patch_loop_allow_apply": True,
+                    "patch_loop_require_approval": False,
+                },
+            )
+            autopilot.create_patch_work_order("Introduce a controlled compile failure.")
+
+            result = autopilot.run_patch_repair_loop(proposal_diff=diff)
+            latest = autopilot.patch_plan_store.read_latest_work_order()
+            failure_exists = Path(result["iterations"][0]["artifacts"]["verification_failure"]["failure_path"]).exists()
+            target_text = target.read_text(encoding="utf-8")
+
+        self.assertEqual(result["status"], "blocked")
+        iteration = result["iterations"][0]
+        self.assertEqual(iteration["status"], "repair_work_order_created")
+        self.assertFalse(iteration["verify_result"]["ok"])
+        self.assertTrue(failure_exists)
+        self.assertEqual(latest["source"], "verification_failure_repair")
+        self.assertIn("def value(:", target_text)
+
 
 if __name__ == "__main__":
     unittest.main()
