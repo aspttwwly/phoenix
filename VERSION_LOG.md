@@ -13,7 +13,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v0.7 | Released | 2026-06-20 | `v0.7` | Multi-Brain Expansion: provider-neutral profiles, capability/cost/context/modality metadata, routing explanations, reliability history, model recommendations, and graceful degradation. | `docs/verification/v0.7.md` | `docs/committee_reviews/v0.7.md` |
 | v1.0 | Released | 2026-06-20 | `v1.0` | Autonomous R&D Loop: local stage plans, staged Autopilot cycles, DeepSeek-gated verification, stop/resume controls, controlled git checkpoints/tags, release records, rollback-safe versioning, and user-controlled autonomy. | `docs/verification/v1.0.md` | `docs/committee_reviews/v1.0-final.md` |
 | v1.1 | Released | 2026-06-20 | `v1.1` | Self-Iteration Practical Layer: no-write git checkpoint preview, Autopilot runtime-error visibility, resilient local record/loop/stage-plan writes, and explicit Phoenix self-review context. | `docs/verification/v1.1.md` | `docs/committee_reviews/v1.1-final.md` |
-| v1.2 | Candidate | 2026-06-20 | `(pending)` | Multi-File Patch Safety Layer: structured diff analysis, private-config blocking, risky-line warnings, and model-visible patch safety evidence. | `docs/verification/v1.2-draft.md` | `docs/committee_reviews/v1.2-draft.md` |
+| v1.2 | Released | 2026-06-20 | `v1.2` | Multi-File Patch Safety Layer: structured diff analysis, private-config blocking, risky-line warnings, and model-visible patch safety evidence. | `docs/verification/v1.2.md` | `docs/committee_reviews/v1.2-final.md` |
 
 ## Current Working Notes
 
@@ -24,3 +24,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v1.1 released after live DeepSeek gate `autopilot_20260620_175734`.
 - `run_v1_1_release_gate.bat` can run the live gate in a normal PowerShell/Desktop environment and will only tag `v1.1` after the gate passes.
 - `release_gate.py <version>` is the generic release runner for v1.2 and later candidates.
+- v1.2 released after live DeepSeek gate `autopilot_20260620_181905`.
