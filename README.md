@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v1.0 is the latest official milestone. v1.1 is in candidate development, focused on making Phoenix safer and more practical for real self-iteration.
+Current state: v1.1 is the latest official milestone. Phoenix now has a practical self-iteration layer with DeepSeek-gated release evidence, checkpoint preview, and clearer Autopilot runtime diagnostics.
 
 ## Start
 
@@ -22,13 +22,13 @@ The older `start_model_committee.bat` launcher is still available for compatibil
 
 ## v1.1 Release Gate
 
-When v1.1 is ready for a live DeepSeek release gate, double-click:
+To rerun the v1.1 live DeepSeek release gate in a normal desktop environment, double-click:
 
 ```text
 run_v1_1_release_gate.bat
 ```
 
-The runner only promotes the v1.1 draft documents, commits release evidence, and creates tag `v1.1` after local verification and the live DeepSeek gate both pass. If DeepSeek is unreachable or rejected, it exits without creating release docs or a tag.
+The runner promotes release documents, commits release evidence, and creates tag `v1.1` only after local verification and the live DeepSeek gate both pass. If tag `v1.1` already exists, it stops without changing the release tag.
 
 ## What Phoenix Does
 
