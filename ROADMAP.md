@@ -94,4 +94,22 @@ Acceptance criteria:
 - Model routing presets for review, debug, patch, vision, and research tasks.
 - Cost/remote-call guardrails for API providers.
 - Local knowledge notes connected to reports.
+
+## v1.0 - Autonomous R&D Loop
+
+Goal: make Phoenix capable of taking a user-approved objective, decomposing it into staged work, implementing each slice, asking the committee to verify it, committing safe milestones, and preserving rollback paths without losing evidence.
+
+Core outcomes:
+- Goals can be recorded as explicit local stage plans with scope, acceptance criteria, and safety limits.
+- Autopilot can run staged cycles that connect planning, code changes, local verification, DeepSeek/committee review, release notes, and git checkpoints.
+- Committee review is evidence-backed: each pass references changed files, verification output, routing decisions, provider health, and unresolved risks.
+- User control remains explicit: destructive filesystem operations, hidden background camera/mic use, and unbounded remote calls remain disallowed.
+- GPT/OpenAI-compatible providers can be added as committee members when the user supplies keys, without changing Phoenix code.
+
+Acceptance criteria:
+- A v1.0 objective can be represented in local files and advanced through at least one implementation cycle with verification and committee review.
+- Autopilot records planned work, completed work, skipped work, and unresolved blockers in versioned docs.
+- Release tagging only happens after tests pass and DeepSeek-backed committee acceptance succeeds.
+- Rollback points are preserved through git tags and per-slice commits.
+- The UI makes the current stage, next action, and blocking condition understandable without reading raw logs.
 - Autopilot loop scheduling and stop/resume controls after the one-cycle controller is stable.

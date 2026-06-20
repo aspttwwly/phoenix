@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v0.7 is the latest official milestone; v1.0 planning is next.
+Current state: v0.7 is the latest official milestone; v1.0 Autonomous R&D Loop is in progress.
 
 ## Start
 
