@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v2.9 is the latest official milestone. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, memory deduping to keep repeated failure samples from flooding prompts, and a scoped autonomy acceptance dossier for final closure review.
+Current state: v2.9 is the latest official rollback milestone. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, memory deduping to keep repeated failure samples from flooding prompts, and a scoped autonomy acceptance dossier for final closure review. The v2.9.1 candidate starts the modular Patch Engine by materializing Python function-replacement JSON into local diffs before existing safety gates.
 
 ## Start
 
@@ -45,7 +45,7 @@ Version-specific BAT wrappers were removed after v2.4 because the generic runner
 - Keep research projects with hypotheses, evidence, decisions, failed samples, and reusable evaluation cases.
 - Control context budgets from the Settings page.
 - Inspect reports, raw prompts, model outputs, and trace files.
-- Use Patch Lab for controlled script rewrites: plan, patch proposal, review, approve, apply, verify, and rollback.
+- Use Patch Lab for controlled script rewrites: plan, structured function patch or diff proposal, review, approve, apply, verify, and rollback.
 - Inspect structured patch safety analysis before applying multi-file diffs.
 - Write a Patch Manifest before review or apply, including approval state, apply readiness, risk reasons, touched files, and verification plan.
 - Load the latest Patch Work Order into Patch Lab and generate a controlled patch proposal from it.
@@ -92,6 +92,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - Patch application is restricted to the selected allowed root.
 - Patch application is restricted to the selected editable file set.
 - Patch paths must be relative to the allowed root and pass `git apply --check`.
+- Python function-level rewrites can use `phoenix_function_patch_v1`; Phoenix materializes those edits locally into a unified diff before the normal check, review, apply, and verify gates.
 - Patch Lab records plan, check, review, apply, verify, and rollback events in ignored local `patch_sessions/` folders.
 - Patch Lab writes JSON and Markdown patch manifests into ignored local `patch_sessions/` folders.
 - Patch Lab writes JSON and Markdown patch pipelines into ignored local `patch_sessions/` folders.
@@ -116,12 +117,13 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 2. Set `Allowed root` to the code directory Phoenix may modify.
 3. Select one or more `Target files / folders`, or click `Use Root` to review the whole allowed root.
 4. Describe the bug, change request, or codebase review objective in `Requirement`.
-5. Click `Plan / Patch Proposal`.
-6. Click `Check Diff`, then inspect or refresh `Patch Manifest`.
-7. Click `Review Proposal`.
-8. Approve only after reading the diff, manifest, and review.
-9. Click `Apply Patch`, then `Verify`.
-10. Use `Rollback` if the result is not acceptable.
+5. Click `Plan`, review the controller plan, then click `Start`.
+6. Inspect the generated `Patch Diff`; for Python function-level edits Phoenix may have materialized it from `phoenix_function_patch_v1` JSON.
+7. Click `Check Diff` if needed, then inspect or refresh `Patch Manifest`.
+8. Click `Review Proposal`.
+9. Approve only after reading the diff, manifest, and review.
+10. Click `Apply`, which runs automatic verification.
+11. Use `Rollback` if the result is not acceptable.
 
 Folder targets are expanded into supported text/code files using the current Settings context budget. A generated patch is only accepted when every touched file is inside the selected editable file set.
 
@@ -147,6 +149,7 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_gui.py`: Tkinter command center.
 - `model_committee_mcp.py`: MCP-facing helpers.
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
+- `model_committee_patch_engine.py`: modular Patch Engine materializers for structured local edit payloads.
 - `phoenix_autopilot.py`: staged Autopilot controller for health checks, verification, committee review, and records.
 - `phoenix_patch_plan.py`: local Patch Work Order store connecting stage plans to Patch Lab.
 - `candidate_commit.py`: generic candidate implementation verification and commit runner.
