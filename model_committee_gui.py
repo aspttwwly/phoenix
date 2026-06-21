@@ -4531,7 +4531,10 @@ class CommitteeApp(_DND_ROOT):
             context_notes=context_notes,
             models=models,
             errors=errors,
-            next_step="generating structured function edits when possible, materializing a local diff, checking it, then starting proposal review.",
+            next_step=(
+                "generating structured Patch Engine JSON when possible, materializing a local diff, "
+                "checking it, then starting proposal review."
+            ),
         )
         if errors:
             self._patch_set_status(input_report)
@@ -4593,11 +4596,7 @@ class CommitteeApp(_DND_ROOT):
         )
         all_python_targets = bool(relative_files) and all(path.lower().endswith(".py") for path in relative_files)
         function_patch_note = (
-            "Phoenix 2.9.2 Patch Engine preferred route for Python function-level work:\n"
-            "Return a fenced ```json block using schema `phoenix_function_patch_v1` instead of a unified diff. "
-            "Phoenix will locate the symbols locally, replace the functions in a temporary materialization, "
-            "run Python syntax validation, and generate the final unified diff itself.\n\n"
-            "Required JSON shape:\n"
+            "For Python function-level replacement, return `phoenix_function_patch_v1`:\n"
             "{\n"
             '  "schema": "phoenix_function_patch_v1",\n'
             '  "edits": [\n'
@@ -4610,22 +4609,46 @@ class CommitteeApp(_DND_ROOT):
             "  ],\n"
             '  "constraints": ["preserve behavior and output format"],\n'
             '  "verification": ["python -m py_compile <target>"]\n'
-            "}\n\n"
+            "}\n"
             "The `replacement` must be the complete replacement function body. For class methods, include the method body; "
-            "Phoenix can add the target class indentation if the replacement starts at column 0. "
-            "If the change is not function-scoped, fall back to one fenced ```diff block.\n\n"
+            "Phoenix can add the target class indentation if the replacement starts at column 0.\n\n"
             if all_python_targets
             else ""
+        )
+        structured_edit_note = (
+            "Phoenix 2.9.4 Patch Engine preferred routes:\n"
+            "Return one fenced ```json block instead of a unified diff when the change fits a structured strategy. "
+            "Phoenix will materialize the JSON locally, validate Python syntax for touched `.py` files, and generate "
+            "the final unified diff before the normal check, review, apply, and verify gates.\n\n"
+            f"{function_patch_note}"
+            "For single-line or small exact text/block edits, return `phoenix_structured_edit_v1`:\n"
+            "{\n"
+            '  "schema": "phoenix_structured_edit_v1",\n'
+            '  "edits": [\n'
+            "    {\n"
+            '      "file": "relative/path.py",\n'
+            '      "kind": "structured_edit_json",\n'
+            '      "operation": "replace",\n'
+            '      "target": "exact old text\\n",\n'
+            '      "replacement": "new text\\n"\n'
+            "    }\n"
+            "  ],\n"
+            '  "constraints": ["preserve behavior and output format"]\n'
+            "}\n"
+            "Supported structured edit operations are `replace`, `delete`, `insert_before`, and `insert_after`. "
+            "Use exact `target` text for replace/delete, exact `anchor` text plus `replacement` or `insert` for inserts, "
+            "and set 1-based `occurrence` when the target or anchor appears more than once. "
+            "If neither structured JSON strategy fits, fall back to one fenced ```diff block.\n\n"
         )
         task = (
             "You are preparing a controlled local code rewrite from an already supplied plan and requirement.\n"
             "Do not re-plan the whole project. Convert the plan and requirement into the smallest safe edit payload.\n"
-            "Do not apply changes. Prefer structured function edits for Python function-level work; otherwise return a unified diff. "
+            "Do not apply changes. Prefer Patch Engine structured JSON for function-level or small exact text edits; otherwise return a unified diff. "
             "Any diff fallback must be compatible with `git apply`, must use paths relative to the allowed root, "
             "and must only touch the editable files listed below. Treat the files as a small codebase and look for cross-file issues.\n\n"
             f"{work_order_note}"
             f"{confirmed_plan_note}"
-            f"{function_patch_note}"
+            f"{structured_edit_note}"
             f"Allowed root: {self.patch_root_var.get().strip()}\n"
             "Editable files relative to allowed root:\n"
             + "".join(f"- {path}\n" for path in relative_files)
@@ -4637,7 +4660,7 @@ class CommitteeApp(_DND_ROOT):
             "Return sections:\n"
             "1. Plan source recognized\n"
             "2. Minimal implementation notes\n"
-            "3. Patch Payload as one fenced ```json block with `phoenix_function_patch_v1` when the work is Python function replacement; otherwise one fenced ```diff block. Diff fallback must start with `diff --git`, include `--- a/...` and `+++ b/...` file headers, and contain complete hunks, not hunk fragments.\n"
+            "3. Patch Payload as one fenced ```json block with `phoenix_function_patch_v1` for Python function replacement, `phoenix_structured_edit_v1` for single-line or small exact block edits, otherwise one fenced ```diff block. Diff fallback must start with `diff --git`, include `--- a/...` and `+++ b/...` file headers, and contain complete hunks, not hunk fragments.\n"
             "4. Risks and behavior that must stay unchanged\n"
             "5. Verification command\n"
         )

@@ -34,6 +34,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.9.1 | Released | 2026-06-21 | `v2.9.1` | Function Patch Engine Slice: modular Python function replacement packages materialize to local diffs before existing check, review, apply, and verify gates. | `docs/verification/v2.9.1.md` | `docs/committee_reviews/v2.9.1-final.md` |
 | v2.9.2 | Released | 2026-06-21 | `v2.9.2` | Patch Engine Router Slice: structured patch payloads are routed through materializers with diagnostics before direct diff fallback. | `docs/verification/v2.9.2.md` | `docs/committee_reviews/v2.9.2-final.md` |
 | v2.9.3 | Released | 2026-06-21 | `v2.9.3` | Patch Engine Evidence Slice: structured materialization and direct diff fallback diagnostics are written into patch session evidence files. | `docs/verification/v2.9.3.md` | `docs/committee_reviews/v2.9.3-final.md` |
+| v2.9.4 | Candidate | 2026-06-21 | pending | Structured Edit JSON Slice: exact single-line and small block edits materialize locally through the Patch Engine router before diff fallback. | `docs/verification/v2.9.4-draft.md` | `docs/committee_reviews/v2.9.4-draft.md` |
 
 ## Current Working Notes
 
@@ -85,3 +86,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.9.2 released after live DeepSeek gate `autopilot_20260621_201057`.
 - v2.9.3 candidate writes Patch Engine materialization JSON/Markdown evidence into patch sessions so structured payloads, router attempts, fallback state, and check results are auditable.
 - v2.9.3 released after live DeepSeek gate `autopilot_20260621_202347`.
+- v2.9.4 candidate adds `phoenix_structured_edit_v1` for exact text/block edits with occurrence disambiguation, Python syntax validation for touched `.py` files, and GUI prompt routing.

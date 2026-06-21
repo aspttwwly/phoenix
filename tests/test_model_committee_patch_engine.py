@@ -181,6 +181,157 @@ class PatchMaterializerTests(unittest.TestCase):
         self.assertEqual(result.candidate_count, 0)
         self.assertIn("No structured patch payload", result.message)
 
+    def test_structured_edit_replace_materializes_valid_local_diff(self) -> None:
+        self.write_file("config.py", "LIMIT = 10\nNAME = 'old'\n")
+        payload = {
+            "schema": "phoenix_structured_edit_v1",
+            "edits": [
+                {
+                    "file": "config.py",
+                    "operation": "replace",
+                    "target": "LIMIT = 10\n",
+                    "replacement": "LIMIT = 12\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["config.py"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "structured_edit_json")
+        check = self.workflow.check_patch(result.diff, allowed_paths=["config.py"])
+        self.assertTrue(check.ok, check.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["config.py"])
+        self.assertTrue(apply.ok, apply.message)
+        self.assertIn("LIMIT = 12", (self.root / "config.py").read_text(encoding="utf-8"))
+
+    def test_structured_edit_insert_and_delete_apply_in_order(self) -> None:
+        self.write_file("notes.txt", "alpha\nbeta\ngamma\n")
+        payload = {
+            "schema": "phoenix_structured_edit_v1",
+            "edits": [
+                {
+                    "file": "notes.txt",
+                    "operation": "insert_after",
+                    "anchor": "alpha\n",
+                    "insert": "inserted\n",
+                },
+                {
+                    "file": "notes.txt",
+                    "operation": "delete",
+                    "target": "beta\n",
+                },
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["notes.txt"])
+
+        self.assertTrue(result.ok, result.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["notes.txt"])
+        self.assertTrue(apply.ok, apply.message)
+        self.assertEqual((self.root / "notes.txt").read_text(encoding="utf-8"), "alpha\ninserted\ngamma\n")
+
+    def test_structured_edit_requires_occurrence_for_ambiguous_target(self) -> None:
+        self.write_file("dupe.txt", "flag = false\nflag = false\n")
+        payload = {
+            "schema": "phoenix_structured_edit_v1",
+            "edits": [
+                {
+                    "file": "dupe.txt",
+                    "operation": "replace",
+                    "target": "flag = false\n",
+                    "replacement": "flag = true\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["dupe.txt"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("ambiguous", result.message)
+
+    def test_structured_edit_occurrence_selects_specific_match(self) -> None:
+        self.write_file("dupe.txt", "flag = false\nflag = false\n")
+        payload = {
+            "schema": "phoenix_structured_edit_v1",
+            "edits": [
+                {
+                    "file": "dupe.txt",
+                    "operation": "replace",
+                    "target": "flag = false\n",
+                    "replacement": "flag = true\n",
+                    "occurrence": 2,
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["dupe.txt"])
+
+        self.assertTrue(result.ok, result.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["dupe.txt"])
+        self.assertTrue(apply.ok, apply.message)
+        self.assertEqual((self.root / "dupe.txt").read_text(encoding="utf-8"), "flag = false\nflag = true\n")
+
+    def test_structured_edit_blocks_invalid_python_before_diff(self) -> None:
+        self.write_file("script.py", "def target():\n    return 1\n")
+        payload = {
+            "schema": "phoenix_structured_edit_v1",
+            "edits": [
+                {
+                    "file": "script.py",
+                    "operation": "replace",
+                    "target": "    return 1\n",
+                    "replacement": "    return (\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["script.py"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("invalid Python syntax", result.message)
+        self.assertFalse(result.diff)
+
+    def test_structured_edit_blocks_files_outside_allowed_paths(self) -> None:
+        self.write_file("a.txt", "alpha\n")
+        payload = {
+            "schema": "phoenix_structured_edit_v1",
+            "edits": [
+                {
+                    "file": "a.txt",
+                    "operation": "replace",
+                    "target": "alpha\n",
+                    "replacement": "beta\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["other.txt"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("outside selected editable set", result.message)
+
+    def test_router_materializes_structured_edit_from_text(self) -> None:
+        self.write_file("a.txt", "alpha\n")
+        payload = {
+            "schema": "phoenix_structured_edit_v1",
+            "edits": [
+                {
+                    "file": "a.txt",
+                    "operation": "insert_before",
+                    "anchor": "alpha\n",
+                    "insert": "zero\n",
+                }
+            ],
+        }
+        text = "```json\n" + json.dumps(payload) + "\n```\n"
+
+        result = self.router.materialize_from_text(text, allowed_paths=["a.txt"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "structured_edit_json")
+        self.assertIn("+zero", result.diff)
+
     def test_structured_candidate_extractor_keeps_unsupported_schema_for_router_diagnostics(self) -> None:
         payload = {"schema": "phoenix_unknown_patch_v1", "edits": []}
         text = "```json\n" + json.dumps(payload) + "\n```\n"
