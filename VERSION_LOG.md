@@ -32,7 +32,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.8 | Released | 2026-06-21 | `v2.8` | Autonomy Closure Slice: queue-level dossiers summarize completion, blockers, evidence chains, recovery actions, memory/eval signals, and deduped Research Memory context. | `docs/verification/v2.8.md` | `docs/committee_reviews/v2.8-final.md` |
 | v2.9 | Released | 2026-06-21 | `v2.9` | Acceptance Closure Slice: scoped autonomy acceptance dossier checks closure capabilities, release evidence, tag state, and final blockers while GPT integration stays deferred. | `docs/verification/v2.9.md` | `docs/committee_reviews/v2.9-final.md` |
 | v2.9.1 | Released | 2026-06-21 | `v2.9.1` | Function Patch Engine Slice: modular Python function replacement packages materialize to local diffs before existing check, review, apply, and verify gates. | `docs/verification/v2.9.1.md` | `docs/committee_reviews/v2.9.1-final.md` |
-| v2.9.2 | Candidate | 2026-06-21 | pending | Patch Engine Router Slice: structured patch payloads are routed through materializers with diagnostics before direct diff fallback. | `docs/verification/v2.9.2-draft.md` | `docs/committee_reviews/v2.9.2-draft.md` |
+| v2.9.2 | Released | 2026-06-21 | `v2.9.2` | Patch Engine Router Slice: structured patch payloads are routed through materializers with diagnostics before direct diff fallback. | `docs/verification/v2.9.2.md` | `docs/committee_reviews/v2.9.2-final.md` |
 
 ## Current Working Notes
 
@@ -81,3 +81,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.9.1 candidate starts the Patch Engine line from the v2.9 rollback anchor, splitting structured function materialization into `model_committee_patch_engine.py`.
 - v2.9.1 released after live DeepSeek gate `autopilot_20260621_195955`.
 - v2.9.2 candidate adds a Patch Engine router/package layer so GUI code can ask the engine to materialize structured payloads without knowing each strategy schema.
+- v2.9.2 released after live DeepSeek gate `autopilot_20260621_201057`.
