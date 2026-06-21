@@ -37,6 +37,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.9.4 | Released | 2026-06-21 | `v2.9.4` | Structured Edit JSON Slice: exact single-line and small block edits materialize locally through the Patch Engine router before diff fallback. | `docs/verification/v2.9.4.md` | `docs/committee_reviews/v2.9.4-final.md` |
 | v2.9.5 | Released | 2026-06-21 | `v2.9.5` | Config Parser Edit Slice: JSON/YAML config edits use parser-backed set/delete/append operations before local diff fallback. | `docs/verification/v2.9.5.md` | `docs/committee_reviews/v2.9.5-final.md` |
 | v2.9.6 | Released | 2026-06-21 | `v2.9.6` | Text Block Edit Slice: plain-text document sections and marker blocks materialize locally through Patch Engine before diff fallback. | `docs/verification/v2.9.6.md` | `docs/committee_reviews/v2.9.6-final.md` |
+| v2.9.7 | Candidate | 2026-06-21 | pending | Whole File Replace Slice: generated large files and complete rewrites materialize locally through Patch Engine before diff fallback. | `docs/verification/v2.9.7-draft.md` | `docs/committee_reviews/v2.9.7-draft.md` |
 
 ## Current Working Notes
 
@@ -94,3 +95,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.9.5 released after live DeepSeek gate `autopilot_20260621_205309`.
 - v2.9.6 candidate adds `phoenix_text_block_edit_v1` for Markdown heading sections, marker-delimited blocks, and exact text block replacements in plain document files.
 - v2.9.6 released after live DeepSeek gate `autopilot_20260621_210635`.
+- v2.9.7 candidate adds `phoenix_whole_file_replace_v1` in a separate `model_committee_patch_engine_files.py` module for generated large files and complete rewrites.

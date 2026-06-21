@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -666,6 +667,142 @@ class PatchMaterializerTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.strategy, "text_block_edit")
         self.assertIn("+New body.", result.diff)
+
+    def test_whole_file_replace_materializes_valid_python_file(self) -> None:
+        self.write_file("script.py", "def run():\n    return 'old'\n")
+        before = (self.root / "script.py").read_bytes().decode("utf-8")
+        payload = {
+            "schema": "phoenix_whole_file_replace_v1",
+            "edits": [
+                {
+                    "file": "script.py",
+                    "kind": "whole_file_replace",
+                    "expected_sha256": hashlib.sha256(before.encode("utf-8")).hexdigest(),
+                    "content": "def run():\n    return 'new'\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["script.py"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "whole_file_replace")
+        self.assertIn("def run", result.diff)
+        check = self.workflow.check_patch(result.diff, allowed_paths=["script.py"])
+        self.assertTrue(check.ok, check.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["script.py"])
+        self.assertTrue(apply.ok, apply.message)
+        self.assertIn("return 'new'", (self.root / "script.py").read_text(encoding="utf-8"))
+
+    def test_whole_file_replace_can_create_file_when_explicit(self) -> None:
+        payload = {
+            "schema": "phoenix_whole_file_replace_v1",
+            "edits": [
+                {
+                    "file": "generated.txt",
+                    "operation": "replace_file",
+                    "allow_create": True,
+                    "content_lines": ["line one", "line two"],
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["generated.txt"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("new file mode 100644", result.diff)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["generated.txt"])
+        self.assertTrue(apply.ok, apply.message)
+        self.assertEqual((self.root / "generated.txt").read_text(encoding="utf-8"), "line one\nline two\n")
+
+    def test_whole_file_replace_blocks_missing_file_without_allow_create(self) -> None:
+        payload = {
+            "schema": "phoenix_whole_file_replace_v1",
+            "edits": [
+                {
+                    "file": "missing.txt",
+                    "content": "new\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["missing.txt"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("does not exist without allow_create", result.message)
+        self.assertFalse(result.diff)
+
+    def test_whole_file_replace_blocks_invalid_python_before_diff(self) -> None:
+        self.write_file("script.py", "def run():\n    return 'old'\n")
+        payload = {
+            "schema": "phoenix_whole_file_replace_v1",
+            "edits": [
+                {
+                    "file": "script.py",
+                    "content": "def run(:\n    return 'new'\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["script.py"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("invalid generated text", result.message)
+        self.assertFalse(result.diff)
+
+    def test_whole_file_replace_blocks_expected_hash_mismatch(self) -> None:
+        self.write_file("script.py", "def run():\n    return 'old'\n")
+        payload = {
+            "schema": "phoenix_whole_file_replace_v1",
+            "edits": [
+                {
+                    "file": "script.py",
+                    "expected_sha256": "0" * 64,
+                    "content": "def run():\n    return 'new'\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["script.py"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("expected_sha256 mismatch", result.message)
+
+    def test_whole_file_replace_blocks_files_outside_allowed_paths(self) -> None:
+        self.write_file("script.py", "def run():\n    return 'old'\n")
+        payload = {
+            "schema": "phoenix_whole_file_replace_v1",
+            "edits": [
+                {
+                    "file": "script.py",
+                    "content": "def run():\n    return 'new'\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["other.py"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("outside selected editable set", result.message)
+
+    def test_router_materializes_whole_file_replace_from_text(self) -> None:
+        self.write_file("README.md", "# Old\n")
+        payload = {
+            "schema": "phoenix_whole_file_replace_v1",
+            "edits": [
+                {
+                    "file": "README.md",
+                    "content": "# New\n\nGenerated body.\n",
+                }
+            ],
+        }
+        text = "```json\n" + json.dumps(payload) + "\n```\n"
+
+        result = self.router.materialize_from_text(text, allowed_paths=["README.md"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "whole_file_replace")
+        self.assertIn("+Generated body.", result.diff)
 
     def test_structured_candidate_extractor_keeps_unsupported_schema_for_router_diagnostics(self) -> None:
         payload = {"schema": "phoenix_unknown_patch_v1", "edits": []}

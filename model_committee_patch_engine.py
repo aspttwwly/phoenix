@@ -13,6 +13,12 @@ try:
 except ImportError:  # pragma: no cover - exercised only in minimal Python environments.
     yaml = None
 
+from model_committee_patch_engine_files import (
+    WHOLE_FILE_REPLACE_SCHEMA,
+    WholeFileReplaceError,
+    WholeFileReplaceMaterializer,
+)
+
 
 FUNCTION_PATCH_SCHEMA = "phoenix_function_patch_v1"
 STRUCTURED_EDIT_SCHEMA = "phoenix_structured_edit_v1"
@@ -24,6 +30,7 @@ SUPPORTED_STRUCTURED_SCHEMAS = {
     STRUCTURED_EDIT_SCHEMA,
     CONFIG_EDIT_SCHEMA,
     TEXT_BLOCK_EDIT_SCHEMA,
+    WHOLE_FILE_REPLACE_SCHEMA,
 }
 
 
@@ -731,6 +738,34 @@ class PatchMaterializer:
                 source_schema=str(payload.get("schema") or "") if isinstance(payload, dict) else "",
             )
 
+    def materialize_whole_file_replace_patch(
+        self,
+        payload: Dict[str, Any],
+        *,
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+    ) -> MaterializedPatch:
+        try:
+            result = WholeFileReplaceMaterializer(self.workspace_root).materialize(payload, allowed_paths=allowed_paths)
+            return MaterializedPatch(
+                True,
+                "Whole file replacement materialized to a local unified diff.",
+                diff=result.diff,
+                touched_files=result.touched_files,
+                edits=result.edits,
+                package=result.package,
+                verification=result.verification,
+                strategy="whole_file_replace",
+                source_schema=WHOLE_FILE_REPLACE_SCHEMA,
+            )
+        except WholeFileReplaceError as exc:
+            return MaterializedPatch(
+                False,
+                str(exc),
+                package=payload if isinstance(payload, dict) else {},
+                strategy="whole_file_replace",
+                source_schema=str(payload.get("schema") or "") if isinstance(payload, dict) else "",
+            )
+
     def apply_structured_text_edit(self, source: str, edit: StructuredTextEdit) -> str:
         line_ending = self._dominant_line_ending(source)
         if edit.operation == "replace":
@@ -1260,6 +1295,8 @@ class PatchEngineRouter:
             return self.materializer.materialize_config_edit_patch(payload, allowed_paths=allowed_paths)
         if schema == TEXT_BLOCK_EDIT_SCHEMA:
             return self.materializer.materialize_text_block_edit_patch(payload, allowed_paths=allowed_paths)
+        if schema == WHOLE_FILE_REPLACE_SCHEMA:
+            return self.materializer.materialize_whole_file_replace_patch(payload, allowed_paths=allowed_paths)
         return MaterializedPatch(
             False,
             f"Unsupported structured patch schema: {schema or '(missing)'}",
