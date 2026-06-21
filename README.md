@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v2.9.1 is the latest official Patch Engine rollback milestone. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, memory deduping to keep repeated failure samples from flooding prompts, and a scoped autonomy acceptance dossier for final closure review. The v2.9.2 candidate adds a modular Patch Engine router that selects structured materialization strategies before falling back to direct diffs.
+Current state: v2.9.2 is the latest official Patch Engine rollback milestone. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, memory deduping to keep repeated failure samples from flooding prompts, and a scoped autonomy acceptance dossier for final closure review. The v2.9.3 candidate records Patch Engine materialization evidence for structured payloads and direct diff fallback.
 
 ## Start
 
@@ -94,6 +94,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - Patch paths must be relative to the allowed root and pass `git apply --check`.
 - Python function-level rewrites can use `phoenix_function_patch_v1`; Phoenix materializes those edits locally into a unified diff before the normal check, review, apply, and verify gates.
 - Patch Engine routing records structured materialization attempts separately from direct diff fallback so failed schemas are visible without blocking non-structured patch proposals.
+- Patch Engine materialization evidence is written into the current ignored `patch_sessions/` folder as JSON and Markdown for review and future repair learning.
 - Patch Lab records plan, check, review, apply, verify, and rollback events in ignored local `patch_sessions/` folders.
 - Patch Lab writes JSON and Markdown patch manifests into ignored local `patch_sessions/` folders.
 - Patch Lab writes JSON and Markdown patch pipelines into ignored local `patch_sessions/` folders.
@@ -151,6 +152,7 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_mcp.py`: MCP-facing helpers.
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
 - `model_committee_patch_engine.py`: modular Patch Engine materializers for structured local edit payloads.
+- `model_committee_patch_engine_evidence.py`: Patch Engine materialization evidence writer for patch sessions.
 - `phoenix_autopilot.py`: staged Autopilot controller for health checks, verification, committee review, and records.
 - `phoenix_patch_plan.py`: local Patch Work Order store connecting stage plans to Patch Lab.
 - `candidate_commit.py`: generic candidate implementation verification and commit runner.

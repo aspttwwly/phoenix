@@ -44,6 +44,7 @@ try:
     )
     from .model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
     from .model_committee_patch_engine import PatchEngineRouter
+    from .model_committee_patch_engine_evidence import PatchEngineEvidenceStore
     from .phoenix_autopilot import (
         PhoenixAutopilot,
         default_autopilot_config_path,
@@ -77,6 +78,7 @@ except ImportError:  # pragma: no cover - supports running this file directly.
     )
     from model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
     from model_committee_patch_engine import PatchEngineRouter
+    from model_committee_patch_engine_evidence import PatchEngineEvidenceStore
     from phoenix_autopilot import (
         PhoenixAutopilot,
         default_autopilot_config_path,
@@ -3827,6 +3829,9 @@ class CommitteeApp(_DND_ROOT):
     def _patch_engine(self) -> PatchEngineRouter:
         return PatchEngineRouter(self.patch_root_var.get().strip() or Path.cwd())
 
+    def _patch_engine_evidence_store(self) -> PatchEngineEvidenceStore:
+        return PatchEngineEvidenceStore(self.patch_root_var.get().strip() or Path.cwd())
+
     def _patch_set_status(self, text: str) -> None:
         stamp = _dt.datetime.now().strftime("%H:%M:%S")
         message = f"[{stamp}] {text}"
@@ -4692,6 +4697,25 @@ class CommitteeApp(_DND_ROOT):
                     break
         auto_review = bool(getattr(self, "patch_auto_review_after_build", False))
         self.patch_auto_review_after_build = False
+        engine_evidence_paths: Dict[str, str] = {}
+        try:
+            report_path = result.get("report_path", "") if isinstance(result, dict) else ""
+            record = self._patch_engine_evidence_store().build_materialization_record(
+                engine_result,
+                allowed_paths=self._patch_allowed_target_list(),
+                report_path=report_path,
+                direct_diff_used=bool(source_kind == "direct_diff" and diff_text),
+                direct_diff_candidates=len(diff_candidates),
+                check_result=check_result,
+            )
+            engine_evidence_paths = self._patch_engine_evidence_store().write_materialization_record(
+                str(getattr(self, "patch_session_id", "") or ""),
+                record,
+            )
+            engine_summary["evidence_files"] = engine_evidence_paths
+            self._patch_record_event("patch_engine_materialization_written", engine_evidence_paths)
+        except Exception as exc:
+            self._log(f"Patch Engine materialization evidence could not be written: {exc}")
         if diff_text:
             self._replace_text(self.patch_diff_text, diff_text)
             self.patch_approved_var.set(False)
@@ -4724,6 +4748,7 @@ class CommitteeApp(_DND_ROOT):
                     "report_path": result.get("report_path") if isinstance(result, dict) else "",
                     "check": check_result.to_dict(),
                     "patch_engine": engine_summary,
+                    "patch_engine_evidence": engine_evidence_paths,
                     "diff_candidates": len(diff_candidates),
                     "auto_review": auto_review,
                 },
@@ -4774,6 +4799,7 @@ class CommitteeApp(_DND_ROOT):
                     "source": "none",
                     "report_path": result.get("report_path") if isinstance(result, dict) else "",
                     "patch_engine": engine_summary,
+                    "patch_engine_evidence": engine_evidence_paths,
                     "auto_review": auto_review,
                 },
             )

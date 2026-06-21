@@ -33,6 +33,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.9 | Released | 2026-06-21 | `v2.9` | Acceptance Closure Slice: scoped autonomy acceptance dossier checks closure capabilities, release evidence, tag state, and final blockers while GPT integration stays deferred. | `docs/verification/v2.9.md` | `docs/committee_reviews/v2.9-final.md` |
 | v2.9.1 | Released | 2026-06-21 | `v2.9.1` | Function Patch Engine Slice: modular Python function replacement packages materialize to local diffs before existing check, review, apply, and verify gates. | `docs/verification/v2.9.1.md` | `docs/committee_reviews/v2.9.1-final.md` |
 | v2.9.2 | Released | 2026-06-21 | `v2.9.2` | Patch Engine Router Slice: structured patch payloads are routed through materializers with diagnostics before direct diff fallback. | `docs/verification/v2.9.2.md` | `docs/committee_reviews/v2.9.2-final.md` |
+| v2.9.3 | Candidate | 2026-06-21 | pending | Patch Engine Evidence Slice: structured materialization and direct diff fallback diagnostics are written into patch session evidence files. | `docs/verification/v2.9.3-draft.md` | `docs/committee_reviews/v2.9.3-draft.md` |
 
 ## Current Working Notes
 
@@ -82,3 +83,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.9.1 released after live DeepSeek gate `autopilot_20260621_195955`.
 - v2.9.2 candidate adds a Patch Engine router/package layer so GUI code can ask the engine to materialize structured payloads without knowing each strategy schema.
 - v2.9.2 released after live DeepSeek gate `autopilot_20260621_201057`.
+- v2.9.3 candidate writes Patch Engine materialization JSON/Markdown evidence into patch sessions so structured payloads, router attempts, fallback state, and check results are auditable.
