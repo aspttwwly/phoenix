@@ -36,6 +36,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.9.3 | Released | 2026-06-21 | `v2.9.3` | Patch Engine Evidence Slice: structured materialization and direct diff fallback diagnostics are written into patch session evidence files. | `docs/verification/v2.9.3.md` | `docs/committee_reviews/v2.9.3-final.md` |
 | v2.9.4 | Released | 2026-06-21 | `v2.9.4` | Structured Edit JSON Slice: exact single-line and small block edits materialize locally through the Patch Engine router before diff fallback. | `docs/verification/v2.9.4.md` | `docs/committee_reviews/v2.9.4-final.md` |
 | v2.9.5 | Released | 2026-06-21 | `v2.9.5` | Config Parser Edit Slice: JSON/YAML config edits use parser-backed set/delete/append operations before local diff fallback. | `docs/verification/v2.9.5.md` | `docs/committee_reviews/v2.9.5-final.md` |
+| v2.9.6 | Candidate | 2026-06-21 | pending | Text Block Edit Slice: plain-text document sections and marker blocks materialize locally through Patch Engine before diff fallback. | `docs/verification/v2.9.6-draft.md` | `docs/committee_reviews/v2.9.6-draft.md` |
 
 ## Current Working Notes
 
@@ -91,3 +92,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.9.4 released after live DeepSeek gate `autopilot_20260621_203752`.
 - v2.9.5 candidate adds `phoenix_config_edit_v1` for parser-backed JSON/YAML config edits with path-based `set`, `delete`, and `append` operations.
 - v2.9.5 released after live DeepSeek gate `autopilot_20260621_205309`.
+- v2.9.6 candidate adds `phoenix_text_block_edit_v1` for Markdown heading sections, marker-delimited blocks, and exact text block replacements in plain document files.

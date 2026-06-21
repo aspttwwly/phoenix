@@ -502,6 +502,171 @@ class PatchMaterializerTests(unittest.TestCase):
         self.assertEqual(result.strategy, "config_parser_edit")
         self.assertIn("+  \"timeout\": 45", result.diff)
 
+    def test_text_block_replaces_markdown_section(self) -> None:
+        self.write_file(
+            "README.md",
+            "# Title\n\n"
+            "Intro.\n\n"
+            "## Usage\n\n"
+            "Old usage.\n\n"
+            "## Notes\n\n"
+            "Keep this.\n",
+        )
+        payload = {
+            "schema": "phoenix_text_block_edit_v1",
+            "edits": [
+                {
+                    "file": "README.md",
+                    "kind": "text_block_edit",
+                    "operation": "replace_section",
+                    "heading": "## Usage",
+                    "replacement": "## Usage\n\nNew usage.\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["README.md"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "text_block_edit")
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["README.md"])
+        self.assertTrue(apply.ok, apply.message)
+        text = (self.root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("New usage.", text)
+        self.assertIn("## Notes\n\nKeep this.", text)
+
+    def test_text_block_replaces_marker_body_and_preserves_markers(self) -> None:
+        self.write_file(
+            "notes.txt",
+            "Alpha\n"
+            "<!-- START phoenix -->\n"
+            "old body\n"
+            "<!-- END phoenix -->\n"
+            "Omega\n",
+        )
+        payload = {
+            "schema": "phoenix_text_block_edit_v1",
+            "edits": [
+                {
+                    "file": "notes.txt",
+                    "operation": "replace_between_markers",
+                    "start_marker": "<!-- START phoenix -->",
+                    "end_marker": "<!-- END phoenix -->",
+                    "replacement": "new body\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["notes.txt"])
+
+        self.assertTrue(result.ok, result.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["notes.txt"])
+        self.assertTrue(apply.ok, apply.message)
+        self.assertEqual(
+            (self.root / "notes.txt").read_text(encoding="utf-8"),
+            "Alpha\n<!-- START phoenix -->\nnew body\n<!-- END phoenix -->\nOmega\n",
+        )
+
+    def test_text_block_requires_occurrence_for_repeated_heading(self) -> None:
+        self.write_file(
+            "README.md",
+            "# One\n\n"
+            "## Item\n"
+            "A\n\n"
+            "# Two\n\n"
+            "## Item\n"
+            "B\n",
+        )
+        payload = {
+            "schema": "phoenix_text_block_edit_v1",
+            "edits": [
+                {
+                    "file": "README.md",
+                    "operation": "replace_section",
+                    "heading": "## Item",
+                    "replacement": "## Item\nC\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["README.md"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("ambiguous", result.message)
+
+    def test_text_block_occurrence_selects_repeated_heading(self) -> None:
+        self.write_file(
+            "README.md",
+            "# One\n\n"
+            "## Item\n"
+            "A\n\n"
+            "# Two\n\n"
+            "## Item\n"
+            "B\n",
+        )
+        payload = {
+            "schema": "phoenix_text_block_edit_v1",
+            "edits": [
+                {
+                    "file": "README.md",
+                    "operation": "replace_section",
+                    "heading": "## Item",
+                    "occurrence": 2,
+                    "replacement": "## Item\nC\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["README.md"])
+
+        self.assertTrue(result.ok, result.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["README.md"])
+        self.assertTrue(apply.ok, apply.message)
+        text = (self.root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("## Item\nA\n", text)
+        self.assertIn("## Item\nC\n", text)
+        self.assertNotIn("## Item\nB\n", text)
+
+    def test_text_block_blocks_unsupported_file_type(self) -> None:
+        self.write_file("script.py", "print('hello')\n")
+        payload = {
+            "schema": "phoenix_text_block_edit_v1",
+            "edits": [
+                {
+                    "file": "script.py",
+                    "operation": "replace_block",
+                    "target": "print('hello')\n",
+                    "replacement": "print('bye')\n",
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["script.py"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("only supports plain document files", result.message)
+
+    def test_router_materializes_text_block_from_text(self) -> None:
+        self.write_file("README.md", "# Title\n\nOld body.\n")
+        payload = {
+            "schema": "phoenix_text_block_edit_v1",
+            "edits": [
+                {
+                    "file": "README.md",
+                    "operation": "replace_block",
+                    "target": "Old body.\n",
+                    "replacement": "New body.\n",
+                }
+            ],
+        }
+        text = "```json\n" + json.dumps(payload) + "\n```\n"
+
+        result = self.router.materialize_from_text(text, allowed_paths=["README.md"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "text_block_edit")
+        self.assertIn("+New body.", result.diff)
+
     def test_structured_candidate_extractor_keeps_unsupported_schema_for_router_diagnostics(self) -> None:
         payload = {"schema": "phoenix_unknown_patch_v1", "edits": []}
         text = "```json\n" + json.dumps(payload) + "\n```\n"

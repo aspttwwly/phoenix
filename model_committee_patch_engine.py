@@ -17,8 +17,14 @@ except ImportError:  # pragma: no cover - exercised only in minimal Python envir
 FUNCTION_PATCH_SCHEMA = "phoenix_function_patch_v1"
 STRUCTURED_EDIT_SCHEMA = "phoenix_structured_edit_v1"
 CONFIG_EDIT_SCHEMA = "phoenix_config_edit_v1"
+TEXT_BLOCK_EDIT_SCHEMA = "phoenix_text_block_edit_v1"
 PATCH_ENGINE_PACKAGE_SCHEMA = "phoenix_patch_engine_package_v1"
-SUPPORTED_STRUCTURED_SCHEMAS = {FUNCTION_PATCH_SCHEMA, STRUCTURED_EDIT_SCHEMA, CONFIG_EDIT_SCHEMA}
+SUPPORTED_STRUCTURED_SCHEMAS = {
+    FUNCTION_PATCH_SCHEMA,
+    STRUCTURED_EDIT_SCHEMA,
+    CONFIG_EDIT_SCHEMA,
+    TEXT_BLOCK_EDIT_SCHEMA,
+}
 
 
 class PatchEngineError(ValueError):
@@ -257,6 +263,61 @@ class ConfigParserEdit:
 
 
 @dataclass
+class TextBlockEdit:
+    file: str
+    operation: str
+    replacement: str
+    heading: str = ""
+    level: Optional[int] = None
+    start_marker: str = ""
+    end_marker: str = ""
+    target: str = ""
+    occurrence: Optional[int] = None
+    kind: str = "text_block_edit"
+
+    @classmethod
+    def from_dict(cls, payload: Dict[str, Any]) -> "TextBlockEdit":
+        kind = str(payload.get("kind") or "text_block_edit").strip() or "text_block_edit"
+        if kind not in {"text_block_edit", "section_block_replace"}:
+            raise PatchEngineError(f"Unsupported text block edit kind: {kind}")
+        operation = str(payload.get("operation") or payload.get("op") or "").strip().lower()
+        if operation not in {"replace_section", "replace_between_markers", "replace_block"}:
+            raise PatchEngineError(f"Unsupported text block edit operation: {operation or '(missing)'}")
+        heading_payload = payload.get("heading", payload.get("section_heading", ""))
+        level = payload.get("level", payload.get("heading_level"))
+        replacement = _coerce_text(
+            payload.get("replacement", payload.get("new", payload.get("body", ""))),
+            payload.get("replacement_lines") or payload.get("new_lines") or payload.get("body_lines"),
+        )
+        edit = cls(
+            file=str(payload.get("file") or "").strip(),
+            operation=operation,
+            replacement=replacement,
+            heading=str(heading_payload or "").strip(),
+            level=_parse_occurrence(level) if level not in (None, "") else None,
+            start_marker=str(payload.get("start_marker") or payload.get("begin_marker") or "").strip(),
+            end_marker=str(payload.get("end_marker") or payload.get("finish_marker") or "").strip(),
+            target=_coerce_text(
+                payload.get("target", payload.get("old", payload.get("block", ""))),
+                payload.get("target_lines") or payload.get("old_lines") or payload.get("block_lines"),
+            ),
+            occurrence=_parse_occurrence(payload.get("occurrence")),
+            kind="text_block_edit",
+        )
+        if not edit.file:
+            raise PatchEngineError("Text block edit is missing `file`.")
+        if not edit.replacement:
+            raise PatchEngineError(f"Text block edit for {edit.file} requires `replacement` text.")
+        if edit.operation == "replace_section" and not edit.heading:
+            raise PatchEngineError(f"Text section edit for {edit.file} requires `heading`.")
+        if edit.operation == "replace_between_markers" and (not edit.start_marker or not edit.end_marker):
+            raise PatchEngineError(f"Text marker block edit for {edit.file} requires `start_marker` and `end_marker`.")
+        if edit.operation == "replace_block" and not edit.target:
+            raise PatchEngineError(f"Text exact block edit for {edit.file} requires `target` text.")
+        return edit
+
+
+@dataclass
 class MaterializedPatch:
     ok: bool
     message: str
@@ -295,12 +356,15 @@ class MaterializedPatch:
         symbol = str(getattr(edit, "symbol", ""))
         operation = str(getattr(edit, "operation", ""))
         path = getattr(edit, "path", None)
+        heading = str(getattr(edit, "heading", ""))
         if symbol:
             summary["symbol"] = symbol
         if operation:
             summary["operation"] = operation
         if path is not None:
             summary["path"] = list(path)
+        if heading:
+            summary["heading"] = heading
         return summary
 
 
@@ -366,6 +430,19 @@ class PatchMaterializer:
         edits = [ConfigParserEdit.from_dict(dict(item)) for item in raw_edits if isinstance(item, dict)]
         if not edits:
             raise PatchEngineError("Config edit payload did not include any valid edits.")
+        return edits, payload
+
+    def parse_text_block_edit_patch(self, payload: Dict[str, Any]) -> Tuple[List[TextBlockEdit], Dict[str, Any]]:
+        if not isinstance(payload, dict):
+            raise PatchEngineError("Text block edit payload must be a JSON object.")
+        if str(payload.get("schema") or "") != TEXT_BLOCK_EDIT_SCHEMA:
+            raise PatchEngineError(f"Unsupported patch schema: {payload.get('schema')}")
+        raw_edits = payload.get("edits")
+        if not isinstance(raw_edits, list) or not raw_edits:
+            raise PatchEngineError("Text block edit payload must include a non-empty `edits` list.")
+        edits = [TextBlockEdit.from_dict(dict(item)) for item in raw_edits if isinstance(item, dict)]
+        if not edits:
+            raise PatchEngineError("Text block edit payload did not include any valid edits.")
         return edits, payload
 
     def materialize_function_patch(
@@ -592,6 +669,68 @@ class PatchMaterializer:
                 source_schema=str(payload.get("schema") or "") if isinstance(payload, dict) else "",
             )
 
+    def materialize_text_block_edit_patch(
+        self,
+        payload: Dict[str, Any],
+        *,
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+    ) -> MaterializedPatch:
+        try:
+            edits, package = self.parse_text_block_edit_patch(payload)
+            allowed = set(self.normalize_allowed_paths(allowed_paths))
+            originals: Dict[str, str] = {}
+            edited: Dict[str, str] = {}
+            touched: List[str] = []
+            for edit in edits:
+                rel = self.relative_path(edit.file)
+                if allowed and rel not in allowed:
+                    raise PatchEngineError(f"Text block edit touches file outside selected editable set: {rel}")
+                self._text_document_kind(rel)
+                target = (self.workspace_root / rel).resolve()
+                if not target.exists() or not target.is_file():
+                    raise PatchEngineError(f"Text block edit target does not exist: {rel}")
+                if rel not in originals:
+                    originals[rel] = self._read_utf8(target)
+                    edited[rel] = originals[rel]
+                    touched.append(rel)
+                edited[rel] = self.apply_text_block_edit(edited[rel], edit)
+
+            verification = [
+                {"ok": True, "file": rel, "message": "Text block materialization check passed."}
+                for rel in touched
+            ]
+            diff = self.generate_diff(originals, edited)
+            if not diff.strip():
+                return MaterializedPatch(
+                    False,
+                    "Text block edit materialization made no file changes.",
+                    touched_files=touched,
+                    edits=edits,
+                    package=package,
+                    verification=verification,
+                    strategy="text_block_edit",
+                    source_schema=TEXT_BLOCK_EDIT_SCHEMA,
+                )
+            return MaterializedPatch(
+                True,
+                "Text block edit materialized to a local unified diff.",
+                diff=diff,
+                touched_files=touched,
+                edits=edits,
+                package=package,
+                verification=verification,
+                strategy="text_block_edit",
+                source_schema=TEXT_BLOCK_EDIT_SCHEMA,
+            )
+        except PatchEngineError as exc:
+            return MaterializedPatch(
+                False,
+                str(exc),
+                package=payload if isinstance(payload, dict) else {},
+                strategy="text_block_edit",
+                source_schema=str(payload.get("schema") or "") if isinstance(payload, dict) else "",
+            )
+
     def apply_structured_text_edit(self, source: str, edit: StructuredTextEdit) -> str:
         line_ending = self._dominant_line_ending(source)
         if edit.operation == "replace":
@@ -638,6 +777,19 @@ class PatchMaterializer:
             target.append(edit.value)
             return document
         raise PatchEngineError(f"Unsupported config edit operation: {edit.operation}")
+
+    def apply_text_block_edit(self, source: str, edit: TextBlockEdit) -> str:
+        line_ending = self._dominant_line_ending(source)
+        if edit.operation == "replace_block":
+            target = self._normalize_fragment(edit.target, line_ending)
+            replacement = self._normalize_fragment(edit.replacement, line_ending)
+            return self._replace_exact_occurrence(source, target, replacement, edit.occurrence, edit.file)
+        replacement_block = self._normalize_block_replacement(edit.replacement, line_ending)
+        if edit.operation == "replace_section":
+            return self._replace_markdown_section(source, edit, replacement_block)
+        if edit.operation == "replace_between_markers":
+            return self._replace_between_markers(source, edit, replacement_block)
+        raise PatchEngineError(f"Unsupported text block edit operation: {edit.operation}")
 
     def replace_python_symbol(self, source: str, symbol: str, replacement: str) -> str:
         start_line, end_line = self.locate_python_symbol(source, symbol)
@@ -779,6 +931,13 @@ class PatchMaterializer:
         except PatchEngineError as exc:
             return {"ok": False, "file": rel, "format": document_kind, "message": str(exc)}
 
+    def _text_document_kind(self, rel: str) -> str:
+        suffix = Path(rel).suffix.lower()
+        allowed = {".md", ".markdown", ".txt", ".rst", ".adoc", ".text"}
+        if suffix not in allowed:
+            raise PatchEngineError(f"Text block edit v1 only supports plain document files: {rel}")
+        return suffix.lstrip(".")
+
     def _get_config_value(self, document: Any, path: List[Any], rel: str) -> Any:
         current = document
         for token in path:
@@ -898,6 +1057,109 @@ class PatchMaterializer:
                 parts.append(f".{token}")
         return "".join(parts)
 
+    def _replace_markdown_section(self, source: str, edit: TextBlockEdit, replacement: str) -> str:
+        matches = self._find_markdown_sections(source, edit.heading, edit.level)
+        if not matches:
+            raise PatchEngineError(f"Text section heading not found in {edit.file}: {edit.heading}")
+        start, end = self._resolve_text_range(matches, edit.occurrence, edit.file, "section heading")
+        return source[:start] + replacement + source[end:]
+
+    def _find_markdown_sections(
+        self,
+        source: str,
+        heading: str,
+        level: Optional[int],
+    ) -> List[Tuple[int, int]]:
+        target_text, heading_level = self._normalize_markdown_heading_target(heading)
+        if level is None:
+            level = heading_level
+        lines = source.splitlines(keepends=True)
+        offsets: List[int] = []
+        offset = 0
+        for line in lines:
+            offsets.append(offset)
+            offset += len(line)
+        matches: List[Tuple[int, int]] = []
+        for index, line in enumerate(lines):
+            parsed = self._parse_markdown_heading_line(line)
+            if not parsed:
+                continue
+            current_level, current_text = parsed
+            if current_text != target_text:
+                continue
+            if level is not None and current_level != level:
+                continue
+            end = len(source)
+            for next_index in range(index + 1, len(lines)):
+                next_heading = self._parse_markdown_heading_line(lines[next_index])
+                if next_heading and next_heading[0] <= current_level:
+                    end = offsets[next_index]
+                    break
+            matches.append((offsets[index], end))
+        return matches
+
+    def _normalize_markdown_heading_target(self, heading: str) -> Tuple[str, Optional[int]]:
+        parsed = self._parse_markdown_heading_line(heading)
+        if parsed:
+            return parsed[1], parsed[0]
+        return heading.strip(), None
+
+    def _parse_markdown_heading_line(self, line: str) -> Optional[Tuple[int, str]]:
+        text = line.strip()
+        match = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", text)
+        if not match:
+            return None
+        heading_text = match.group(2).strip()
+        return len(match.group(1)), heading_text
+
+    def _replace_between_markers(self, source: str, edit: TextBlockEdit, replacement: str) -> str:
+        matches = self._find_marker_blocks(source, edit.start_marker, edit.end_marker, edit.file)
+        start, end = self._resolve_text_range(matches, edit.occurrence, edit.file, "marker block")
+        return source[:start] + replacement + source[end:]
+
+    def _find_marker_blocks(self, source: str, start_marker: str, end_marker: str, rel: str) -> List[Tuple[int, int]]:
+        lines = source.splitlines(keepends=True)
+        offsets: List[int] = []
+        offset = 0
+        for line in lines:
+            offsets.append(offset)
+            offset += len(line)
+        matches: List[Tuple[int, int]] = []
+        index = 0
+        while index < len(lines):
+            if start_marker not in lines[index]:
+                index += 1
+                continue
+            end_index = next((probe for probe in range(index + 1, len(lines)) if end_marker in lines[probe]), -1)
+            if end_index < 0:
+                raise PatchEngineError(f"Text marker block in {rel} has start marker without end marker: {start_marker}")
+            matches.append((offsets[index] + len(lines[index]), offsets[end_index]))
+            index = end_index + 1
+        if not matches:
+            raise PatchEngineError(f"Text marker block not found in {rel}: {start_marker} ... {end_marker}")
+        return matches
+
+    def _resolve_text_range(
+        self,
+        matches: List[Tuple[int, int]],
+        occurrence: Optional[int],
+        rel: str,
+        label: str,
+    ) -> Tuple[int, int]:
+        if occurrence is None:
+            if len(matches) != 1:
+                raise PatchEngineError(f"Text {label} is ambiguous in {rel}: {len(matches)} matches; set `occurrence`.")
+            return matches[0]
+        if occurrence < 1 or occurrence > len(matches):
+            raise PatchEngineError(f"Text {label} occurrence {occurrence} is outside match count {len(matches)} for {rel}.")
+        return matches[occurrence - 1]
+
+    def _normalize_block_replacement(self, text: str, line_ending: str) -> str:
+        replacement = self._normalize_fragment(text, line_ending)
+        if replacement and not replacement.endswith(line_ending):
+            replacement += line_ending
+        return replacement
+
     def _prepare_replacement(self, replacement: str, target_indent: str, line_ending: str) -> str:
         text = replacement.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
         lines = text.split("\n")
@@ -996,6 +1258,8 @@ class PatchEngineRouter:
             return self.materializer.materialize_structured_edit_patch(payload, allowed_paths=allowed_paths)
         if schema == CONFIG_EDIT_SCHEMA:
             return self.materializer.materialize_config_edit_patch(payload, allowed_paths=allowed_paths)
+        if schema == TEXT_BLOCK_EDIT_SCHEMA:
+            return self.materializer.materialize_text_block_edit_patch(payload, allowed_paths=allowed_paths)
         return MaterializedPatch(
             False,
             f"Unsupported structured patch schema: {schema or '(missing)'}",
