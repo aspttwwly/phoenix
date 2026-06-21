@@ -804,6 +804,182 @@ class PatchMaterializerTests(unittest.TestCase):
         self.assertEqual(result.strategy, "whole_file_replace")
         self.assertIn("+Generated body.", result.diff)
 
+    def test_patch_task_queue_materializes_multi_file_stages(self) -> None:
+        self.write_file("settings.json", json.dumps({"timeout": 30}, indent=2) + "\n")
+        self.write_file("README.md", "# Title\n\n## Usage\n\nOld usage.\n")
+        payload = {
+            "schema": "phoenix_patch_task_queue_v1",
+            "stages": [
+                {
+                    "stage_id": "config",
+                    "description": "Update config first.",
+                    "payload": {
+                        "schema": "phoenix_config_edit_v1",
+                        "edits": [
+                            {
+                                "file": "settings.json",
+                                "operation": "set",
+                                "path": ["timeout"],
+                                "expected": 30,
+                                "value": 45,
+                            }
+                        ],
+                    },
+                },
+                {
+                    "stage_id": "docs",
+                    "description": "Update docs after config.",
+                    "payload": {
+                        "schema": "phoenix_text_block_edit_v1",
+                        "edits": [
+                            {
+                                "file": "README.md",
+                                "operation": "replace_section",
+                                "heading": "## Usage",
+                                "replacement": "## Usage\n\nNew usage.\n",
+                            }
+                        ],
+                    },
+                },
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["settings.json", "README.md"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "patch_task_queue")
+        self.assertEqual([item["stage_id"] for item in result.attempts or []], ["config", "docs"])
+        check = self.workflow.check_patch(result.diff, allowed_paths=["settings.json", "README.md"])
+        self.assertTrue(check.ok, check.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["settings.json", "README.md"])
+        self.assertTrue(apply.ok, apply.message)
+        self.assertEqual(json.loads((self.root / "settings.json").read_text(encoding="utf-8"))["timeout"], 45)
+        self.assertIn("New usage.", (self.root / "README.md").read_text(encoding="utf-8"))
+
+    def test_patch_task_queue_stage_can_edit_prior_stage_new_file(self) -> None:
+        payload = {
+            "schema": "phoenix_patch_task_queue_v1",
+            "stages": [
+                {
+                    "stage_id": "create",
+                    "payload": {
+                        "schema": "phoenix_whole_file_replace_v1",
+                        "edits": [
+                            {
+                                "file": "generated.txt",
+                                "allow_create": True,
+                                "content": "alpha\nbeta\n",
+                            }
+                        ],
+                    },
+                },
+                {
+                    "stage_id": "refine",
+                    "payload": {
+                        "schema": "phoenix_structured_edit_v1",
+                        "edits": [
+                            {
+                                "file": "generated.txt",
+                                "operation": "replace",
+                                "target": "beta\n",
+                                "replacement": "gamma\n",
+                            }
+                        ],
+                    },
+                },
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["generated.txt"])
+
+        self.assertTrue(result.ok, result.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["generated.txt"])
+        self.assertTrue(apply.ok, apply.message)
+        self.assertEqual((self.root / "generated.txt").read_text(encoding="utf-8"), "alpha\ngamma\n")
+
+    def test_patch_task_queue_blocks_failed_stage(self) -> None:
+        self.write_file("settings.json", json.dumps({"timeout": 30}, indent=2) + "\n")
+        payload = {
+            "schema": "phoenix_patch_task_queue_v1",
+            "stages": [
+                {
+                    "stage_id": "config",
+                    "payload": {
+                        "schema": "phoenix_config_edit_v1",
+                        "edits": [
+                            {
+                                "file": "settings.json",
+                                "operation": "set",
+                                "path": ["timeout"],
+                                "expected": 99,
+                                "value": 45,
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["settings.json"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("stage failed: config", result.message)
+        self.assertFalse(result.diff)
+
+    def test_patch_task_queue_blocks_files_outside_allowed_paths(self) -> None:
+        self.write_file("settings.json", json.dumps({"timeout": 30}, indent=2) + "\n")
+        payload = {
+            "schema": "phoenix_patch_task_queue_v1",
+            "stages": [
+                {
+                    "stage_id": "config",
+                    "payload": {
+                        "schema": "phoenix_config_edit_v1",
+                        "edits": [
+                            {
+                                "file": "settings.json",
+                                "operation": "set",
+                                "path": ["timeout"],
+                                "value": 45,
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["other.json"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("outside selected editable set", result.message)
+
+    def test_router_materializes_patch_task_queue_from_text(self) -> None:
+        self.write_file("README.md", "# Old\n")
+        payload = {
+            "schema": "phoenix_patch_task_queue_v1",
+            "stages": [
+                {
+                    "stage_id": "rewrite",
+                    "payload": {
+                        "schema": "phoenix_whole_file_replace_v1",
+                        "edits": [
+                            {
+                                "file": "README.md",
+                                "content": "# New\n\nGenerated body.\n",
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+        text = "```json\n" + json.dumps(payload) + "\n```\n"
+
+        result = self.router.materialize_from_text(text, allowed_paths=["README.md"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "patch_task_queue")
+        self.assertIn("+Generated body.", result.diff)
+
     def test_structured_candidate_extractor_keeps_unsupported_schema_for_router_diagnostics(self) -> None:
         payload = {"schema": "phoenix_unknown_patch_v1", "edits": []}
         text = "```json\n" + json.dumps(payload) + "\n```\n"

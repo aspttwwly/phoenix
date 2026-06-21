@@ -20,6 +20,7 @@ DEFAULT_COMPILE_MODULES = [
     "model_committee_patch.py",
     "model_committee_patch_engine.py",
     "model_committee_patch_engine_files.py",
+    "model_committee_patch_engine_queue.py",
     "model_committee_patch_engine_evidence.py",
     "phoenix_autopilot.py",
     "phoenix_patch_plan.py",

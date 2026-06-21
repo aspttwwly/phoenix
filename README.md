@@ -2,7 +2,7 @@
 
 Local-first multi-model control center for routing tasks to Ollama models and remote OpenAI-compatible providers.
 
-Current state: v2.9.6 is the latest official Patch Engine rollback milestone. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, memory deduping to keep repeated failure samples from flooding prompts, and a scoped autonomy acceptance dossier for final closure review. The v2.9.7 candidate adds whole-file replacement payloads for generated large files.
+Current state: v2.9.7 is the latest official Patch Engine rollback milestone. Phoenix now has DeepSeek-gated release evidence, checkpoint preview, Patch Lab safety analysis, patch manifests, patch pipelines, verification failure repair loops, release preflight, candidate commit automation, Autopilot patch work orders, Patch Lab work-order loading, GUI release controls, the first bounded Autopilot patch/repair loop, an apply-time semantic review gate, GUI visibility into Semantic Gate verdicts, bounded automatic repair attempts, a queued Work Order execution layer with task status, blockers, evidence chains, retry/skip/resume recovery controls, queue-level dossiers for completion/blocker/evidence review, automatic Research Memory capture for Patch Loop evidence, failures, hypotheses, and decisions, Research Memory lookup/eval regression for closed-loop patch learning, memory deduping to keep repeated failure samples from flooding prompts, and a scoped autonomy acceptance dossier for final closure review. The v2.9.8 candidate adds staged multi-file Patch Engine task queues.
 
 ## Start
 
@@ -97,6 +97,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 - JSON/YAML configuration changes can use `phoenix_config_edit_v1`; Phoenix parses the document, applies explicit `set`, `delete`, or `append` path edits, re-parses the result, and materializes a local unified diff before the same gates.
 - Plain text document section/block changes can use `phoenix_text_block_edit_v1`; Phoenix can replace Markdown heading sections, marker-delimited blocks, or exact text blocks and materializes a local unified diff before the same gates.
 - Generated large files and complete rewrites can use `phoenix_whole_file_replace_v1`; Phoenix validates generated Python/JSON/YAML content when applicable and materializes a local unified diff before the same gates.
+- Multi-file refactors can use `phoenix_patch_task_queue_v1`; Phoenix materializes each stage in a temporary workspace, applies each stage there after `git apply --check`, and emits one final local unified diff before the same gates.
 - Patch Engine routing records structured materialization attempts separately from direct diff fallback so failed schemas are visible without blocking non-structured patch proposals.
 - Patch Engine materialization evidence is written into the current ignored `patch_sessions/` folder as JSON and Markdown for review and future repair learning.
 - Patch Lab records plan, check, review, apply, verify, and rollback events in ignored local `patch_sessions/` folders.
@@ -124,7 +125,7 @@ Codex is currently the development-phase implementation bridge. After an OpenAI/
 3. Select one or more `Target files / folders`, or click `Use Root` to review the whole allowed root.
 4. Describe the bug, change request, or codebase review objective in `Requirement`.
 5. Click `Plan`, review the controller plan, then click `Start`.
-6. Inspect the generated `Patch Diff`; Phoenix may have materialized it from `phoenix_function_patch_v1` function JSON, `phoenix_config_edit_v1` JSON/YAML parser edits, `phoenix_text_block_edit_v1` document section/block edits, `phoenix_whole_file_replace_v1` whole-file payloads, or `phoenix_structured_edit_v1` exact text/block JSON.
+6. Inspect the generated `Patch Diff`; Phoenix may have materialized it from `phoenix_patch_task_queue_v1` staged refactors, `phoenix_function_patch_v1` function JSON, `phoenix_config_edit_v1` JSON/YAML parser edits, `phoenix_text_block_edit_v1` document section/block edits, `phoenix_whole_file_replace_v1` whole-file payloads, or `phoenix_structured_edit_v1` exact text/block JSON.
 7. Click `Check Diff` if needed, then inspect or refresh `Patch Manifest`.
 8. Click `Review Proposal`.
 9. Approve only after reading the diff, manifest, and review.
@@ -157,6 +158,7 @@ For persistent local secrets, use an ignored file such as `.env` or `committee_c
 - `model_committee_patch.py`: controlled patch apply, verify, and rollback helpers.
 - `model_committee_patch_engine.py`: Patch Engine router and materializers for structured local edit payloads.
 - `model_committee_patch_engine_files.py`: whole-file replacement materializer for generated large files and complete rewrites.
+- `model_committee_patch_engine_queue.py`: staged task queue materializer for multi-file Patch Engine refactors.
 - `model_committee_patch_engine_evidence.py`: Patch Engine materialization evidence writer for patch sessions.
 - `phoenix_autopilot.py`: staged Autopilot controller for health checks, verification, committee review, and records.
 - `phoenix_patch_plan.py`: local Patch Work Order store connecting stage plans to Patch Lab.

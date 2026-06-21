@@ -38,6 +38,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.9.5 | Released | 2026-06-21 | `v2.9.5` | Config Parser Edit Slice: JSON/YAML config edits use parser-backed set/delete/append operations before local diff fallback. | `docs/verification/v2.9.5.md` | `docs/committee_reviews/v2.9.5-final.md` |
 | v2.9.6 | Released | 2026-06-21 | `v2.9.6` | Text Block Edit Slice: plain-text document sections and marker blocks materialize locally through Patch Engine before diff fallback. | `docs/verification/v2.9.6.md` | `docs/committee_reviews/v2.9.6-final.md` |
 | v2.9.7 | Released | 2026-06-21 | `v2.9.7` | Whole File Replace Slice: generated large files and complete rewrites materialize locally through Patch Engine before diff fallback. | `docs/verification/v2.9.7.md` | `docs/committee_reviews/v2.9.7-final.md` |
+| v2.9.8 | Candidate | 2026-06-21 | pending | Patch Task Queue Slice: multi-file refactors materialize through ordered strategy stages before one final local diff. | `docs/verification/v2.9.8-draft.md` | `docs/committee_reviews/v2.9.8-draft.md` |
 
 ## Current Working Notes
 
@@ -97,3 +98,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.9.6 released after live DeepSeek gate `autopilot_20260621_210635`.
 - v2.9.7 candidate adds `phoenix_whole_file_replace_v1` in a separate `model_committee_patch_engine_files.py` module for generated large files and complete rewrites.
 - v2.9.7 released after live DeepSeek gate `autopilot_20260621_212038`.
+- v2.9.8 candidate adds `phoenix_patch_task_queue_v1` in `model_committee_patch_engine_queue.py` for staged multi-file refactor materialization.

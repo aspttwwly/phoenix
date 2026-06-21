@@ -4616,7 +4616,7 @@ class CommitteeApp(_DND_ROOT):
             else ""
         )
         structured_edit_note = (
-            "Phoenix 2.9.7 Patch Engine preferred routes:\n"
+            "Phoenix 2.9.8 Patch Engine preferred routes:\n"
             "Return one fenced ```json block instead of a unified diff when the change fits a structured strategy. "
             "Phoenix will materialize the JSON locally, validate touched Python, config parser, or text block structure, and generate "
             "the final unified diff before the normal check, review, apply, and verify gates.\n\n"
@@ -4687,12 +4687,36 @@ class CommitteeApp(_DND_ROOT):
             "Use whole-file replacement only when smaller structured strategies would be less reliable. "
             "For new files, set `allow_create: true`; otherwise the target file must already exist. "
             "Generated `.py`, `.json`, `.yaml`, and `.yml` files are locally parser-checked before diff generation. "
+            "\n\nFor multi-file refactors, return `phoenix_patch_task_queue_v1` with ordered stages. Each stage payload must use one of the structured schemas above:\n"
+            "{\n"
+            '  "schema": "phoenix_patch_task_queue_v1",\n'
+            '  "stages": [\n'
+            "    {\n"
+            '      "stage_id": "config-first",\n'
+            '      "description": "Update config before code.",\n'
+            '      "payload": {\n'
+            '        "schema": "phoenix_config_edit_v1",\n'
+            '        "edits": [{"file": "relative/settings.json", "operation": "set", "path": ["enabled"], "value": true}]\n'
+            "      }\n"
+            "    },\n"
+            "    {\n"
+            '      "stage_id": "code-second",\n'
+            '      "description": "Then update dependent code.",\n'
+            '      "payload": {\n'
+            '        "schema": "phoenix_structured_edit_v1",\n'
+            '        "edits": [{"file": "relative/app.py", "operation": "replace", "target": "OLD\\n", "replacement": "NEW\\n"}]\n'
+            "      }\n"
+            "    }\n"
+            "  ],\n"
+            '  "constraints": ["each stage must be independently materializable"]\n'
+            "}\n"
+            "Phoenix will materialize and git-apply each stage in a temporary workspace, then emit one final local diff for the normal gates. "
             "If no structured JSON strategy fits, fall back to one fenced ```diff block.\n\n"
         )
         task = (
             "You are preparing a controlled local code rewrite from an already supplied plan and requirement.\n"
             "Do not re-plan the whole project. Convert the plan and requirement into the smallest safe edit payload.\n"
-            "Do not apply changes. Prefer Patch Engine structured JSON for function-level, config parser, document block, whole-file, or small exact text edits; otherwise return a unified diff. "
+            "Do not apply changes. Prefer Patch Engine structured JSON for multi-file staged refactors, function-level, config parser, document block, whole-file, or small exact text edits; otherwise return a unified diff. "
             "Any diff fallback must be compatible with `git apply`, must use paths relative to the allowed root, "
             "and must only touch the editable files listed below. Treat the files as a small codebase and look for cross-file issues.\n\n"
             f"{work_order_note}"
@@ -4709,7 +4733,7 @@ class CommitteeApp(_DND_ROOT):
             "Return sections:\n"
             "1. Plan source recognized\n"
             "2. Minimal implementation notes\n"
-            "3. Patch Payload as one fenced ```json block with `phoenix_function_patch_v1` for Python function replacement, `phoenix_config_edit_v1` for JSON/YAML parser edits, `phoenix_text_block_edit_v1` for document section/block edits, `phoenix_whole_file_replace_v1` for generated large files or complete file rewrites, `phoenix_structured_edit_v1` for single-line or small exact block edits, otherwise one fenced ```diff block. Diff fallback must start with `diff --git`, include `--- a/...` and `+++ b/...` file headers, and contain complete hunks, not hunk fragments.\n"
+            "3. Patch Payload as one fenced ```json block with `phoenix_patch_task_queue_v1` for staged multi-file refactors, `phoenix_function_patch_v1` for Python function replacement, `phoenix_config_edit_v1` for JSON/YAML parser edits, `phoenix_text_block_edit_v1` for document section/block edits, `phoenix_whole_file_replace_v1` for generated large files or complete file rewrites, `phoenix_structured_edit_v1` for single-line or small exact block edits, otherwise one fenced ```diff block. Diff fallback must start with `diff --git`, include `--- a/...` and `+++ b/...` file headers, and contain complete hunks, not hunk fragments.\n"
             "4. Risks and behavior that must stay unchanged\n"
             "5. Verification command\n"
         )
