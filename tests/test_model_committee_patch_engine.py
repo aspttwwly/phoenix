@@ -5,7 +5,12 @@ import unittest
 from pathlib import Path
 
 from model_committee_patch import ControlledPatchWorkflow
-from model_committee_patch_engine import PatchMaterializer, extract_function_patch_candidates
+from model_committee_patch_engine import (
+    PatchEngineRouter,
+    PatchMaterializer,
+    extract_function_patch_candidates,
+    extract_structured_patch_candidates,
+)
 
 
 class PatchMaterializerTests(unittest.TestCase):
@@ -15,6 +20,7 @@ class PatchMaterializerTests(unittest.TestCase):
         subprocess.run(["git", "init"], cwd=self.root, check=True, capture_output=True, text=True)
         self.workflow = ControlledPatchWorkflow(self.root)
         self.materializer = PatchMaterializer(self.root)
+        self.router = PatchEngineRouter(self.root)
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
@@ -137,6 +143,54 @@ class PatchMaterializerTests(unittest.TestCase):
 
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["edits"][0]["symbol"], "target")
+
+    def test_router_materializes_first_valid_structured_payload_from_text(self) -> None:
+        self.write_file("strategy.py", "def target():\n    return 1\n")
+        bad_payload = {"schema": "phoenix_unknown_patch_v1", "edits": []}
+        good_payload = {
+            "schema": "phoenix_function_patch_v1",
+            "edits": [
+                {
+                    "file": "strategy.py",
+                    "symbol": "target",
+                    "replacement": "def target():\n    return 2\n",
+                }
+            ],
+        }
+        text = (
+            "First candidate:\n```json\n"
+            + json.dumps(bad_payload)
+            + "\n```\nSecond candidate:\n```json\n"
+            + json.dumps(good_payload)
+            + "\n```\n"
+        )
+
+        result = self.router.materialize_from_text(text, allowed_paths=["strategy.py"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "function_replace")
+        self.assertEqual(result.source_index, 1)
+        self.assertEqual(result.candidate_count, 2)
+        self.assertEqual(len(result.attempts or []), 2)
+        self.assertIn("return 2", result.diff)
+
+    def test_router_reports_no_structured_payload_before_diff_fallback(self) -> None:
+        result = self.router.materialize_from_text("```diff\nnot structured\n```", allowed_paths=["a.py"])
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.candidate_count, 0)
+        self.assertIn("No structured patch payload", result.message)
+
+    def test_structured_candidate_extractor_keeps_unsupported_schema_for_router_diagnostics(self) -> None:
+        payload = {"schema": "phoenix_unknown_patch_v1", "edits": []}
+        text = "```json\n" + json.dumps(payload) + "\n```\n"
+
+        structured = extract_structured_patch_candidates(text)
+        function_only = extract_function_patch_candidates(text)
+
+        self.assertEqual(len(structured), 1)
+        self.assertEqual(structured[0]["schema"], "phoenix_unknown_patch_v1")
+        self.assertEqual(function_only, [])
 
 
 if __name__ == "__main__":

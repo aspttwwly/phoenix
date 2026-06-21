@@ -10,6 +10,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 
 FUNCTION_PATCH_SCHEMA = "phoenix_function_patch_v1"
+PATCH_ENGINE_PACKAGE_SCHEMA = "phoenix_patch_engine_package_v1"
+SUPPORTED_STRUCTURED_SCHEMAS = {FUNCTION_PATCH_SCHEMA}
 
 
 class PatchEngineError(ValueError):
@@ -54,6 +56,11 @@ class MaterializedPatch:
     edits: Optional[List[FunctionPatchEdit]] = None
     package: Optional[Dict[str, Any]] = None
     verification: Optional[List[Dict[str, Any]]] = None
+    strategy: str = ""
+    source_schema: str = ""
+    source_index: int = -1
+    candidate_count: int = 0
+    attempts: Optional[List[Dict[str, Any]]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -67,6 +74,11 @@ class MaterializedPatch:
             ],
             "package_schema": (self.package or {}).get("schema", ""),
             "verification": list(self.verification or []),
+            "strategy": self.strategy,
+            "source_schema": self.source_schema,
+            "source_index": self.source_index,
+            "candidate_count": self.candidate_count,
+            "attempts": list(self.attempts or []),
         }
 
 
@@ -147,6 +159,8 @@ class PatchMaterializer:
                     edits=edits,
                     package=package,
                     verification=verification,
+                    strategy="function_replace",
+                    source_schema=FUNCTION_PATCH_SCHEMA,
                 )
 
             diff = self.generate_diff(originals, edited)
@@ -158,6 +172,8 @@ class PatchMaterializer:
                     edits=edits,
                     package=package,
                     verification=verification,
+                    strategy="function_replace",
+                    source_schema=FUNCTION_PATCH_SCHEMA,
                 )
             return MaterializedPatch(
                 True,
@@ -167,9 +183,16 @@ class PatchMaterializer:
                 edits=edits,
                 package=package,
                 verification=verification,
+                strategy="function_replace",
+                source_schema=FUNCTION_PATCH_SCHEMA,
             )
         except PatchEngineError as exc:
-            return MaterializedPatch(False, str(exc), package=payload if isinstance(payload, dict) else {})
+            return MaterializedPatch(
+                False,
+                str(exc),
+                package=payload if isinstance(payload, dict) else {},
+                source_schema=str(payload.get("schema") or "") if isinstance(payload, dict) else "",
+            )
 
     def replace_python_symbol(self, source: str, symbol: str, replacement: str) -> str:
         start_line, end_line = self.locate_python_symbol(source, symbol)
@@ -296,7 +319,57 @@ class PatchMaterializer:
         return [line + "\n" for line in text.splitlines()]
 
 
-def extract_function_patch_candidates(text: str) -> List[Dict[str, Any]]:
+class PatchEngineRouter:
+    def __init__(self, workspace_root: str | Path) -> None:
+        self.workspace_root = Path(workspace_root).resolve()
+        self.materializer = PatchMaterializer(self.workspace_root)
+
+    def materialize_payload(
+        self,
+        payload: Dict[str, Any],
+        *,
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+    ) -> MaterializedPatch:
+        schema = str(payload.get("schema") or "")
+        if schema == FUNCTION_PATCH_SCHEMA:
+            return self.materializer.materialize_function_patch(payload, allowed_paths=allowed_paths)
+        return MaterializedPatch(
+            False,
+            f"Unsupported structured patch schema: {schema or '(missing)'}",
+            package=payload,
+            source_schema=schema,
+        )
+
+    def materialize_from_text(
+        self,
+        text: str,
+        *,
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+    ) -> MaterializedPatch:
+        candidates = extract_structured_patch_candidates(text)
+        attempts: List[Dict[str, Any]] = []
+        for index, payload in enumerate(candidates):
+            result = self.materialize_payload(payload, allowed_paths=allowed_paths)
+            result.source_index = index
+            result.candidate_count = len(candidates)
+            summary = result.to_dict()
+            if summary.get("diff"):
+                summary["diff"] = f"<{len(result.diff)} chars local diff>"
+            attempts.append(summary)
+            if result.ok:
+                result.attempts = attempts
+                return result
+        if candidates:
+            return MaterializedPatch(
+                False,
+                "No structured patch payload could be materialized.",
+                candidate_count=len(candidates),
+                attempts=attempts,
+            )
+        return MaterializedPatch(False, "No structured patch payload found.", candidate_count=0, attempts=[])
+
+
+def extract_structured_patch_candidates(text: str) -> List[Dict[str, Any]]:
     candidates: List[Dict[str, Any]] = []
     seen: set[str] = set()
 
@@ -305,7 +378,7 @@ def extract_function_patch_candidates(text: str) -> List[Dict[str, Any]]:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             return
-        if isinstance(payload, dict) and payload.get("schema") == FUNCTION_PATCH_SCHEMA:
+        if isinstance(payload, dict) and payload.get("schema"):
             key = json.dumps(payload, ensure_ascii=False, sort_keys=True)
             if key not in seen:
                 seen.add(key)
@@ -314,21 +387,29 @@ def extract_function_patch_candidates(text: str) -> List[Dict[str, Any]]:
     for match in re.finditer(r"```(?:json)?\s*\n(.*?)```", text, flags=re.IGNORECASE | re.DOTALL):
         add_candidate(match.group(1).strip())
 
-    if FUNCTION_PATCH_SCHEMA not in text:
+    if "\"schema\"" not in text and "'schema'" not in text:
         return candidates
 
     decoder = json.JSONDecoder()
     for match in re.finditer(r"\{", text):
         start = match.start()
-        if FUNCTION_PATCH_SCHEMA not in text[start : start + 4000]:
+        if "schema" not in text[start : start + 4000]:
             continue
         try:
             payload, _end = decoder.raw_decode(text[start:])
         except json.JSONDecodeError:
             continue
-        if isinstance(payload, dict) and payload.get("schema") == FUNCTION_PATCH_SCHEMA:
+        if isinstance(payload, dict) and payload.get("schema"):
             key = json.dumps(payload, ensure_ascii=False, sort_keys=True)
             if key not in seen:
                 seen.add(key)
                 candidates.append(payload)
     return candidates
+
+
+def extract_function_patch_candidates(text: str) -> List[Dict[str, Any]]:
+    return [
+        payload
+        for payload in extract_structured_patch_candidates(text)
+        if payload.get("schema") == FUNCTION_PATCH_SCHEMA
+    ]

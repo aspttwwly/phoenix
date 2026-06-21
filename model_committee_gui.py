@@ -43,7 +43,7 @@ try:
         save_config,
     )
     from .model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
-    from .model_committee_patch_engine import PatchMaterializer, extract_function_patch_candidates
+    from .model_committee_patch_engine import PatchEngineRouter
     from .phoenix_autopilot import (
         PhoenixAutopilot,
         default_autopilot_config_path,
@@ -76,7 +76,7 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         save_config,
     )
     from model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
-    from model_committee_patch_engine import PatchMaterializer, extract_function_patch_candidates
+    from model_committee_patch_engine import PatchEngineRouter
     from phoenix_autopilot import (
         PhoenixAutopilot,
         default_autopilot_config_path,
@@ -3824,8 +3824,8 @@ class CommitteeApp(_DND_ROOT):
     def _patch_workflow(self) -> ControlledPatchWorkflow:
         return ControlledPatchWorkflow(self.patch_root_var.get().strip() or Path.cwd())
 
-    def _patch_materializer(self) -> PatchMaterializer:
-        return PatchMaterializer(self.patch_root_var.get().strip() or Path.cwd())
+    def _patch_engine(self) -> PatchEngineRouter:
+        return PatchEngineRouter(self.patch_root_var.get().strip() or Path.cwd())
 
     def _patch_set_status(self, text: str) -> None:
         stamp = _dt.datetime.now().strftime("%H:%M:%S")
@@ -4588,7 +4588,7 @@ class CommitteeApp(_DND_ROOT):
         )
         all_python_targets = bool(relative_files) and all(path.lower().endswith(".py") for path in relative_files)
         function_patch_note = (
-            "Phoenix 2.9.1 preferred route for Python function-level work:\n"
+            "Phoenix 2.9.2 Patch Engine preferred route for Python function-level work:\n"
             "Return a fenced ```json block using schema `phoenix_function_patch_v1` instead of a unified diff. "
             "Phoenix will locate the symbols locally, replace the functions in a temporary materialization, "
             "run Python syntax validation, and generate the final unified diff itself.\n\n"
@@ -4659,26 +4659,21 @@ class CommitteeApp(_DND_ROOT):
         check_result = None
         source_kind = "direct_diff"
         source_note = "Patch diff was extracted into the editable proposal box."
-        function_patch_candidates = extract_function_patch_candidates(result_text)
-        function_materialization: List[Dict[str, Any]] = []
-        for payload in function_patch_candidates:
-            materialized = self._patch_materializer().materialize_function_patch(
-                payload,
+        engine_result = self._patch_engine().materialize_from_text(
+            result_text,
+            allowed_paths=self._patch_allowed_target_list(),
+        )
+        engine_summary = engine_result.to_dict()
+        if engine_summary.get("diff"):
+            engine_summary["diff"] = f"<{len(engine_result.diff)} chars local diff>"
+        if engine_result.ok:
+            diff_text = engine_result.diff
+            check_result = self._patch_workflow().check_patch(
+                diff_text,
                 allowed_paths=self._patch_allowed_target_list(),
             )
-            summary = materialized.to_dict()
-            if summary.get("diff"):
-                summary["diff"] = f"<{len(materialized.diff)} chars local diff>"
-            function_materialization.append(summary)
-            if materialized.ok:
-                diff_text = materialized.diff
-                check_result = self._patch_workflow().check_patch(
-                    diff_text,
-                    allowed_paths=self._patch_allowed_target_list(),
-                )
-                source_kind = "function_patch"
-                source_note = "Function Patch JSON was materialized locally into the editable Patch Diff box."
-                break
+            source_kind = engine_result.strategy or "structured_patch"
+            source_note = "Structured Patch Engine payload was materialized locally into the editable Patch Diff box."
 
         diff_candidates: List[str] = []
         if not diff_text:
@@ -4715,9 +4710,9 @@ class CommitteeApp(_DND_ROOT):
                 + check_note
                 + analysis_note
                 + (
-                    "\n\n---\nFunction Patch materialization:\n"
-                    + json.dumps(function_materialization, ensure_ascii=False, indent=2)
-                    if function_materialization
+                    "\n\n---\nPatch Engine materialization:\n"
+                    + json.dumps(engine_summary, ensure_ascii=False, indent=2)
+                    if engine_result.candidate_count or engine_result.attempts
                     else ""
                 )
             )
@@ -4728,8 +4723,7 @@ class CommitteeApp(_DND_ROOT):
                     "source": source_kind,
                     "report_path": result.get("report_path") if isinstance(result, dict) else "",
                     "check": check_result.to_dict(),
-                    "function_patch_candidates": len(function_patch_candidates),
-                    "function_materialization": function_materialization,
+                    "patch_engine": engine_summary,
                     "diff_candidates": len(diff_candidates),
                     "auto_review": auto_review,
                 },
@@ -4762,14 +4756,14 @@ class CommitteeApp(_DND_ROOT):
             self.patch_diff_check_ok = False
             self.patch_last_touched_files = []
             materialization_note = ""
-            if function_materialization:
+            if engine_result.candidate_count or engine_result.attempts:
                 materialization_note = (
-                    "\n\n---\nFunction Patch materialization attempts:\n"
-                    + json.dumps(function_materialization, ensure_ascii=False, indent=2)
+                    "\n\n---\nPatch Engine materialization attempts:\n"
+                    + json.dumps(engine_summary, ensure_ascii=False, indent=2)
                 )
             self._patch_set_status(
                 result_text
-                + "\n\n---\nNo Function Patch JSON could be materialized and no fenced diff block was found. "
+                + "\n\n---\nNo structured patch payload could be materialized and no fenced diff block was found. "
                 "Add a clearer Requirement or upload a more specific plan, then run Build & Review Patch again."
                 + materialization_note
             )
@@ -4779,8 +4773,7 @@ class CommitteeApp(_DND_ROOT):
                     "diff_found": False,
                     "source": "none",
                     "report_path": result.get("report_path") if isinstance(result, dict) else "",
-                    "function_patch_candidates": len(function_patch_candidates),
-                    "function_materialization": function_materialization,
+                    "patch_engine": engine_summary,
                     "auto_review": auto_review,
                 },
             )
