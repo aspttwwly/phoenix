@@ -4,6 +4,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+try:
+    import yaml
+except ImportError:  # pragma: no cover - only relevant outside the maintained runtime.
+    yaml = None
+
 from model_committee_patch import ControlledPatchWorkflow
 from model_committee_patch_engine import (
     PatchEngineRouter,
@@ -331,6 +336,171 @@ class PatchMaterializerTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.strategy, "structured_edit_json")
         self.assertIn("+zero", result.diff)
+
+    def test_config_edit_sets_json_value_with_parser(self) -> None:
+        self.write_file(
+            "settings.json",
+            json.dumps({"models": {"deepseek": {"timeout": 30}}, "features": ["patch"]}, indent=2) + "\n",
+        )
+        payload = {
+            "schema": "phoenix_config_edit_v1",
+            "edits": [
+                {
+                    "file": "settings.json",
+                    "kind": "config_parser_edit",
+                    "operation": "set",
+                    "path": ["models", "deepseek", "timeout"],
+                    "expected": 30,
+                    "value": 45,
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["settings.json"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "config_parser_edit")
+        check = self.workflow.check_patch(result.diff, allowed_paths=["settings.json"])
+        self.assertTrue(check.ok, check.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["settings.json"])
+        self.assertTrue(apply.ok, apply.message)
+        data = json.loads((self.root / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["models"]["deepseek"]["timeout"], 45)
+
+    def test_config_edit_create_missing_append_and_delete_json(self) -> None:
+        self.write_file("settings.json", json.dumps({"features": ["patch"], "legacy": True}, indent=2) + "\n")
+        payload = {
+            "schema": "phoenix_config_edit_v1",
+            "edits": [
+                {
+                    "file": "settings.json",
+                    "operation": "set",
+                    "path": ["routing", "enabled"],
+                    "value": True,
+                    "create_missing": True,
+                },
+                {
+                    "file": "settings.json",
+                    "operation": "append",
+                    "path": ["features"],
+                    "value": "config_parser",
+                },
+                {
+                    "file": "settings.json",
+                    "operation": "delete",
+                    "path": ["legacy"],
+                },
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["settings.json"])
+
+        self.assertTrue(result.ok, result.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["settings.json"])
+        self.assertTrue(apply.ok, apply.message)
+        data = json.loads((self.root / "settings.json").read_text(encoding="utf-8"))
+        self.assertTrue(data["routing"]["enabled"])
+        self.assertEqual(data["features"], ["patch", "config_parser"])
+        self.assertNotIn("legacy", data)
+
+    def test_config_edit_expected_mismatch_blocks_before_diff(self) -> None:
+        self.write_file("settings.json", json.dumps({"timeout": 30}, indent=2) + "\n")
+        payload = {
+            "schema": "phoenix_config_edit_v1",
+            "edits": [
+                {
+                    "file": "settings.json",
+                    "operation": "set",
+                    "path": ["timeout"],
+                    "expected": 20,
+                    "value": 45,
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["settings.json"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("expected value mismatch", result.message)
+        self.assertFalse(result.diff)
+
+    @unittest.skipIf(yaml is None, "PyYAML is required for YAML parser edit tests.")
+    def test_config_edit_yaml_set_and_append_with_parser(self) -> None:
+        self.write_file(
+            "settings.yaml",
+            "models:\n"
+            "  - name: deepseek\n"
+            "    enabled: false\n"
+            "flags:\n"
+            "  - patch\n",
+        )
+        payload = {
+            "schema": "phoenix_config_edit_v1",
+            "edits": [
+                {
+                    "file": "settings.yaml",
+                    "operation": "set",
+                    "path": ["models", 0, "enabled"],
+                    "expected": False,
+                    "value": True,
+                },
+                {
+                    "file": "settings.yaml",
+                    "operation": "append",
+                    "path": ["flags"],
+                    "value": "config_parser",
+                },
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["settings.yaml"])
+
+        self.assertTrue(result.ok, result.message)
+        apply = self.workflow.apply_patch(result.diff, approved=True, allowed_paths=["settings.yaml"])
+        self.assertTrue(apply.ok, apply.message)
+        data = yaml.safe_load((self.root / "settings.yaml").read_text(encoding="utf-8"))
+        self.assertTrue(data["models"][0]["enabled"])
+        self.assertEqual(data["flags"], ["patch", "config_parser"])
+
+    def test_config_edit_blocks_unsupported_file_type(self) -> None:
+        self.write_file("settings.toml", "timeout = 30\n")
+        payload = {
+            "schema": "phoenix_config_edit_v1",
+            "edits": [
+                {
+                    "file": "settings.toml",
+                    "operation": "set",
+                    "path": ["timeout"],
+                    "value": 45,
+                }
+            ],
+        }
+
+        result = self.router.materialize_payload(payload, allowed_paths=["settings.toml"])
+
+        self.assertFalse(result.ok)
+        self.assertIn("only supports .json, .yaml, and .yml", result.message)
+
+    def test_router_materializes_config_edit_from_text(self) -> None:
+        self.write_file("settings.json", json.dumps({"timeout": 30}, indent=2) + "\n")
+        payload = {
+            "schema": "phoenix_config_edit_v1",
+            "edits": [
+                {
+                    "file": "settings.json",
+                    "operation": "set",
+                    "path": "timeout",
+                    "value": 45,
+                }
+            ],
+        }
+        text = "```json\n" + json.dumps(payload) + "\n```\n"
+
+        result = self.router.materialize_from_text(text, allowed_paths=["settings.json"])
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.strategy, "config_parser_edit")
+        self.assertIn("+  \"timeout\": 45", result.diff)
 
     def test_structured_candidate_extractor_keeps_unsupported_schema_for_router_diagnostics(self) -> None:
         payload = {"schema": "phoenix_unknown_patch_v1", "edits": []}

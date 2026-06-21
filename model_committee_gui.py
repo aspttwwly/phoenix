@@ -4616,9 +4616,9 @@ class CommitteeApp(_DND_ROOT):
             else ""
         )
         structured_edit_note = (
-            "Phoenix 2.9.4 Patch Engine preferred routes:\n"
+            "Phoenix 2.9.5 Patch Engine preferred routes:\n"
             "Return one fenced ```json block instead of a unified diff when the change fits a structured strategy. "
-            "Phoenix will materialize the JSON locally, validate Python syntax for touched `.py` files, and generate "
+            "Phoenix will materialize the JSON locally, validate touched Python or config parser syntax, and generate "
             "the final unified diff before the normal check, review, apply, and verify gates.\n\n"
             f"{function_patch_note}"
             "For single-line or small exact text/block edits, return `phoenix_structured_edit_v1`:\n"
@@ -4637,13 +4637,30 @@ class CommitteeApp(_DND_ROOT):
             "}\n"
             "Supported structured edit operations are `replace`, `delete`, `insert_before`, and `insert_after`. "
             "Use exact `target` text for replace/delete, exact `anchor` text plus `replacement` or `insert` for inserts, "
-            "and set 1-based `occurrence` when the target or anchor appears more than once. "
-            "If neither structured JSON strategy fits, fall back to one fenced ```diff block.\n\n"
+            "and set 1-based `occurrence` when the target or anchor appears more than once.\n\n"
+            "For `.json`, `.yaml`, or `.yml` configuration edits, return `phoenix_config_edit_v1`:\n"
+            "{\n"
+            '  "schema": "phoenix_config_edit_v1",\n'
+            '  "edits": [\n'
+            "    {\n"
+            '      "file": "relative/settings.json",\n'
+            '      "kind": "config_parser_edit",\n'
+            '      "operation": "set",\n'
+            '      "path": ["models", "deepseek", "timeout"],\n'
+            '      "expected": 30,\n'
+            '      "value": 45\n'
+            "    }\n"
+            "  ],\n"
+            '  "constraints": ["preserve unrelated config keys"]\n'
+            "}\n"
+            "Supported config operations are `set`, `delete`, and `append`. Prefer array paths; use `create_missing: true` "
+            "only when intentionally adding a missing object path. Include `expected` when replacing or deleting known values. "
+            "If no structured JSON strategy fits, fall back to one fenced ```diff block.\n\n"
         )
         task = (
             "You are preparing a controlled local code rewrite from an already supplied plan and requirement.\n"
             "Do not re-plan the whole project. Convert the plan and requirement into the smallest safe edit payload.\n"
-            "Do not apply changes. Prefer Patch Engine structured JSON for function-level or small exact text edits; otherwise return a unified diff. "
+            "Do not apply changes. Prefer Patch Engine structured JSON for function-level, config parser, or small exact text edits; otherwise return a unified diff. "
             "Any diff fallback must be compatible with `git apply`, must use paths relative to the allowed root, "
             "and must only touch the editable files listed below. Treat the files as a small codebase and look for cross-file issues.\n\n"
             f"{work_order_note}"
@@ -4660,7 +4677,7 @@ class CommitteeApp(_DND_ROOT):
             "Return sections:\n"
             "1. Plan source recognized\n"
             "2. Minimal implementation notes\n"
-            "3. Patch Payload as one fenced ```json block with `phoenix_function_patch_v1` for Python function replacement, `phoenix_structured_edit_v1` for single-line or small exact block edits, otherwise one fenced ```diff block. Diff fallback must start with `diff --git`, include `--- a/...` and `+++ b/...` file headers, and contain complete hunks, not hunk fragments.\n"
+            "3. Patch Payload as one fenced ```json block with `phoenix_function_patch_v1` for Python function replacement, `phoenix_config_edit_v1` for JSON/YAML parser edits, `phoenix_structured_edit_v1` for single-line or small exact block edits, otherwise one fenced ```diff block. Diff fallback must start with `diff --git`, include `--- a/...` and `+++ b/...` file headers, and contain complete hunks, not hunk fragments.\n"
             "4. Risks and behavior that must stay unchanged\n"
             "5. Verification command\n"
         )

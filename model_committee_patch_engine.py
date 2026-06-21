@@ -8,11 +8,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+try:
+    import yaml
+except ImportError:  # pragma: no cover - exercised only in minimal Python environments.
+    yaml = None
+
 
 FUNCTION_PATCH_SCHEMA = "phoenix_function_patch_v1"
 STRUCTURED_EDIT_SCHEMA = "phoenix_structured_edit_v1"
+CONFIG_EDIT_SCHEMA = "phoenix_config_edit_v1"
 PATCH_ENGINE_PACKAGE_SCHEMA = "phoenix_patch_engine_package_v1"
-SUPPORTED_STRUCTURED_SCHEMAS = {FUNCTION_PATCH_SCHEMA, STRUCTURED_EDIT_SCHEMA}
+SUPPORTED_STRUCTURED_SCHEMAS = {FUNCTION_PATCH_SCHEMA, STRUCTURED_EDIT_SCHEMA, CONFIG_EDIT_SCHEMA}
 
 
 class PatchEngineError(ValueError):
@@ -35,6 +41,86 @@ def _parse_occurrence(value: Any) -> Optional[int]:
     if occurrence < 1:
         raise PatchEngineError("Structured edit occurrence must be 1 or greater.")
     return occurrence
+
+
+def _coerce_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        clean = value.strip().lower()
+        if clean in {"1", "true", "yes", "y", "on"}:
+            return True
+        if clean in {"0", "false", "no", "n", "off"}:
+            return False
+    return bool(value)
+
+
+def _parse_config_path(value: Any) -> List[Any]:
+    if isinstance(value, list):
+        return [_coerce_config_path_token(item) for item in value]
+    if isinstance(value, tuple):
+        return [_coerce_config_path_token(item) for item in value]
+    if isinstance(value, str):
+        text = value.strip()
+        if text in {"", "$"}:
+            return []
+        if text.startswith("/"):
+            return [_coerce_config_path_token(_unescape_json_pointer(part)) for part in text.split("/")[1:]]
+        return _parse_dotted_config_path(text)
+    raise PatchEngineError("Config edit path must be a list, dotted string, JSON pointer, or `$` for document root.")
+
+
+def _coerce_config_path_token(value: Any) -> Any:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value
+    raise PatchEngineError(f"Config edit path token must be a string key or integer list index: {value!r}")
+
+
+def _unescape_json_pointer(value: str) -> str:
+    return value.replace("~1", "/").replace("~0", "~")
+
+
+def _parse_dotted_config_path(text: str) -> List[Any]:
+    tokens: List[Any] = []
+    current: List[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == ".":
+            if current:
+                tokens.append("".join(current))
+                current = []
+            index += 1
+            continue
+        if char == "[":
+            if current:
+                tokens.append("".join(current))
+                current = []
+            close = text.find("]", index + 1)
+            if close < 0:
+                raise PatchEngineError(f"Config edit path has an unterminated list/key selector: {text}")
+            raw = text[index + 1 : close].strip()
+            if (raw.startswith("'") and raw.endswith("'")) or (raw.startswith('"') and raw.endswith('"')):
+                tokens.append(raw[1:-1])
+            elif raw.isdigit() or (raw.startswith("-") and raw[1:].isdigit()):
+                tokens.append(int(raw))
+            elif raw:
+                tokens.append(raw)
+            else:
+                raise PatchEngineError(f"Config edit path has an empty selector: {text}")
+            index = close + 1
+            continue
+        current.append(char)
+        index += 1
+    if current:
+        tokens.append("".join(current))
+    if not tokens and text not in {"", "$"}:
+        raise PatchEngineError(f"Config edit path did not contain any tokens: {text}")
+    return tokens
 
 
 @dataclass
@@ -120,6 +206,57 @@ class StructuredTextEdit:
 
 
 @dataclass
+class ConfigParserEdit:
+    file: str
+    operation: str
+    path: List[Any]
+    value: Any = None
+    expected: Any = None
+    expected_present: bool = False
+    create_missing: bool = False
+    kind: str = "config_parser_edit"
+
+    @classmethod
+    def from_dict(cls, payload: Dict[str, Any]) -> "ConfigParserEdit":
+        kind = str(payload.get("kind") or "config_parser_edit").strip() or "config_parser_edit"
+        if kind not in {"config_parser_edit", "config_edit_json"}:
+            raise PatchEngineError(f"Unsupported config edit kind: {kind}")
+        operation = str(payload.get("operation") or payload.get("op") or "").strip().lower()
+        if operation not in {"set", "delete", "append"}:
+            raise PatchEngineError(f"Unsupported config edit operation: {operation or '(missing)'}")
+        path_key = next((key for key in ("path", "json_path", "yaml_path", "key_path") if key in payload), "")
+        if not path_key:
+            raise PatchEngineError("Config edit is missing `path`.")
+        value_present = any(key in payload for key in ("value", "new", "item", "entry"))
+        value = (
+            payload["value"]
+            if "value" in payload
+            else payload["new"]
+            if "new" in payload
+            else payload["item"]
+            if "item" in payload
+            else payload.get("entry")
+        )
+        if operation in {"set", "append"} and not value_present:
+            raise PatchEngineError(f"Config edit operation `{operation}` requires `value`.")
+        edit = cls(
+            file=str(payload.get("file") or "").strip(),
+            operation=operation,
+            path=_parse_config_path(payload[path_key]),
+            value=value,
+            expected=payload.get("expected"),
+            expected_present="expected" in payload,
+            create_missing=_coerce_bool(payload.get("create_missing"), False),
+            kind="config_parser_edit",
+        )
+        if not edit.file:
+            raise PatchEngineError("Config edit is missing `file`.")
+        if edit.operation in {"delete", "append"} and not edit.path:
+            raise PatchEngineError(f"Config edit operation `{edit.operation}` requires a non-root path.")
+        return edit
+
+
+@dataclass
 class MaterializedPatch:
     ok: bool
     message: str
@@ -157,10 +294,13 @@ class MaterializedPatch:
         }
         symbol = str(getattr(edit, "symbol", ""))
         operation = str(getattr(edit, "operation", ""))
+        path = getattr(edit, "path", None)
         if symbol:
             summary["symbol"] = symbol
         if operation:
             summary["operation"] = operation
+        if path is not None:
+            summary["path"] = list(path)
         return summary
 
 
@@ -213,6 +353,19 @@ class PatchMaterializer:
         edits = [StructuredTextEdit.from_dict(dict(item)) for item in raw_edits if isinstance(item, dict)]
         if not edits:
             raise PatchEngineError("Structured edit payload did not include any valid edits.")
+        return edits, payload
+
+    def parse_config_edit_patch(self, payload: Dict[str, Any]) -> Tuple[List[ConfigParserEdit], Dict[str, Any]]:
+        if not isinstance(payload, dict):
+            raise PatchEngineError("Config edit payload must be a JSON object.")
+        if str(payload.get("schema") or "") != CONFIG_EDIT_SCHEMA:
+            raise PatchEngineError(f"Unsupported patch schema: {payload.get('schema')}")
+        raw_edits = payload.get("edits")
+        if not isinstance(raw_edits, list) or not raw_edits:
+            raise PatchEngineError("Config edit payload must include a non-empty `edits` list.")
+        edits = [ConfigParserEdit.from_dict(dict(item)) for item in raw_edits if isinstance(item, dict)]
+        if not edits:
+            raise PatchEngineError("Config edit payload did not include any valid edits.")
         return edits, payload
 
     def materialize_function_patch(
@@ -362,6 +515,83 @@ class PatchMaterializer:
                 source_schema=str(payload.get("schema") or "") if isinstance(payload, dict) else "",
             )
 
+    def materialize_config_edit_patch(
+        self,
+        payload: Dict[str, Any],
+        *,
+        allowed_paths: Optional[Iterable[str | Path]] = None,
+    ) -> MaterializedPatch:
+        try:
+            edits, package = self.parse_config_edit_patch(payload)
+            allowed = set(self.normalize_allowed_paths(allowed_paths))
+            originals: Dict[str, str] = {}
+            edited: Dict[str, str] = {}
+            documents: Dict[str, Any] = {}
+            document_kinds: Dict[str, str] = {}
+            touched: List[str] = []
+            for edit in edits:
+                rel = self.relative_path(edit.file)
+                if allowed and rel not in allowed:
+                    raise PatchEngineError(f"Config edit touches file outside selected editable set: {rel}")
+                document_kind = self._config_document_kind(rel)
+                target = (self.workspace_root / rel).resolve()
+                if not target.exists() or not target.is_file():
+                    raise PatchEngineError(f"Config edit target does not exist: {rel}")
+                if rel not in originals:
+                    originals[rel] = self._read_utf8(target)
+                    documents[rel] = self._parse_config_document(rel, originals[rel], document_kind)
+                    document_kinds[rel] = document_kind
+                    touched.append(rel)
+                documents[rel] = self.apply_config_parser_edit(documents[rel], edit)
+
+            verification: List[Dict[str, Any]] = []
+            for rel in touched:
+                edited[rel] = self._serialize_config_document(rel, documents[rel], document_kinds[rel], originals[rel])
+                verification.append(self._validate_config_document(rel, edited[rel], document_kinds[rel]))
+            failed = [item for item in verification if not item.get("ok")]
+            if failed:
+                return MaterializedPatch(
+                    False,
+                    "Config edit materialization produced invalid JSON/YAML syntax.",
+                    touched_files=touched,
+                    edits=edits,
+                    package=package,
+                    verification=verification,
+                    strategy="config_parser_edit",
+                    source_schema=CONFIG_EDIT_SCHEMA,
+                )
+            diff = self.generate_diff(originals, edited)
+            if not diff.strip():
+                return MaterializedPatch(
+                    False,
+                    "Config edit materialization made no file changes.",
+                    touched_files=touched,
+                    edits=edits,
+                    package=package,
+                    verification=verification,
+                    strategy="config_parser_edit",
+                    source_schema=CONFIG_EDIT_SCHEMA,
+                )
+            return MaterializedPatch(
+                True,
+                "Config edit materialized to a local unified diff.",
+                diff=diff,
+                touched_files=touched,
+                edits=edits,
+                package=package,
+                verification=verification,
+                strategy="config_parser_edit",
+                source_schema=CONFIG_EDIT_SCHEMA,
+            )
+        except PatchEngineError as exc:
+            return MaterializedPatch(
+                False,
+                str(exc),
+                package=payload if isinstance(payload, dict) else {},
+                strategy="config_parser_edit",
+                source_schema=str(payload.get("schema") or "") if isinstance(payload, dict) else "",
+            )
+
     def apply_structured_text_edit(self, source: str, edit: StructuredTextEdit) -> str:
         line_ending = self._dominant_line_ending(source)
         if edit.operation == "replace":
@@ -380,6 +610,34 @@ class PatchMaterializer:
             end = index + len(anchor)
             return source[:end] + insertion + source[end:]
         raise PatchEngineError(f"Unsupported structured edit operation: {edit.operation}")
+
+    def apply_config_parser_edit(self, document: Any, edit: ConfigParserEdit) -> Any:
+        if edit.expected_present:
+            current = self._get_config_value(document, edit.path, edit.file)
+            if current != edit.expected:
+                raise PatchEngineError(
+                    f"Config edit expected value mismatch in {edit.file} at {self._format_config_path(edit.path)}."
+                )
+        if edit.operation == "set":
+            return self._set_config_value(document, edit.path, edit.value, edit.create_missing, edit.file)
+        if edit.operation == "delete":
+            self._delete_config_value(document, edit.path, edit.file)
+            return document
+        if edit.operation == "append":
+            try:
+                target = self._get_config_value(document, edit.path, edit.file)
+            except PatchEngineError:
+                if not edit.create_missing:
+                    raise
+                document = self._set_config_value(document, edit.path, [], True, edit.file)
+                target = self._get_config_value(document, edit.path, edit.file)
+            if not isinstance(target, list):
+                raise PatchEngineError(
+                    f"Config append target is not a list in {edit.file} at {self._format_config_path(edit.path)}."
+                )
+            target.append(edit.value)
+            return document
+        raise PatchEngineError(f"Unsupported config edit operation: {edit.operation}")
 
     def replace_python_symbol(self, source: str, symbol: str, replacement: str) -> str:
         start_line, end_line = self.locate_python_symbol(source, symbol)
@@ -475,6 +733,171 @@ class PatchMaterializer:
                 "offset": exc.offset,
             }
 
+    def _config_document_kind(self, rel: str) -> str:
+        suffix = Path(rel).suffix.lower()
+        if suffix == ".json":
+            return "json"
+        if suffix in {".yaml", ".yml"}:
+            if yaml is None:
+                raise PatchEngineError("YAML config edits require PyYAML to be installed.")
+            return "yaml"
+        raise PatchEngineError(f"Config edit v1 only supports .json, .yaml, and .yml files: {rel}")
+
+    def _parse_config_document(self, rel: str, source: str, document_kind: str) -> Any:
+        if document_kind == "json":
+            try:
+                return json.loads(source)
+            except json.JSONDecodeError as exc:
+                raise PatchEngineError(f"Cannot parse JSON config target {rel}: {exc}") from exc
+        if document_kind == "yaml":
+            if yaml is None:
+                raise PatchEngineError("YAML config edits require PyYAML to be installed.")
+            try:
+                loaded = yaml.safe_load(source)
+            except Exception as exc:
+                raise PatchEngineError(f"Cannot parse YAML config target {rel}: {exc}") from exc
+            return {} if loaded is None else loaded
+        raise PatchEngineError(f"Unsupported config document kind for {rel}: {document_kind}")
+
+    def _serialize_config_document(self, rel: str, document: Any, document_kind: str, original: str) -> str:
+        line_ending = self._dominant_line_ending(original)
+        if document_kind == "json":
+            text = json.dumps(document, ensure_ascii=False, indent=2)
+        elif document_kind == "yaml":
+            if yaml is None:
+                raise PatchEngineError("YAML config edits require PyYAML to be installed.")
+            text = yaml.safe_dump(document, sort_keys=False, allow_unicode=True, default_flow_style=False)
+        else:
+            raise PatchEngineError(f"Unsupported config document kind for {rel}: {document_kind}")
+        text = text.rstrip("\n") + "\n"
+        return self._normalize_fragment(text, line_ending)
+
+    def _validate_config_document(self, rel: str, source: str, document_kind: str) -> Dict[str, Any]:
+        try:
+            self._parse_config_document(rel, source, document_kind)
+            return {"ok": True, "file": rel, "format": document_kind, "message": "Config parser check passed."}
+        except PatchEngineError as exc:
+            return {"ok": False, "file": rel, "format": document_kind, "message": str(exc)}
+
+    def _get_config_value(self, document: Any, path: List[Any], rel: str) -> Any:
+        current = document
+        for token in path:
+            current = self._config_child(current, token, rel)
+        return current
+
+    def _config_child(self, current: Any, token: Any, rel: str) -> Any:
+        if isinstance(current, dict):
+            if not isinstance(token, str):
+                raise PatchEngineError(
+                    f"Config path expected object key in {rel} at token {token!r}; use string keys for objects."
+                )
+            if token not in current:
+                raise PatchEngineError(f"Config path not found in {rel}: {token}")
+            return current[token]
+        if isinstance(current, list):
+            if not isinstance(token, int) or isinstance(token, bool):
+                raise PatchEngineError(f"Config path expected list index in {rel} at token {token!r}.")
+            if token < 0 or token >= len(current):
+                raise PatchEngineError(f"Config list index out of range in {rel}: {token}")
+            return current[token]
+        raise PatchEngineError(
+            f"Config path cannot descend into {type(current).__name__} in {rel} at token {token!r}."
+        )
+
+    def _set_config_value(
+        self,
+        document: Any,
+        path: List[Any],
+        value: Any,
+        create_missing: bool,
+        rel: str,
+    ) -> Any:
+        if not path:
+            return value
+        parent, token = self._resolve_config_parent(document, path, create_missing, rel)
+        if isinstance(parent, dict):
+            if not isinstance(token, str):
+                raise PatchEngineError(f"Config set expected object key in {rel}: {token!r}")
+            if token not in parent and not create_missing:
+                raise PatchEngineError(f"Config path not found in {rel}: {token}")
+            parent[token] = value
+            return document
+        if isinstance(parent, list):
+            if not isinstance(token, int) or isinstance(token, bool):
+                raise PatchEngineError(f"Config set expected list index in {rel}: {token!r}")
+            if 0 <= token < len(parent):
+                parent[token] = value
+                return document
+            if create_missing and token == len(parent):
+                parent.append(value)
+                return document
+            raise PatchEngineError(f"Config list index out of range in {rel}: {token}")
+        raise PatchEngineError(f"Config set parent is not an object or list in {rel}.")
+
+    def _delete_config_value(self, document: Any, path: List[Any], rel: str) -> None:
+        if not path:
+            raise PatchEngineError(f"Config delete requires a non-root path in {rel}.")
+        parent, token = self._resolve_config_parent(document, path, False, rel)
+        if isinstance(parent, dict):
+            if not isinstance(token, str):
+                raise PatchEngineError(f"Config delete expected object key in {rel}: {token!r}")
+            if token not in parent:
+                raise PatchEngineError(f"Config path not found in {rel}: {token}")
+            del parent[token]
+            return
+        if isinstance(parent, list):
+            if not isinstance(token, int) or isinstance(token, bool):
+                raise PatchEngineError(f"Config delete expected list index in {rel}: {token!r}")
+            if token < 0 or token >= len(parent):
+                raise PatchEngineError(f"Config list index out of range in {rel}: {token}")
+            parent.pop(token)
+            return
+        raise PatchEngineError(f"Config delete parent is not an object or list in {rel}.")
+
+    def _resolve_config_parent(
+        self,
+        document: Any,
+        path: List[Any],
+        create_missing: bool,
+        rel: str,
+    ) -> Tuple[Any, Any]:
+        if not path:
+            raise PatchEngineError(f"Config path cannot resolve a parent for document root in {rel}.")
+        current = document
+        for position, token in enumerate(path[:-1]):
+            next_token = path[position + 1]
+            if isinstance(current, dict):
+                if not isinstance(token, str):
+                    raise PatchEngineError(f"Config path expected object key in {rel}: {token!r}")
+                if token not in current:
+                    if not create_missing:
+                        raise PatchEngineError(f"Config path not found in {rel}: {token}")
+                    current[token] = [] if isinstance(next_token, int) and not isinstance(next_token, bool) else {}
+                current = current[token]
+                continue
+            if isinstance(current, list):
+                if not isinstance(token, int) or isinstance(token, bool):
+                    raise PatchEngineError(f"Config path expected list index in {rel}: {token!r}")
+                if token < 0 or token >= len(current):
+                    raise PatchEngineError(f"Config list index out of range in {rel}: {token}")
+                current = current[token]
+                continue
+            raise PatchEngineError(
+                f"Config path cannot descend into {type(current).__name__} in {rel} at {self._format_config_path(path[:position + 1])}."
+            )
+        return current, path[-1]
+
+    def _format_config_path(self, path: List[Any]) -> str:
+        if not path:
+            return "$"
+        parts = ["$"]
+        for token in path:
+            if isinstance(token, int) and not isinstance(token, bool):
+                parts.append(f"[{token}]")
+            else:
+                parts.append(f".{token}")
+        return "".join(parts)
+
     def _prepare_replacement(self, replacement: str, target_indent: str, line_ending: str) -> str:
         text = replacement.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
         lines = text.split("\n")
@@ -500,7 +923,7 @@ class PatchMaterializer:
         try:
             return raw.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise PatchEngineError(f"Function patch target is not UTF-8 text: {path}") from exc
+            raise PatchEngineError(f"Patch Engine target is not UTF-8 text: {path}") from exc
 
     def _diff_lines(self, text: str) -> List[str]:
         return [line + "\n" for line in text.splitlines()]
@@ -571,6 +994,8 @@ class PatchEngineRouter:
             return self.materializer.materialize_function_patch(payload, allowed_paths=allowed_paths)
         if schema == STRUCTURED_EDIT_SCHEMA:
             return self.materializer.materialize_structured_edit_patch(payload, allowed_paths=allowed_paths)
+        if schema == CONFIG_EDIT_SCHEMA:
+            return self.materializer.materialize_config_edit_patch(payload, allowed_paths=allowed_paths)
         return MaterializedPatch(
             False,
             f"Unsupported structured patch schema: {schema or '(missing)'}",
