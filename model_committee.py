@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 try:
     from .phoenix_routing import explain_model_selection, format_routing_markdown
@@ -643,6 +643,7 @@ class CommitteeRunner:
         out_dir: Optional[Path] = None,
         dry_run: bool = False,
         max_workers: Optional[int] = None,
+        progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Dict[str, Any]:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
@@ -658,6 +659,12 @@ class CommitteeRunner:
         out_dir = Path(out_dir)
         raw_dir = out_dir / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
+        self._emit_progress(
+            progress_callback,
+            stage="prepare",
+            status="running",
+            message="Collecting context and routing models.",
+        )
 
         input_files = list(files or [])
         expanded_files, context_notes = collect_context_paths(
@@ -670,7 +677,27 @@ class CommitteeRunner:
         context = self._build_context(text_files, context_notes, media_attachments)
         routing_explanations = explain_model_selection(self.config, aliases, task, mode, attachments)
         routing_markdown = format_routing_markdown(routing_explanations)
+        self._emit_progress(
+            progress_callback,
+            stage="prepare",
+            status="ok",
+            message=f"Prepared {len(attachments)} attachment(s).",
+        )
+        self._emit_progress(
+            progress_callback,
+            stage="planner",
+            status="running",
+            message="Running planner stage." if not dry_run else "Generating planner prompt.",
+        )
         planner_result = self._run_planner(task, mode, aliases, context, dry_run, media_attachments, routing_markdown)
+        self._emit_progress(
+            progress_callback,
+            stage="planner",
+            status="ok" if planner_result else "skipped",
+            alias=planner_result.alias if planner_result else "",
+            role=planner_result.role_id if planner_result else "",
+            message="Planner ready." if planner_result else "No planner role selected.",
+        )
         invocations = self._build_invocations(
             task,
             mode,
@@ -686,31 +713,90 @@ class CommitteeRunner:
         if planner_result:
             results.append(planner_result)
         worker_count = max_workers or int(self.settings.get("max_workers") or 4)
+        total_invocations = len(invocations)
+        self._emit_progress(
+            progress_callback,
+            stage="model_calls",
+            status="running",
+            completed=0,
+            total=total_invocations,
+            message="Generating dry-run prompts." if dry_run else "Calling committee models.",
+        )
         if dry_run:
-            results.extend(invocations)
+            for index, item in enumerate(invocations, start=1):
+                results.append(item)
+                self._emit_progress(
+                    progress_callback,
+                    stage="model_calls",
+                    status="ok",
+                    alias=item.alias,
+                    role=item.role_id,
+                    completed=index,
+                    total=total_invocations,
+                    message="Prompt generated.",
+                )
         elif max(1, worker_count) == 1:
             blocked_providers: Dict[str, str] = {}
-            for item in invocations:
+            for index, item in enumerate(invocations, start=1):
                 if item.provider in blocked_providers:
                     item.ok = False
                     item.error = f"Skipped after previous provider authentication failure: {blocked_providers[item.provider]}"
                     item.output = ""
                     results.append(item)
+                    self._emit_progress(
+                        progress_callback,
+                        stage="model_calls",
+                        status="error",
+                        alias=item.alias,
+                        role=item.role_id,
+                        completed=index,
+                        total=total_invocations,
+                        message=item.error,
+                    )
                     continue
                 result = self._execute_invocation(item)
                 results.append(result)
+                self._emit_progress(
+                    progress_callback,
+                    stage="model_calls",
+                    status="ok" if result.ok else "error",
+                    alias=result.alias,
+                    role=result.role_id,
+                    completed=index,
+                    total=total_invocations,
+                    message=result.error or "Model response received.",
+                )
                 if self._is_auth_failure(result.error):
                     blocked_providers[result.provider] = result.error
         else:
             with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, worker_count)) as pool:
                 future_map = {pool.submit(self._execute_invocation, item): item for item in invocations}
+                completed = 0
                 for future in concurrent.futures.as_completed(future_map):
-                    results.append(future.result())
+                    completed += 1
+                    result = future.result()
+                    results.append(result)
+                    self._emit_progress(
+                        progress_callback,
+                        stage="model_calls",
+                        status="ok" if result.ok else "error",
+                        alias=result.alias,
+                        role=result.role_id,
+                        completed=completed,
+                        total=total_invocations,
+                        message=result.error or "Model response received.",
+                    )
 
         for result in results:
             filename = f"{safe_name(result.alias)}__{safe_name(result.role_id)}.md"
             (raw_dir / filename).write_text(self._format_raw_result(result), encoding="utf-8")
 
+        self._emit_progress(
+            progress_callback,
+            stage="report",
+            status="running",
+            message="Synthesizing report.",
+        )
         report = self._synthesize_report(task, mode, context, results, dry_run, media_attachments, routing_markdown)
         report_path = out_dir / "report.md"
         report_path.write_text(report, encoding="utf-8")
@@ -732,7 +818,27 @@ class CommitteeRunner:
             "report_path": str(report_path),
         }
         (out_dir / "committee.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._emit_progress(
+            progress_callback,
+            stage="complete",
+            status="ok",
+            completed=total_invocations,
+            total=total_invocations,
+            message="Report ready.",
+        )
         return payload
+
+    def _emit_progress(
+        self,
+        callback: Optional[Callable[[Dict[str, Any]], None]],
+        **event: Any,
+    ) -> None:
+        if callback is None:
+            return
+        try:
+            callback(dict(event))
+        except Exception:
+            return
 
     def _model_config(self, alias: str) -> Dict[str, Any]:
         model_cfg = self.models.get(alias)

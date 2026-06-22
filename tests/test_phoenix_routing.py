@@ -132,6 +132,27 @@ class PhoenixRoutingTests(unittest.TestCase):
         self.assertEqual(len(committee["routing"]), 2)
         self.assertIn("matched_capabilities", committee["routing"][0])
 
+    def test_committee_dry_run_accepts_progress_callback(self):
+        events = []
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "run"
+            runner = CommitteeRunner(sample_config())
+            payload = runner.run(
+                task="请审查脚本 bug 并给出修复建议",
+                mode="debug",
+                model_aliases=["qwen_text", "deepseek_code"],
+                out_dir=out_dir,
+                dry_run=True,
+                progress_callback=events.append,
+            )
+
+        self.assertTrue(payload["dry_run"])
+        stages = [event.get("stage") for event in events]
+        self.assertIn("prepare", stages)
+        self.assertIn("planner", stages)
+        self.assertIn("model_calls", stages)
+        self.assertEqual(stages[-1], "complete")
+
     def test_recommendation_prefers_required_image_modality(self):
         recommended = recommend_model_aliases(
             sample_config(),

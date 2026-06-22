@@ -45,6 +45,8 @@ try:
     from .model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
     from .model_committee_patch_engine import PatchEngineRouter
     from .model_committee_patch_engine_evidence import PatchEngineEvidenceStore
+    from .execution_gatekeeper import run_execution_gate_file
+    from .patch_result_recorder import record_patch_result_file
     from .phoenix_autopilot import (
         PhoenixAutopilot,
         default_autopilot_config_path,
@@ -62,6 +64,16 @@ try:
         recommend_model_aliases,
     )
     from .phoenix_stage_plan import PhoenixStagePlanStore
+    from .task_handoff_manager import claim_stage_file
+    from .task_plan_generator import (
+        build_patch_lab_requirement,
+        first_executable_stage_id,
+        generate_task_plan,
+        summarize_task_plan,
+        task_plan_decision_prompts,
+    )
+    from .task_plan_schema import load_task_plan
+    from .task_plan_store import TaskPlanStore
 except ImportError:  # pragma: no cover - supports running this file directly.
     from model_committee import (
         CommitteeRunner,
@@ -79,6 +91,8 @@ except ImportError:  # pragma: no cover - supports running this file directly.
     from model_committee_patch import ControlledPatchWorkflow, PatchApplyResult
     from model_committee_patch_engine import PatchEngineRouter
     from model_committee_patch_engine_evidence import PatchEngineEvidenceStore
+    from execution_gatekeeper import run_execution_gate_file
+    from patch_result_recorder import record_patch_result_file
     from phoenix_autopilot import (
         PhoenixAutopilot,
         default_autopilot_config_path,
@@ -96,6 +110,16 @@ except ImportError:  # pragma: no cover - supports running this file directly.
         recommend_model_aliases,
     )
     from phoenix_stage_plan import PhoenixStagePlanStore
+    from task_handoff_manager import claim_stage_file
+    from task_plan_generator import (
+        build_patch_lab_requirement,
+        first_executable_stage_id,
+        generate_task_plan,
+        summarize_task_plan,
+        task_plan_decision_prompts,
+    )
+    from task_plan_schema import load_task_plan
+    from task_plan_store import TaskPlanStore
 
 
 def semantic_gate_summary_from_patch_loop(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -180,6 +204,30 @@ def semantic_gate_summary_from_patch_loop(result: Dict[str, Any]) -> Dict[str, A
     return summary
 
 
+def task_plan_patch_lab_inputs(task_plan: Dict[str, Any], stage_id: str = "") -> Dict[str, Any]:
+    assets = task_plan.get("source_assets") if isinstance(task_plan, dict) else {}
+    workflow = task_plan.get("workflow") if isinstance(task_plan, dict) else []
+    selected_stage_id = stage_id or first_executable_stage_id(task_plan)
+    selected_stage: Dict[str, Any] = {}
+    if isinstance(workflow, list):
+        for stage in workflow:
+            if isinstance(stage, dict) and str(stage.get("stage_id") or "") == selected_stage_id:
+                selected_stage = dict(stage)
+                break
+    target_files = assets.get("target_files") if isinstance(assets, dict) else []
+    if not isinstance(target_files, list):
+        target_files = []
+    return {
+        "allowed_root": str(assets.get("project_root") or Path.cwd()) if isinstance(assets, dict) else str(Path.cwd()),
+        "target_files": [str(item) for item in target_files if str(item).strip()],
+        "stage_id": selected_stage_id,
+        "owner_role": str(selected_stage.get("owner_role") or ""),
+        "requirement": build_patch_lab_requirement(task_plan, stage_id=selected_stage_id),
+        "status": str(task_plan.get("status") or ""),
+        "confirmed": str(task_plan.get("status") or "") == "ready_for_execution" and bool(task_plan.get("locked")),
+    }
+
+
 def format_semantic_gate_summary(summary: Dict[str, Any]) -> str:
     models = ", ".join(summary.get("models") or []) or "none"
     evidence = summary.get("evidence_files") or []
@@ -208,6 +256,19 @@ def format_semantic_gate_summary(summary: Dict[str, Any]) -> str:
     return "\n".join(lines).rstrip()
 
 
+def patch_repair_current_diff_enabled(diff_ready: bool, diff_checked: bool, busy: bool) -> bool:
+    return bool(diff_ready and not diff_checked and not busy)
+
+
+def patch_diff_check_failure_guidance(action_label: str = "Repair Current Diff") -> str:
+    return (
+        "\n\nNext action:\n"
+        f"- Click `{action_label}` to ask the patch models for a minimal diff-format repair.\n"
+        "- Or edit the diff manually, then click `Check Current Diff` again.\n"
+        "- Do not approve or apply until Check passes."
+    )
+
+
 class CommitteeApp(_DND_ROOT):
     def __init__(self) -> None:
         super().__init__()
@@ -228,6 +289,12 @@ class CommitteeApp(_DND_ROOT):
         self.latest_report_path: Optional[Path] = None
         self.chat_attachments: List[str] = []
         self.patch_plan_attachments: List[str] = []
+        self.chat_last_models: List[str] = []
+        self.current_task_plan: Dict[str, Any] = {}
+        self.current_task_plan_path = ""
+        self.current_task_plan_details_visible = False
+        self.patch_task_plan_path = ""
+        self.patch_task_plan_stage_id = ""
         self.chat_session_id = _dt.datetime.now().strftime("chat_%Y%m%d_%H%M%S")
         self.chat_session_path: Optional[Path] = None
         self.last_health_results: List[Dict[str, Any]] = []
@@ -247,6 +314,7 @@ class CommitteeApp(_DND_ROOT):
         self.patch_last_plan_report_path = ""
         self.patch_review_running = False
         self.patch_diff_check_ok = False
+        self.patch_last_diff_check_result: Dict[str, Any] = {}
         self.patch_auto_repair_attempts = 0
         self.patch_requirement_placeholder = "补充说明：写清楚本次要执行计划中的哪一部分、必须保护的行为、验证要求。大幅调整请重新上传改造计划。"
 
@@ -922,6 +990,26 @@ class CommitteeApp(_DND_ROOT):
         self._style_text(self.chat_routing_preview_text)
         self._replace_text(self.chat_routing_preview_text, "Select or recommend models to see why they fit this task.")
 
+        ttk.Label(right, text="Task Plan", style="CardTitle.TLabel").pack(anchor=tk.W, pady=(2, 2))
+        self.chat_task_plan_status_var = tk.StringVar(value="No task plan yet.")
+        ttk.Label(right, textvariable=self.chat_task_plan_status_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W)
+        self.chat_task_plan_summary_text = tk.Text(right, width=34, height=8, wrap=tk.WORD)
+        self.chat_task_plan_summary_text.pack(fill=tk.X, pady=(6, 6))
+        self._style_text(self.chat_task_plan_summary_text)
+        self._replace_text(self.chat_task_plan_summary_text, "Run a real committee analysis to generate task_plan.json.")
+        self.chat_task_plan_decision_frame = ttk.Frame(right, style="Panel.TFrame")
+        self.chat_task_plan_decision_frame.pack(fill=tk.X, pady=(0, 6))
+        task_plan_buttons = ttk.Frame(right, style="Panel.TFrame")
+        task_plan_buttons.pack(fill=tk.X, pady=(0, 10))
+        self.chat_task_plan_send_button = ttk.Button(
+            task_plan_buttons,
+            text="Confirm & Send To Patch Lab",
+            command=self._advance_chat_task_plan_to_patch_lab,
+        )
+        self.chat_task_plan_send_button.pack(fill=tk.X, expand=True)
+        self.chat_task_plan_details_button = ttk.Button(right, text="Show Details", command=self._toggle_chat_task_plan_details)
+        self.chat_task_plan_details_button.pack(fill=tk.X, pady=(0, 12))
+
         self.chat_attachment_side_title_var = tk.StringVar(value="Attachments (0)")
         ttk.Label(right, textvariable=self.chat_attachment_side_title_var).pack(anchor=tk.W)
         self.chat_attachment_list = tk.Listbox(right, width=34, height=6, exportselection=False)
@@ -1084,8 +1172,35 @@ class CommitteeApp(_DND_ROOT):
 
         left = ttk.Frame(shell, padding=16, style="Panel.TFrame")
         left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        right = ttk.Frame(shell, padding=16, style="Panel.TFrame")
-        right.pack(side=tk.LEFT, fill=tk.Y, padx=(14, 0))
+        right_shell = ttk.Frame(shell, style="Panel.TFrame")
+        right_shell.pack(side=tk.LEFT, fill=tk.Y, padx=(14, 0))
+        self.patch_controls_canvas = tk.Canvas(
+            right_shell,
+            width=340,
+            bg=self.colors["panel"],
+            bd=0,
+            highlightthickness=0,
+            yscrollincrement=24,
+        )
+        self.patch_controls_scrollbar = ttk.Scrollbar(
+            right_shell,
+            orient=tk.VERTICAL,
+            command=self.patch_controls_canvas.yview,
+        )
+        self.patch_controls_canvas.configure(yscrollcommand=self.patch_controls_scrollbar.set)
+        self.patch_controls_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.patch_controls_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        right = ttk.Frame(self.patch_controls_canvas, padding=16, style="Panel.TFrame")
+        self.patch_controls_window = self.patch_controls_canvas.create_window((0, 0), window=right, anchor=tk.NW)
+        right.bind(
+            "<Configure>",
+            lambda _event: self.patch_controls_canvas.configure(scrollregion=self.patch_controls_canvas.bbox("all")),
+        )
+        self.patch_controls_canvas.bind(
+            "<Configure>",
+            lambda event: self.patch_controls_canvas.itemconfigure(self.patch_controls_window, width=event.width),
+        )
+        self._bind_canvas_mousewheel(self.patch_controls_canvas)
 
         ttk.Label(left, text="Script Rewrite", style="Section.TLabel").pack(anchor=tk.W)
         ttk.Label(left, text="Build -> Review -> Apply with automatic verification. Advanced queue and repair tools are folded on the right.", style="Muted.TLabel").pack(anchor=tk.W, pady=(2, 10))
@@ -1151,6 +1266,19 @@ class CommitteeApp(_DND_ROOT):
         self.patch_session_id = ""
 
         ttk.Label(right, textvariable=self.patch_session_id_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(4, 0))
+        self.patch_task_plan_status_var = tk.StringVar(value="Task Plan: none")
+        ttk.Label(right, textvariable=self.patch_task_plan_status_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(4, 0))
+
+        progress_box = ttk.Frame(right, padding=(0, 10, 0, 8), style="Panel.TFrame")
+        progress_box.pack(fill=tk.X)
+        self.patch_run_status_var = tk.StringVar(value="Idle")
+        self.patch_run_detail_var = tk.StringVar(value="No Patch Lab run is active.")
+        ttk.Label(progress_box, textvariable=self.patch_run_status_var, style="CardTitle.TLabel").pack(anchor=tk.W)
+        self.patch_run_progress = ttk.Progressbar(progress_box, mode="determinate", maximum=100)
+        self.patch_run_progress.pack(fill=tk.X, pady=(6, 4))
+        ttk.Label(progress_box, textvariable=self.patch_run_detail_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W)
+        self.patch_run_route_var = tk.StringVar(value="○ Inputs  ○ Gate  ○ Models  ○ Materialize  ○ Review  ○ Apply  ○ Verify")
+        ttk.Label(progress_box, textvariable=self.patch_run_route_var, style="Muted.TLabel", wraplength=300).pack(anchor=tk.W, pady=(4, 0))
 
         ttk.Label(right, text="Patch models").pack(anchor=tk.W, pady=(12, 2))
         self.patch_models_list = tk.Listbox(right, width=34, height=6, selectmode=tk.MULTIPLE, exportselection=False)
@@ -1169,6 +1297,8 @@ class CommitteeApp(_DND_ROOT):
         self.patch_apply_button = ttk.Button(right, text="Apply", command=self._patch_apply_and_auto_verify)
         self.patch_apply_button.pack(fill=tk.X, pady=(8, 0))
         ttk.Button(right, text="Rollback", command=self._patch_rollback).pack(fill=tk.X, pady=(8, 0))
+        self.patch_repair_button = ttk.Button(right, text="Repair Current Diff", command=self._patch_repair_current_diff)
+        self.patch_repair_button.pack(fill=tk.X, pady=(8, 0))
 
         self.patch_advanced_visible = tk.BooleanVar(value=False)
         self.patch_advanced_toggle_var = tk.StringVar(value="Show Work Orders / Repair")
@@ -3859,8 +3989,17 @@ class CommitteeApp(_DND_ROOT):
             return False
         return bool(self.patch_diff_text.get("1.0", tk.END).strip())
 
+    def _remember_patch_diff_check(self, result: Any) -> None:
+        if hasattr(result, "to_dict"):
+            self.patch_last_diff_check_result = result.to_dict()
+        elif isinstance(result, dict):
+            self.patch_last_diff_check_result = dict(result)
+        else:
+            self.patch_last_diff_check_result = {}
+
     def _on_patch_diff_changed(self, _event: Optional[tk.Event] = None) -> None:
         self.patch_diff_check_ok = False
+        self.patch_last_diff_check_result = {}
         if hasattr(self, "patch_approved_var") and self.patch_approved_var.get():
             self.patch_approved_var.set(False)
         self._update_patch_apply_state()
@@ -3870,6 +4009,108 @@ class CommitteeApp(_DND_ROOT):
         if hasattr(self, "patch_review_button"):
             self.patch_review_button.configure(state=tk.DISABLED if busy else tk.NORMAL)
         self._update_patch_apply_state()
+
+    def _patch_run_route(self, active_stage: str, failed: bool = False) -> str:
+        stages = [
+            ("inputs", "Inputs"),
+            ("gate", "Gate"),
+            ("models", "Models"),
+            ("materialize", "Materialize"),
+            ("review", "Review"),
+            ("apply", "Apply"),
+            ("verify", "Verify"),
+        ]
+        order = [stage for stage, _label in stages]
+        active_index = order.index(active_stage) if active_stage in order else -1
+        parts: List[str] = []
+        for idx, (stage, label) in enumerate(stages):
+            if failed and idx == active_index:
+                marker = "!"
+            elif stage == active_stage:
+                marker = "●"
+            elif active_index >= 0 and idx < active_index:
+                marker = "✓"
+            else:
+                marker = "○"
+            parts.append(f"{marker} {label}")
+        return "  ".join(parts)
+
+    def _reset_patch_run_progress(self, detail: str = "") -> None:
+        if hasattr(self, "patch_run_progress"):
+            self.patch_run_progress.configure(mode="determinate", maximum=100)
+            self.patch_run_progress["value"] = 3
+        if hasattr(self, "patch_run_status_var"):
+            self.patch_run_status_var.set("Running")
+        if hasattr(self, "patch_run_detail_var"):
+            self.patch_run_detail_var.set(detail or "Patch Lab run started.")
+        if hasattr(self, "patch_run_route_var"):
+            self.patch_run_route_var.set(self._patch_run_route("inputs"))
+
+    def _update_patch_run_progress(self, event: Dict[str, Any]) -> None:
+        stage = str(event.get("stage") or "inputs")
+        status = str(event.get("status") or "running")
+        failed = status in {"blocked", "error", "failed"}
+        message = str(event.get("message") or "")
+        completed = int(event.get("completed") or 0)
+        total = int(event.get("total") or 0)
+
+        value = 5
+        if stage == "inputs":
+            value = 12 if not failed else 100
+        elif stage == "gate":
+            value = 25 if status == "running" else (35 if not failed else 100)
+        elif stage == "models":
+            value = 40 + int(35 * max(0, min(completed, total)) / total) if total else 45
+        elif stage == "materialize":
+            value = 82 if status == "running" else (88 if not failed else 100)
+        elif stage == "review":
+            value = 92 if status == "running" else (95 if not failed else 100)
+        elif stage == "apply":
+            value = 96 if status == "running" else (98 if not failed else 100)
+        elif stage == "verify":
+            value = 99 if status == "running" else 100
+        elif stage == "complete":
+            value = 100
+
+        if hasattr(self, "patch_run_progress"):
+            self.patch_run_progress["value"] = value
+        if hasattr(self, "patch_run_route_var"):
+            route_stage = "verify" if stage == "complete" else stage
+            self.patch_run_route_var.set(self._patch_run_route(route_stage, failed=failed))
+        if hasattr(self, "patch_run_status_var"):
+            if stage == "complete":
+                self.patch_run_status_var.set("Complete")
+            elif failed:
+                self.patch_run_status_var.set("Needs attention")
+            else:
+                self.patch_run_status_var.set("Running")
+        if hasattr(self, "patch_run_detail_var"):
+            count = f" ({completed}/{total})" if total else ""
+            detail = f"{stage}{count}"
+            if message:
+                detail += f" - {message}"
+            self.patch_run_detail_var.set(detail)
+
+    def _patch_progress_callback(self, event: Dict[str, Any]) -> None:
+        def apply(payload: Dict[str, Any]) -> None:
+            stage = str(payload.get("stage") or "")
+            mapped = "models"
+            if stage == "complete":
+                mapped = "materialize"
+            message = str(payload.get("message") or "")
+            if stage and stage != mapped:
+                message = f"{stage}: {message}" if message else stage
+            self._update_patch_run_progress(
+                {
+                    "stage": mapped,
+                    "status": payload.get("status") or "running",
+                    "completed": payload.get("completed") or 0,
+                    "total": payload.get("total") or 0,
+                    "message": message,
+                }
+            )
+
+        self.after(0, lambda payload=dict(event): apply(payload))
 
     def _update_patch_apply_state(self) -> None:
         if not hasattr(self, "patch_apply_button") or not hasattr(self, "patch_approved_var"):
@@ -3888,6 +4129,9 @@ class CommitteeApp(_DND_ROOT):
                 self.patch_approve_checkbutton.configure(state=tk.NORMAL)
         ready = diff_ready and diff_checked and bool(self.patch_approved_var.get()) and not busy
         self.patch_apply_button.configure(state=tk.NORMAL if ready else tk.DISABLED)
+        if hasattr(self, "patch_repair_button"):
+            repair_ready = patch_repair_current_diff_enabled(diff_ready, diff_checked, busy)
+            self.patch_repair_button.configure(state=tk.NORMAL if repair_ready else tk.DISABLED)
 
     def _refresh_patch_plan_attachments(self) -> None:
         if not hasattr(self, "patch_plan_attachment_list"):
@@ -3933,6 +4177,9 @@ class CommitteeApp(_DND_ROOT):
         self.patch_plan_attachments.clear()
         self._refresh_patch_plan_attachments()
         self._patch_clear_generated_plan()
+        self.patch_task_plan_path = ""
+        self.patch_task_plan_stage_id = ""
+        self._refresh_patch_task_plan_status()
         self._patch_set_status("Cleared plan/evidence attachments.")
 
     def _enable_patch_plan_drag_drop(self, *widgets: tk.Widget) -> None:
@@ -4022,6 +4269,9 @@ class CommitteeApp(_DND_ROOT):
     def _patch_clear_work_order_context(self) -> None:
         self.patch_active_work_order = {}
         self.patch_active_work_order_inputs = {}
+        self.patch_task_plan_path = ""
+        self.patch_task_plan_stage_id = ""
+        self._refresh_patch_task_plan_status()
         self._patch_clear_generated_plan()
 
     def _patch_apply_work_order_inputs(self, work_order: Dict[str, Any]) -> Dict[str, Any]:
@@ -4031,8 +4281,12 @@ class CommitteeApp(_DND_ROOT):
         self._replace_text(self.patch_requirement_text, str(inputs["requirement"]))
         self._replace_text(self.patch_diff_text, "")
         self.patch_diff_check_ok = False
+        self.patch_last_diff_check_result = {}
         self.patch_plan_attachments.clear()
         self._refresh_patch_plan_attachments()
+        self.patch_task_plan_path = ""
+        self.patch_task_plan_stage_id = ""
+        self._refresh_patch_task_plan_status()
         self.patch_approved_var.set(False)
         self.patch_backup_dir_var.set("")
         self.patch_last_touched_files = []
@@ -4107,6 +4361,115 @@ class CommitteeApp(_DND_ROOT):
 
     def _patch_allowed_target_list(self) -> List[str]:
         return list(getattr(self, "patch_allowed_relative_paths", []) or [])
+
+    def _refresh_patch_task_plan_status(self) -> None:
+        if not hasattr(self, "patch_task_plan_status_var"):
+            return
+        path = str(getattr(self, "patch_task_plan_path", "") or "")
+        stage_id = str(getattr(self, "patch_task_plan_stage_id", "") or "")
+        if not path:
+            self.patch_task_plan_status_var.set("Task Plan: none")
+            return
+        self.patch_task_plan_status_var.set(f"Task Plan: {Path(path).name} / {stage_id or 'no stage'}")
+
+    def _patch_provider_health_for_models(self, models: Iterable[str]) -> Optional[Dict[str, Dict[str, Any]]]:
+        health_results = list(getattr(self, "last_health_results", []) or [])
+        if not health_results:
+            return None
+        model_config = self.config_data.get("models", {}) if isinstance(self.config_data, dict) else {}
+        selected_providers = {
+            str(model_config.get(alias, {}).get("provider") or "")
+            for alias in models
+            if isinstance(model_config.get(alias), dict)
+        }
+        selected_providers = {item for item in selected_providers if item}
+        provider_health: Dict[str, Dict[str, Any]] = {}
+        for item in health_results:
+            if not isinstance(item, dict):
+                continue
+            provider = str(item.get("provider") or "")
+            if provider and provider in selected_providers:
+                provider_health[provider] = {"ok": bool(item.get("ok")), "required": True}
+        return provider_health or None
+
+    def _prepare_task_plan_patch_stage(self, models: List[str]) -> bool:
+        path = str(getattr(self, "patch_task_plan_path", "") or "")
+        if not path:
+            return True
+        self._update_patch_run_progress({"stage": "gate", "status": "running", "message": "Checking task plan and repository state."})
+        try:
+            plan = load_task_plan(path)
+        except Exception as exc:
+            self._patch_set_status(f"# Task Plan Gate Blocked\n\nCould not load task plan: {exc}")
+            self._update_patch_run_progress({"stage": "gate", "status": "blocked", "message": f"Could not load task plan: {exc}"})
+            return False
+        stage_id = str(getattr(self, "patch_task_plan_stage_id", "") or "") or first_executable_stage_id(plan)
+        self.patch_task_plan_stage_id = stage_id
+        gate = run_execution_gate_file(
+            path,
+            stage_id=stage_id,
+            provider_health=self._patch_provider_health_for_models(models),
+            require_clean_repo=True,
+            require_tracked_targets=True,
+        )
+        if not gate.ok:
+            lines = ["# Task Plan Gate Blocked", "", f"Stage: {stage_id or '(none)'}", "", "Blockers:"]
+            lines.extend(f"- {item}" for item in gate.blockers or ["Unknown blocker."])
+            if gate.warnings:
+                lines.extend(["", "Warnings:"])
+                lines.extend(f"- {item}" for item in gate.warnings)
+            if gate.decision_prompts:
+                lines.extend(["", "Required decisions:"])
+                for prompt in gate.decision_prompts:
+                    data = prompt.to_dict()
+                    labels = ", ".join(str(item.get("label") or item.get("option")) for item in data.get("options", []))
+                    lines.append(f"- {data.get('prompt_id')}: {data.get('summary')} ({labels})")
+            self._patch_set_status("\n".join(lines))
+            self._refresh_patch_task_plan_status()
+            self._update_patch_run_progress({"stage": "gate", "status": "blocked", "message": "; ".join(gate.blockers[:2])})
+            return False
+        claim = claim_stage_file(
+            path,
+            stage_id=stage_id,
+            role="patch_lab",
+            model_alias=", ".join(models),
+            notes="Patch Lab claimed the confirmed task plan stage.",
+            write=True,
+        )
+        if not claim.ok:
+            self._patch_set_status("# Task Plan Claim Blocked\n\n" + claim.message)
+            self._update_patch_run_progress({"stage": "gate", "status": "blocked", "message": claim.message})
+            return False
+        saved = self._task_plan_store().save_plan(claim.task_plan)
+        if saved.ok:
+            self.patch_task_plan_path = saved.task_plan_path
+            self.current_task_plan_path = saved.task_plan_path
+            self.current_task_plan = dict(saved.task_plan)
+            self._refresh_chat_task_plan_panel()
+        self._refresh_patch_task_plan_status()
+        self._update_patch_run_progress({"stage": "gate", "status": "ok", "message": "Execution gate passed and stage claimed."})
+        return True
+
+    def _record_task_plan_patch_result(self, patch_result: Dict[str, Any]) -> None:
+        path = str(getattr(self, "patch_task_plan_path", "") or "")
+        if not path:
+            return
+        result = record_patch_result_file(
+            path,
+            patch_result,
+            stage_id=str(getattr(self, "patch_task_plan_stage_id", "") or ""),
+            role="patch_lab",
+            write=True,
+        )
+        if result.task_plan:
+            saved = self._task_plan_store().save_plan(result.task_plan)
+            if saved.ok:
+                self.patch_task_plan_path = saved.task_plan_path
+                self.current_task_plan_path = saved.task_plan_path
+                self.current_task_plan = dict(saved.task_plan)
+                self._refresh_chat_task_plan_panel()
+        self._refresh_patch_task_plan_status()
+        self._log(f"Task plan patch result recorded: {result.status} - {result.reason}")
 
     def _patch_allowed_target_set(self) -> set[str]:
         return set(self._patch_allowed_target_list())
@@ -4275,13 +4638,19 @@ class CommitteeApp(_DND_ROOT):
         except Exception as exc:
             messagebox.showerror("Patch manifest failed", str(exc))
             return
-        if manifest.get("check", {}).get("ok"):
+        check = manifest.get("check", {}) if isinstance(manifest.get("check"), dict) else {}
+        self.patch_diff_check_ok = bool(check.get("ok"))
+        self._remember_patch_diff_check(check)
+        if check.get("ok"):
             self.patch_last_touched_files = list(manifest.get("touched_files") or [])
         else:
             self.patch_approved_var.set(False)
             self.patch_last_touched_files = []
         self._update_patch_apply_state()
-        self._patch_set_status(self._patch_manifest_status(manifest) + "\n\n---\n" + self._patch_pipeline_status(pipeline))
+        status = self._patch_manifest_status(manifest) + "\n\n---\n" + self._patch_pipeline_status(pipeline)
+        if not check.get("ok"):
+            status += patch_diff_check_failure_guidance()
+        self._patch_set_status(status)
 
     def _patch_enforce_allowed_targets(self, result: PatchApplyResult) -> PatchApplyResult:
         allowed = self._patch_allowed_target_set()
@@ -4322,6 +4691,21 @@ class CommitteeApp(_DND_ROOT):
         for idx in range(self.patch_models_list.size()):
             if self.patch_models_list.get(idx) in defaults:
                 self.patch_models_list.selection_set(idx)
+
+    def _select_patch_models_by_aliases(self, aliases: Iterable[str]) -> None:
+        if not hasattr(self, "patch_models_list"):
+            return
+        requested = {str(alias) for alias in aliases if str(alias).strip()}
+        if not requested:
+            return
+        matched = False
+        self.patch_models_list.selection_clear(0, tk.END)
+        for idx in range(self.patch_models_list.size()):
+            if self.patch_models_list.get(idx) in requested:
+                self.patch_models_list.selection_set(idx)
+                matched = True
+        if not matched:
+            self._select_default_patch_models()
 
     def _selected_patch_model_aliases(self) -> List[str]:
         if not hasattr(self, "patch_models_list"):
@@ -4436,6 +4820,7 @@ class CommitteeApp(_DND_ROOT):
         self.patch_auto_repair_attempts = 0
         self._replace_text(self.patch_diff_text, "")
         self.patch_diff_check_ok = False
+        self.patch_last_diff_check_result = {}
         self._set_patch_review_busy(True)
         selected_models = "\n".join(f"- {alias}" for alias in models)
         task = (
@@ -4501,6 +4886,7 @@ class CommitteeApp(_DND_ROOT):
         self._patch_generate_proposal(auto_review=True)
 
     def _patch_generate_proposal(self, auto_review: bool = False) -> None:
+        self._reset_patch_run_progress("Checking Patch Lab inputs.")
         requirement = self._patch_requirement_value()
         files = self._patch_target_files()
         errors: List[str] = []
@@ -4538,6 +4924,11 @@ class CommitteeApp(_DND_ROOT):
         )
         if errors:
             self._patch_set_status(input_report)
+            self._update_patch_run_progress({"stage": "inputs", "status": "blocked", "message": "; ".join(errors[:2])})
+            self._update_patch_apply_state()
+            return
+        self._update_patch_run_progress({"stage": "inputs", "status": "ok", "message": "Inputs ready."})
+        if not self._prepare_task_plan_patch_stage(models):
             self._update_patch_apply_state()
             return
         self.patch_approved_var.set(False)
@@ -4550,6 +4941,7 @@ class CommitteeApp(_DND_ROOT):
         self.patch_allowed_relative_paths = list(relative_files)
         self.patch_auto_repair_attempts = 0
         self._replace_text(self.patch_diff_text, "")
+        self.patch_last_diff_check_result = {}
         self._set_patch_review_busy(True)
         active_work_order = dict(getattr(self, "patch_active_work_order", {}) or {})
         metadata: Dict[str, Any] = {"models": models, "source": "work_order" if active_work_order else "proposal"}
@@ -4740,7 +5132,14 @@ class CommitteeApp(_DND_ROOT):
 
         def work() -> Dict[str, str]:
             runner = CommitteeRunner(self._patch_runner_config(models), self.config_path)
-            payload = runner.run(task=task, mode="debug", model_aliases=models, files=context_files + plan_context_files, dry_run=False)
+            payload = runner.run(
+                task=task,
+                mode="debug",
+                model_aliases=models,
+                files=context_files + plan_context_files,
+                dry_run=False,
+                progress_callback=self._patch_progress_callback,
+            )
             report_path = Path(payload["report_path"])
             report = report_path.read_text(encoding="utf-8", errors="replace")
             return {
@@ -4752,9 +5151,15 @@ class CommitteeApp(_DND_ROOT):
 
         self.patch_auto_review_after_build = bool(auto_review)
         self._patch_set_status(input_report + f"\n\nGenerating patch payload with models: {', '.join(models)}")
+        self._update_patch_run_progress({"stage": "models", "status": "running", "message": f"Calling patch models: {', '.join(models)}"})
         self._run_background("Patch proposal", work, target_text=self.patch_status_text, on_finish=self._after_patch_proposal)
 
     def _after_patch_proposal(self, result: Any) -> None:
+        if isinstance(result, str) and result.startswith("ERROR:"):
+            self._update_patch_run_progress({"stage": "models", "status": "error", "message": result[:240]})
+            self._set_patch_review_busy(False)
+            return
+        self._update_patch_run_progress({"stage": "materialize", "status": "running", "message": "Materializing structured payload or diff."})
         result_text = self._format_background_result(result)
         diff_text = ""
         check_result = None
@@ -4813,15 +5218,21 @@ class CommitteeApp(_DND_ROOT):
         except Exception as exc:
             self._log(f"Patch Engine materialization evidence could not be written: {exc}")
         if diff_text:
+            self._update_patch_run_progress({"stage": "materialize", "status": "ok", "message": "Patch diff is ready."})
             self._replace_text(self.patch_diff_text, diff_text)
             self.patch_approved_var.set(False)
             self.patch_diff_check_ok = bool(check_result.ok)
+            self._remember_patch_diff_check(check_result)
             if check_result.ok:
                 self.patch_last_touched_files = list(check_result.touched_files or [])
                 check_note = "\n\n---\nDiff check: PASS. Review it before approval."
             else:
                 self.patch_last_touched_files = []
-                check_note = "\n\n---\nDiff check: BLOCKED.\n" + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
+                check_note = (
+                    "\n\n---\nDiff check: BLOCKED.\n"
+                    + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
+                    + patch_diff_check_failure_guidance()
+                )
             analysis_note = "\n\n---\nPatch safety analysis:\n" + json.dumps(check_result.analysis or {}, ensure_ascii=False, indent=2)
             self._patch_set_status(
                 result_text
@@ -4849,8 +5260,17 @@ class CommitteeApp(_DND_ROOT):
                     "auto_review": auto_review,
                 },
             )
+            self._record_task_plan_patch_result(
+                {
+                    "diff_found": True,
+                    "diff": diff_text,
+                    "direct_diff_fallback_used": source_kind == "direct_diff",
+                    "patch_engine": engine_summary,
+                }
+            )
             if auto_review:
                 if check_result.ok:
+                    self._update_patch_run_progress({"stage": "review", "status": "running", "message": "Starting proposal review."})
                     self._patch_set_status(
                         result_text
                         + "\n\n---\n"
@@ -4867,12 +5287,16 @@ class CommitteeApp(_DND_ROOT):
                         result_text
                         + "\n\n---\nBuild & Review Patch stopped because diff check failed.\n"
                         + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
+                        + patch_diff_check_failure_guidance()
                     )
             if not auto_review or not check_result.ok:
+                if not check_result.ok:
+                    self._update_patch_run_progress({"stage": "materialize", "status": "blocked", "message": "Diff check blocked the proposal."})
                 self._set_patch_review_busy(False)
             else:
                 self._update_patch_apply_state()
         else:
+            self._update_patch_run_progress({"stage": "materialize", "status": "blocked", "message": "No structured payload or diff was found."})
             self._replace_text(self.patch_diff_text, "")
             self.patch_diff_check_ok = False
             self.patch_last_touched_files = []
@@ -4898,6 +5322,12 @@ class CommitteeApp(_DND_ROOT):
                     "patch_engine_evidence": engine_evidence_paths,
                     "auto_review": auto_review,
                 },
+            )
+            self._record_task_plan_patch_result(
+                {
+                    "diff_found": False,
+                    "patch_engine": engine_summary,
+                }
             )
             self._set_patch_review_busy(False)
 
@@ -5001,6 +5431,7 @@ class CommitteeApp(_DND_ROOT):
         self._patch_ensure_session(selected_paths=allowed)
         result = self._patch_workflow().check_patch(diff_text, allowed_paths=allowed)
         self.patch_diff_check_ok = bool(result.ok)
+        self._remember_patch_diff_check(result)
         if result.ok:
             self.patch_last_touched_files = list(result.touched_files or [])
         else:
@@ -5018,10 +5449,59 @@ class CommitteeApp(_DND_ROOT):
             self._patch_set_status(
                 json.dumps(result.to_dict(), ensure_ascii=False, indent=2)
                 + f"\n\nPatch manifest could not be written: {exc}"
+                + (patch_diff_check_failure_guidance() if not result.ok else "")
             )
         else:
-            self._patch_set_status(self._patch_manifest_status(manifest) + "\n\n---\n" + self._patch_pipeline_status(pipeline))
+            status = self._patch_manifest_status(manifest) + "\n\n---\n" + self._patch_pipeline_status(pipeline)
+            if not result.ok:
+                status += patch_diff_check_failure_guidance()
+            self._patch_set_status(status)
         self._patch_record_event("diff_checked", result.to_dict())
+
+    def _patch_repair_current_diff(self) -> None:
+        diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
+        if not diff_text:
+            self._patch_generate_repair_diff()
+            return
+        if bool(getattr(self, "patch_review_running", False)):
+            messagebox.showinfo("Patch repair", "Wait for the current Patch Lab action to finish before requesting repair.")
+            return
+        try:
+            allowed = self._patch_prepare_allowed_targets()
+        except ValueError as exc:
+            messagebox.showerror("Missing editable scope", str(exc))
+            return
+        self._patch_ensure_session(selected_paths=allowed)
+        check_result = self._patch_workflow().check_patch(diff_text, allowed_paths=allowed)
+        self.patch_diff_check_ok = bool(check_result.ok)
+        self._remember_patch_diff_check(check_result)
+        if check_result.ok:
+            self.patch_last_touched_files = list(check_result.touched_files or [])
+            self._update_patch_apply_state()
+            self._patch_set_status(
+                "# Repair Current Diff\n\n"
+                "Current diff already passes Check Diff. Continue with Review Current Diff, then approve deliberately."
+            )
+            return
+        self.patch_approved_var.set(False)
+        self.patch_last_touched_files = []
+        self._update_patch_apply_state()
+        self._patch_record_event("diff_repair_requested", check_result.to_dict())
+        source_text = (
+            "# Repair Current Diff\n\n"
+            "Current diff check failed, so Phoenix will request a minimal diff-format repair.\n\n"
+            "Check failure:\n"
+            + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
+        )
+        if self._patch_auto_repair_diff_format(diff_text, check_result, source_text):
+            return
+        self._patch_set_status(
+            "# Repair Current Diff\n\n"
+            "Automatic repair could not start. Check that at least one patch model is selected, or edit the diff manually.\n\n"
+            "Check failure:\n"
+            + json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
+            + patch_diff_check_failure_guidance()
+        )
 
     def _patch_work_order_review_pipeline(self) -> None:
         if not getattr(self, "patch_active_work_order", None):
@@ -5043,13 +5523,14 @@ class CommitteeApp(_DND_ROOT):
         except Exception as exc:
             messagebox.showerror("Patch pipeline failed", str(exc))
             return
-        self._patch_set_status(
-            self._patch_manifest_status(manifest)
-            + "\n\n---\n"
-            + self._patch_pipeline_status(pipeline)
-            + "\n\nReview pipeline is starting..."
-        )
-        if not manifest.get("check", {}).get("ok"):
+        check_ok = bool(manifest.get("check", {}).get("ok"))
+        status = self._patch_manifest_status(manifest) + "\n\n---\n" + self._patch_pipeline_status(pipeline)
+        if check_ok:
+            status += "\n\nReview pipeline is starting..."
+        else:
+            status += patch_diff_check_failure_guidance()
+        self._patch_set_status(status)
+        if not check_ok:
             self.patch_approved_var.set(False)
             self._update_patch_apply_state()
             self._patch_record_event("work_order_pipeline_blocked", pipeline)
@@ -5061,14 +5542,17 @@ class CommitteeApp(_DND_ROOT):
         if not diff_text:
             messagebox.showerror("Missing patch", "Paste or generate a patch proposal first.")
             return
+        self._update_patch_run_progress({"stage": "review", "status": "running", "message": "Checking diff before review."})
         try:
             allowed = self._patch_prepare_allowed_targets()
         except ValueError as exc:
             messagebox.showerror("Missing editable scope", str(exc))
+            self._update_patch_run_progress({"stage": "review", "status": "blocked", "message": str(exc)})
             return
         self._patch_ensure_session(selected_paths=allowed)
         check_result = self._patch_workflow().check_patch(diff_text, allowed_paths=allowed)
         self.patch_diff_check_ok = bool(check_result.ok)
+        self._remember_patch_diff_check(check_result)
         if not check_result.ok:
             self.patch_approved_var.set(False)
             self.patch_last_touched_files = []
@@ -5080,8 +5564,13 @@ class CommitteeApp(_DND_ROOT):
                 detail += "\n\n---\n" + self._patch_pipeline_status(pipeline)
             except Exception:
                 detail = json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
-            self._patch_set_status("Review blocked because diff check failed:\n" + detail)
+            self._patch_set_status(
+                "Review blocked because diff check failed:\n"
+                + detail
+                + patch_diff_check_failure_guidance()
+            )
             self._patch_record_event("review_blocked", check_result.to_dict())
+            self._update_patch_run_progress({"stage": "review", "status": "blocked", "message": "Diff check failed before review."})
             return
         self.patch_last_touched_files = list(check_result.touched_files or [])
         analysis = check_result.analysis or {}
@@ -5121,14 +5610,16 @@ class CommitteeApp(_DND_ROOT):
             return {"text": f"Report: {report_path}\n\n{report}", "report_path": str(report_path)}
 
         self._set_patch_review_busy(True)
+        self._update_patch_run_progress({"stage": "review", "status": "running", "message": "Calling review models."})
         self._run_background("Patch review", work, target_text=self.patch_status_text, on_finish=self._after_patch_review)
 
     def _after_patch_review(self, result: Any) -> None:
+        ok = not (isinstance(result, str) and result.startswith("ERROR:"))
         self._patch_record_event(
             "review_completed",
             {
                 "report_path": result.get("report_path") if isinstance(result, dict) else "",
-                "ok": not (isinstance(result, str) and result.startswith("ERROR:")),
+                "ok": ok,
             },
         )
         manifest = getattr(self, "patch_last_manifest", None)
@@ -5138,6 +5629,13 @@ class CommitteeApp(_DND_ROOT):
             except Exception as exc:
                 self._log(f"Patch pipeline update after review failed: {exc}")
         self._set_patch_review_busy(False)
+        self._update_patch_run_progress(
+            {
+                "stage": "review",
+                "status": "ok" if ok else "error",
+                "message": "Review completed." if ok else self._format_background_result(result)[:240],
+            }
+        )
 
     def _patch_apply(self, clear_approval_on_success: bool = True) -> Optional[PatchApplyResult]:
         diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
@@ -5147,15 +5645,18 @@ class CommitteeApp(_DND_ROOT):
         if not self.patch_approved_var.get():
             messagebox.showerror("Approval required", "Check `Approve patch` before applying.")
             return None
+        self._update_patch_run_progress({"stage": "apply", "status": "running", "message": "Checking and applying approved patch."})
         workflow = self._patch_workflow()
         try:
             allowed = self._patch_prepare_allowed_targets()
         except ValueError as exc:
             messagebox.showerror("Missing editable scope", str(exc))
+            self._update_patch_run_progress({"stage": "apply", "status": "blocked", "message": str(exc)})
             return None
         self._patch_ensure_session(selected_paths=allowed)
         check_result = workflow.check_patch(diff_text, allowed_paths=allowed)
         self.patch_diff_check_ok = bool(check_result.ok)
+        self._remember_patch_diff_check(check_result)
         if not check_result.ok:
             self.patch_approved_var.set(False)
             self._update_patch_apply_state()
@@ -5166,8 +5667,27 @@ class CommitteeApp(_DND_ROOT):
                 detail += "\n\n---\n" + self._patch_pipeline_status(pipeline)
             except Exception:
                 detail = json.dumps(check_result.to_dict(), ensure_ascii=False, indent=2)
-            self._patch_set_status("Apply blocked because diff check failed:\n" + detail)
+            self._patch_set_status(
+                "Apply blocked because diff check failed:\n"
+                + detail
+                + patch_diff_check_failure_guidance()
+            )
             self._patch_record_event("apply_blocked", check_result.to_dict())
+            self._record_task_plan_patch_result(
+                {
+                    "diff_found": bool(diff_text),
+                    "diff": diff_text,
+                    "direct_diff_fallback_used": True,
+                    "apply_ok": False,
+                    "apply_message": "Diff check failed before apply.",
+                    "patch_engine": {
+                        "ok": False,
+                        "message": check_result.to_dict().get("message", "Diff check failed."),
+                        "candidate_count": 1,
+                    },
+                }
+            )
+            self._update_patch_run_progress({"stage": "apply", "status": "blocked", "message": "Diff check failed before apply."})
             return None
         manifest = self._patch_build_and_write_manifest(diff_text, allowed, approved=True)
         if not manifest.get("can_apply"):
@@ -5182,6 +5702,20 @@ class CommitteeApp(_DND_ROOT):
                 + "\n\n---\n"
                 + self._patch_pipeline_status(pipeline)
             )
+            self._record_task_plan_patch_result(
+                {
+                    "diff_found": bool(diff_text),
+                    "diff": diff_text,
+                    "direct_diff_fallback_used": True,
+                    "apply_ok": False,
+                    "apply_message": "Patch manifest blocked apply.",
+                    "patch_engine": {
+                        "ok": True,
+                        "candidate_count": 1,
+                    },
+                }
+            )
+            self._update_patch_run_progress({"stage": "apply", "status": "blocked", "message": "Patch manifest blocked apply."})
             return None
         self._patch_record_event(
             "apply_approved",
@@ -5205,10 +5739,31 @@ class CommitteeApp(_DND_ROOT):
             + self._patch_pipeline_status(pipeline)
         )
         self._patch_record_event("patch_applied", result.to_dict())
+        self._record_task_plan_patch_result(
+            {
+                "diff_found": bool(diff_text),
+                "diff": diff_text,
+                "direct_diff_fallback_used": True,
+                "apply_ok": bool(result.ok),
+                "apply_message": result.message,
+                "patch_engine": {
+                    "ok": True,
+                    "candidate_count": 1,
+                },
+            }
+        )
+        self._update_patch_run_progress(
+            {
+                "stage": "apply",
+                "status": "ok" if result.ok else "failed",
+                "message": result.message,
+            }
+        )
         self._update_dashboard_state()
         return result
 
     def _patch_verify(self) -> Dict[str, Any]:
+        self._update_patch_run_progress({"stage": "verify", "status": "running", "message": "Running verification command."})
         workflow = self._patch_workflow()
         touched = getattr(self, "patch_last_touched_files", [])
         if not touched:
@@ -5224,6 +5779,21 @@ class CommitteeApp(_DND_ROOT):
         self.patch_last_verify_result = dict(result)
         self._patch_set_status(json.dumps(result, ensure_ascii=False, indent=2))
         self._patch_record_event("verified", result)
+        apply_result = getattr(self, "patch_last_apply_result", {}) if isinstance(getattr(self, "patch_last_apply_result", {}), dict) else {}
+        self._record_task_plan_patch_result(
+            {
+                "diff_found": bool(self.patch_diff_text.get("1.0", tk.END).strip()) if hasattr(self, "patch_diff_text") else True,
+                "diff": self.patch_diff_text.get("1.0", tk.END).strip() if hasattr(self, "patch_diff_text") else "",
+                "direct_diff_fallback_used": True,
+                "apply_ok": apply_result.get("ok") if apply_result else None,
+                "validation_ok": bool(result.get("ok")),
+                "validation_message": result.get("message") or result.get("stderr") or result.get("stdout") or "",
+                "patch_engine": {
+                    "ok": True,
+                    "candidate_count": 1,
+                },
+            }
+        )
         pipeline = None
         manifest = getattr(self, "patch_last_manifest", None)
         if isinstance(manifest, dict):
@@ -5249,6 +5819,13 @@ class CommitteeApp(_DND_ROOT):
                     + "\n\n---\n"
                     + failure_text
                 )
+        self._update_patch_run_progress(
+            {
+                "stage": "complete" if result.get("ok") else "verify",
+                "status": "ok" if result.get("ok") else "failed",
+                "message": result.get("message") or result.get("stderr") or result.get("stdout") or "",
+            }
+        )
         return result
 
     def _patch_handle_verification_failure(
@@ -6379,6 +6956,7 @@ class CommitteeApp(_DND_ROOT):
         files = list(self.chat_attachments)
         mode = self.chat_mode_var.get()
         dry_run = self.chat_dry_run_var.get()
+        self.chat_last_models = list(models)
         attached_names = ", ".join(Path(item).name for item in files) or "none"
         self._save_chat_event(
             "submit",
@@ -6417,6 +6995,10 @@ class CommitteeApp(_DND_ROOT):
             return {
                 "report_path": str(report_path),
                 "report": report,
+                "task": task,
+                "models": list(models),
+                "attachments": list(files),
+                "dry_run": dry_run,
                 "text": f"\n\n---\n\nReport: {report_path}\n\n{report}",
             }
 
@@ -6433,6 +7015,7 @@ class CommitteeApp(_DND_ROOT):
             self._finish_chat_run_progress(True, result)
             self._show_report(Path(result["report_path"]), result.get("report", ""))
             self._research_record_chat_report(result)
+            self._maybe_generate_task_plan_from_chat_result(result)
             self._save_chat_event(
                 "result",
                 {
@@ -6445,6 +7028,189 @@ class CommitteeApp(_DND_ROOT):
             self._save_chat_event("result", {"ok": False, "result": self._format_background_result(result)})
         self._update_dashboard_state()
         self._refresh_action_queue()
+
+    def _task_plan_store(self) -> TaskPlanStore:
+        return TaskPlanStore(Path(__file__).resolve().parent)
+
+    def _maybe_generate_task_plan_from_chat_result(self, result: Dict[str, Any]) -> None:
+        if bool(result.get("dry_run")):
+            if hasattr(self, "chat_task_plan_status_var"):
+                self.chat_task_plan_status_var.set("Dry run finished. Run real committee analysis to generate a task plan.")
+            return
+        try:
+            plan = generate_task_plan(
+                user_task=str(result.get("task") or self.chat_prompt_text.get("1.0", tk.END).strip()),
+                committee_report=str(result.get("report") or ""),
+                attachments=result.get("attachments") or list(self.chat_attachments),
+                project_root=Path(__file__).resolve().parent,
+                models=result.get("models") or list(getattr(self, "chat_last_models", []) or []),
+                report_path=str(result.get("report_path") or ""),
+            )
+            saved = self._task_plan_store().save_plan(plan)
+        except Exception as exc:
+            self._log(f"Task plan generation failed: {exc}")
+            if hasattr(self, "chat_task_plan_status_var"):
+                self.chat_task_plan_status_var.set(f"Task plan generation failed: {exc}")
+            return
+        if not saved.ok:
+            self._log(f"Task plan was not saved: {saved.message}")
+            if hasattr(self, "chat_task_plan_status_var"):
+                self.chat_task_plan_status_var.set(saved.message or "Task plan was not saved.")
+            return
+        self.current_task_plan = dict(saved.task_plan)
+        self.current_task_plan_path = saved.task_plan_path
+        self.current_task_plan_details_visible = False
+        self._refresh_chat_task_plan_panel()
+        self._append_text(
+            self.chat_transcript,
+            f"\n\n[Task Plan] Generated: {saved.task_plan_path}\nStatus: {saved.task_plan.get('status')}\n",
+        )
+
+    def _refresh_chat_task_plan_panel(self) -> None:
+        plan = dict(getattr(self, "current_task_plan", {}) or {})
+        path = str(getattr(self, "current_task_plan_path", "") or "")
+        if not hasattr(self, "chat_task_plan_status_var"):
+            return
+        for child in getattr(self, "chat_task_plan_decision_frame", []).winfo_children() if hasattr(self, "chat_task_plan_decision_frame") else []:
+            child.destroy()
+        if not plan:
+            self.chat_task_plan_status_var.set("No task plan yet.")
+            if hasattr(self, "chat_task_plan_summary_text"):
+                self._replace_text(self.chat_task_plan_summary_text, "Run a real committee analysis to generate task_plan.json.")
+            if hasattr(self, "chat_task_plan_send_button"):
+                self.chat_task_plan_send_button.configure(state=tk.DISABLED, text="Confirm & Send To Patch Lab")
+            return
+
+        prompts = task_plan_decision_prompts(plan)
+        status = str(plan.get("status") or "")
+        self.chat_task_plan_status_var.set(
+            f"{status} | {Path(path).name if path else '(not saved)'}"
+        )
+        if hasattr(self, "chat_task_plan_summary_text"):
+            if getattr(self, "current_task_plan_details_visible", False):
+                value = json.dumps(plan, ensure_ascii=False, indent=2)
+            else:
+                value = summarize_task_plan(plan)
+            self._replace_text(self.chat_task_plan_summary_text, value)
+        if hasattr(self, "chat_task_plan_decision_frame"):
+            for prompt in prompts:
+                ttk.Label(
+                    self.chat_task_plan_decision_frame,
+                    text=str(prompt.get("question") or "Choose an option."),
+                    style="Muted.TLabel",
+                    wraplength=300,
+                ).pack(anchor=tk.W, pady=(4, 2))
+                row = ttk.Frame(self.chat_task_plan_decision_frame, style="Panel.TFrame")
+                row.pack(fill=tk.X, pady=(0, 4))
+                for option in prompt.get("options", [])[:3]:
+                    label = str(option.get("label") or option.get("option") or "Option")
+                    prompt_id = str(prompt.get("prompt_id") or "")
+                    option_id = str(option.get("option") or "")
+                    ttk.Button(
+                        row,
+                        text=label,
+                        command=lambda p=prompt_id, o=option_id: self._apply_chat_task_plan_decision(p, o),
+                    ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
+        if hasattr(self, "chat_task_plan_send_button"):
+            can_advance = status in {"analysis_completed", "ready_for_execution"} and bool(path) and not prompts
+            label = "Send To Patch Lab" if status == "ready_for_execution" else "Confirm & Send To Patch Lab"
+            self.chat_task_plan_send_button.configure(state=tk.NORMAL if can_advance else tk.DISABLED, text=label)
+        if hasattr(self, "chat_task_plan_details_button"):
+            text = "Hide Details" if getattr(self, "current_task_plan_details_visible", False) else "Show Details"
+            self.chat_task_plan_details_button.configure(text=text)
+
+    def _apply_chat_task_plan_decision(self, prompt_id: str, selected_option: str) -> None:
+        if not self.current_task_plan_path:
+            messagebox.showerror("Task Plan", "No task_plan.json is available.")
+            return
+        result = self._task_plan_store().apply_decision(
+            self.current_task_plan_path,
+            prompt_id=prompt_id,
+            selected_option=selected_option,
+            resolved_by="user",
+        )
+        if not result.ok:
+            messagebox.showerror("Task Plan", result.message)
+            return
+        self.current_task_plan = dict(result.task_plan)
+        self.current_task_plan_path = result.task_plan_path
+        self._refresh_chat_task_plan_panel()
+        self._append_text(self.chat_transcript, f"\n[Task Plan] Decision recorded: {prompt_id} -> {selected_option}\n")
+
+    def _confirm_chat_task_plan(self) -> None:
+        if not self.current_task_plan_path:
+            messagebox.showerror("Task Plan", "No task_plan.json is available.")
+            return
+        result = self._task_plan_store().confirm_plan(self.current_task_plan_path, confirmed_by="user")
+        if not result.ok:
+            messagebox.showerror("Task Plan", result.message)
+            return
+        self.current_task_plan = dict(result.task_plan)
+        self.current_task_plan_path = result.task_plan_path
+        self._refresh_chat_task_plan_panel()
+        self._append_text(self.chat_transcript, f"\n[Task Plan] Confirmed and locked: {result.task_plan_path}\n")
+        self._send_current_task_plan_to_patch_lab(show_message=False)
+
+    def _advance_chat_task_plan_to_patch_lab(self) -> None:
+        status = str((getattr(self, "current_task_plan", {}) or {}).get("status") or "")
+        if status == "ready_for_execution":
+            self._send_current_task_plan_to_patch_lab(show_message=True)
+            return
+        self._confirm_chat_task_plan()
+
+    def _send_current_task_plan_to_patch_lab(self, show_message: bool = True) -> None:
+        if not self.current_task_plan_path:
+            messagebox.showerror("Task Plan", "No confirmed task_plan.json is available.")
+            return
+        try:
+            plan = load_task_plan(self.current_task_plan_path)
+        except Exception as exc:
+            messagebox.showerror("Task Plan", f"Could not load task plan: {exc}")
+            return
+        if str(plan.get("status") or "") != "ready_for_execution":
+            messagebox.showerror("Task Plan", "Confirm the task plan before sending it to Patch Lab.")
+            return
+        self.current_task_plan = dict(plan)
+        self._load_task_plan_into_patch_lab(self.current_task_plan_path, plan)
+        if show_message:
+            messagebox.showinfo("Task Plan", "Task plan loaded into Patch Lab.")
+
+    def _load_task_plan_into_patch_lab(self, task_plan_path: str, plan: Dict[str, Any]) -> None:
+        inputs = task_plan_patch_lab_inputs(plan)
+        self.patch_task_plan_path = str(task_plan_path)
+        self.patch_task_plan_stage_id = str(inputs.get("stage_id") or "")
+        if hasattr(self, "patch_root_var"):
+            self.patch_root_var.set(str(inputs.get("allowed_root") or Path.cwd()))
+        if hasattr(self, "patch_files_var"):
+            self.patch_files_var.set(";".join(str(path) for path in inputs.get("target_files") or []))
+        if hasattr(self, "patch_requirement_text"):
+            self._replace_text(self.patch_requirement_text, str(inputs.get("requirement") or ""))
+        if hasattr(self, "patch_diff_text"):
+            self._replace_text(self.patch_diff_text, "")
+        if hasattr(self, "patch_plan_attachment_list"):
+            self._add_patch_plan_attachments([task_plan_path])
+        self.patch_generated_plan = summarize_task_plan(plan)
+        self.patch_last_plan_report_path = task_plan_path
+        self.patch_diff_check_ok = False
+        self.patch_last_diff_check_result = {}
+        self.patch_approved_var.set(False)
+        self.patch_session_id = ""
+        if hasattr(self, "patch_session_id_var"):
+            self.patch_session_id_var.set("Session: none")
+        self._select_patch_models_by_aliases(list(getattr(self, "chat_last_models", []) or []))
+        self._refresh_patch_task_plan_status()
+        self._update_patch_apply_state()
+        self._patch_set_status(
+            "# Task Plan Loaded\n\n"
+            f"Path: {task_plan_path}\n"
+            f"Stage: {self.patch_task_plan_stage_id or '(none)'}\n"
+            f"Target files: {len(inputs.get('target_files') or [])}\n\n"
+            "Click Start to run the execution gate and request a patch proposal."
+        )
+
+    def _toggle_chat_task_plan_details(self) -> None:
+        self.current_task_plan_details_visible = not bool(getattr(self, "current_task_plan_details_visible", False))
+        self._refresh_chat_task_plan_panel()
 
     def _research_record_chat_report(self, result: Dict[str, Any]) -> None:
         project_id = str(getattr(self, "current_research_project_id", "") or "")

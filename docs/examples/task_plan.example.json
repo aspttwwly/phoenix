@@ -1,0 +1,125 @@
+{
+  "schema_version": "0.1",
+  "task_id": "TASK-20260622-EXAMPLE",
+  "task_title": "标准任务计划书驱动机制接入示例",
+  "task_type": "system_workflow_refactor",
+  "created_at": "2026-06-22T12:00:00",
+  "created_by": "multi_model_committee",
+  "status": "analysis_completed",
+  "background": {
+    "user_goal": "让 Command Chat 生成标准 task_plan.json，并由 Patch Lab 按任务书执行。",
+    "current_problem": "自然语言报告传给执行模型时容易丢失约束、阶段边界和验证标准。",
+    "design_principle": "以 task_plan.json 作为跨模型、跨角色、跨阶段的唯一执行契约。"
+  },
+  "source_assets": {
+    "project_root": "D:/AI_APP/model_committee_v291",
+    "target_files": [
+      "model_committee_gui.py"
+    ],
+    "reference_logs": [
+      "runs/example_committee_report.md"
+    ],
+    "baseline_commit": null,
+    "notes": "运行期 task_plan.json 写入 task_plans/，该目录被 .gitignore 忽略。"
+  },
+  "recognized_baseline": {
+    "what_user_accepts": [
+      "多模型委员会继续负责分析和诊断。",
+      "Patch Lab 继续负责受控补丁生成、检查、应用和验证。"
+    ],
+    "what_user_wants_to_improve": [
+      "降低分析阶段到执行阶段的上下文损耗。",
+      "在未解决冲突时阻止进入 patch。",
+      "让 patch 失败和验证失败都明确回写状态。"
+    ]
+  },
+  "semantic_invariants": [
+    {
+      "name": "execution_must_follow_task_plan",
+      "description": "Patch Lab 必须执行已确认 task_plan.json 中的当前 stage_id。",
+      "validation": "检查 execution_log 和 stage evidence 是否引用同一个 stage_id。"
+    },
+    {
+      "name": "unresolved_conflicts_block_patch",
+      "description": "存在 unresolved conflict 或 requires_user_decision 时不得调用 patch 模型。",
+      "validation": "execution_gatekeeper 返回 blocked。"
+    }
+  ],
+  "allowed_changes": [
+    "新增任务书生成、保存和确认机制",
+    "在 Command Chat 增加任务书摘要与确认控件",
+    "在 Patch Lab 增加 execution gate 和结果回写"
+  ],
+  "forbidden_changes": [
+    "未确认任务书直接修改业务脚本",
+    "覆盖历史 execution_log 或 stage evidence",
+    "在 patch 失败时输出 completed"
+  ],
+  "conflicts": [
+    {
+      "conflict_id": "C001",
+      "conflict_type": "analysis_to_execution_handoff_ambiguity",
+      "description": "自然语言报告可能被执行模型二次解释。",
+      "status": "resolved_by_design",
+      "resolution": "使用 task_plan.json 作为唯一执行契约。"
+    }
+  ],
+  "decision_points": [],
+  "workflow": [
+    {
+      "stage_id": "S1",
+      "stage_name": "Patch Lab Execution",
+      "owner_role": "patch_lab",
+      "status": "pending",
+      "objective": "把确认后的任务书交给 Patch Lab，并只执行当前 stage。",
+      "inputs": [
+        "task_plan.json",
+        "committee report"
+      ],
+      "outputs": [
+        "patch proposal",
+        "validation result",
+        "task_plan evidence"
+      ],
+      "acceptance_criteria": [
+        "execution_gatekeeper 在 patch 前通过。",
+        "proposal/apply/verify 结果追加写入 evidence。",
+        "没有 diff 时状态为 patch_blocked。"
+      ],
+      "blocked_reason": null,
+      "evidence": []
+    }
+  ],
+  "validation_plan": {
+    "required": true,
+    "validation_type": "unit_and_compile_checks",
+    "commands": [
+      "python -m py_compile model_committee_gui.py",
+      "python -m unittest tests.test_task_plan_schema tests.test_execution_gatekeeper tests.test_patch_result_recorder tests.test_task_handoff_manager"
+    ],
+    "success_criteria": [
+      "All commands pass.",
+      "Unresolved conflicts block patch execution.",
+      "Patch failures are recorded explicitly."
+    ]
+  },
+  "handoff_protocol": {
+    "single_source_of_truth": "task_plan.json",
+    "rules": [
+      "每个模型读取同一份 task_plan.json。",
+      "每个角色只能处理自己 owner_role 匹配的 stage_id。",
+      "每次执行后只能追加 evidence，不覆盖历史记录。",
+      "遇到计划外问题必须 blocked_requires_replanning 或 patch_blocked。"
+    ]
+  },
+  "execution_log": [],
+  "final_review": {
+    "required": true,
+    "review_questions": [
+      "任务书是否被确认后才进入 Patch Lab？",
+      "Patch Lab 是否只执行当前 stage_id？",
+      "验证结果是否写回 task_plan.json？"
+    ],
+    "status": "pending"
+  }
+}
