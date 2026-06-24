@@ -131,8 +131,8 @@ class GeminiClient:
         temperature: float = 0.2,
         max_tokens: int = 2048,
         extra_body: dict[str, Any] | None = None,
-    ) -> str:
-        """Send a ``generateContent`` request and return the text output."""
+    ) -> tuple[str, dict[str, Any]]:
+        """Send a ``generateContent`` request and return ``(text, usage)``."""
         api_key = self._api_key()
         system_text, contents = self._convert_messages(messages)
 
@@ -158,7 +158,15 @@ class GeminiClient:
 
         url = f"{self.base_url}/v1beta/models/{model}:generateContent?key={api_key}"
         data = self._request(url, payload)
-        return self._parse_response(data)
+        text = self._parse_response(data)
+        # Gemini usage: usageMetadata.promptTokenCount, candidatesTokenCount, totalTokenCount
+        meta = data.get("usageMetadata") or {}
+        usage: dict[str, Any] = {
+            "prompt_tokens": meta.get("promptTokenCount", 0),
+            "completion_tokens": meta.get("candidatesTokenCount", 0),
+            "total_tokens": meta.get("totalTokenCount", 0),
+        }
+        return text, usage
 
     def list_models(self) -> list[str]:
         """Query the Gemini ``/models`` endpoint for available models."""

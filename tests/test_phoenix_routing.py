@@ -232,7 +232,7 @@ class PhoenixRoutingTests(unittest.TestCase):
 
         client = CapturingClient()
 
-        output = client.chat(
+        output, usage = client.chat(
             "qwen3.5:27b",
             [{"role": "user", "content": "health check"}],
             temperature=0,

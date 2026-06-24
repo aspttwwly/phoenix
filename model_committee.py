@@ -17,10 +17,12 @@ from typing import Any
 
 try:
     from .code_context_index import build_code_context_pack
+    from .phoenix_cost import calculate_cost, format_cost_summary
     from .phoenix_routing import explain_model_selection, format_routing_markdown
     from .providers.registry import create_provider_client
 except ImportError:  # pragma: no cover - supports running this file directly.
     from code_context_index import build_code_context_pack
+    from phoenix_cost import calculate_cost, format_cost_summary
     from phoenix_routing import explain_model_selection, format_routing_markdown
     from providers.registry import create_provider_client
 
@@ -303,6 +305,10 @@ class ModelCallResult:
     error: str = ""
     elapsed_seconds: float = 0.0
     image_paths: list[str] | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -317,6 +323,10 @@ class ModelCallResult:
             "image_paths": list(self.image_paths or []),
             "prompt": self.prompt,
             "output": self.output,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "cost_usd": round(self.cost_usd, 6),
         }
 
 
@@ -479,7 +489,7 @@ class CommitteeRunner:
         model_cfg = self._model_config(alias)
         provider_name = model_cfg["provider"]
         client = self.client_for_provider(provider_name)
-        output = client.chat(
+        output, _usage = client.chat(
             model=model_cfg["model"],
             messages=[
                 {"role": "system", "content": "You are a short connection test."},
@@ -699,6 +709,7 @@ class CommitteeRunner:
             "routing": [item.to_dict() for item in routing_explanations],
             "results": [result.to_dict() for result in results],
             "report_path": str(report_path),
+            "cost_summary": format_cost_summary(results),
         }
         (out_dir / "committee.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         self._emit_progress(
@@ -1099,7 +1110,7 @@ class CommitteeRunner:
             max_tokens = int(model_cfg.get("max_tokens", 2048))
             extra_body = self._model_extra_body(model_cfg)
             if image_paths and hasattr(client, "chat_with_images"):
-                output = client.chat_with_images(
+                output, usage = client.chat_with_images(
                     model=invocation.model,
                     prompt=self._prompt_with_image_note(invocation.prompt, image_paths),
                     image_paths=image_paths,
@@ -1108,7 +1119,7 @@ class CommitteeRunner:
                     extra_body=extra_body,
                 )
             else:
-                output = client.chat(
+                output, usage = client.chat(
                     model=invocation.model,
                     messages=self._messages_for_invocation(invocation),
                     temperature=temperature,
@@ -1117,6 +1128,12 @@ class CommitteeRunner:
                 )
             invocation.output = output.strip()
             invocation.ok = True
+            invocation.prompt_tokens = usage.get("prompt_tokens", 0)
+            invocation.completion_tokens = usage.get("completion_tokens", 0)
+            invocation.total_tokens = usage.get("total_tokens", 0)
+            invocation.cost_usd = calculate_cost(
+                invocation.model, invocation.prompt_tokens, invocation.completion_tokens
+            )
         except Exception as exc:
             invocation.output = ""
             invocation.ok = False

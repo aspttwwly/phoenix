@@ -132,8 +132,8 @@ class AnthropicClient:
         temperature: float = 0.2,
         max_tokens: int = 2048,
         extra_body: dict[str, Any] | None = None,
-    ) -> str:
-        """Send a Messages API request and return the text output."""
+    ) -> tuple[str, dict[str, Any]]:
+        """Send a Messages API request and return ``(text, usage)``."""
         system_text, user_messages = self._convert_messages(messages)
 
         # Convert OpenAI-format image content to Anthropic format
@@ -168,7 +168,15 @@ class AnthropicClient:
                     payload[key] = extra_body[key]
 
         data = self._request(f"{self.base_url}/v1/messages", payload)
-        return self._parse_response(data)
+        text = self._parse_response(data)
+        # Anthropic usage: {"input_tokens": N, "output_tokens": N}
+        raw_usage = data.get("usage") or {}
+        usage: dict[str, Any] = {
+            "prompt_tokens": raw_usage.get("input_tokens", 0),
+            "completion_tokens": raw_usage.get("output_tokens", 0),
+            "total_tokens": raw_usage.get("input_tokens", 0) + raw_usage.get("output_tokens", 0),
+        }
+        return text, usage
 
     def list_models(self) -> list[str]:
         """Return known Claude model IDs.

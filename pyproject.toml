@@ -114,6 +114,9 @@ ignore = [
 known-first-party = [
     "gui",
     "providers",
+    "phoenix_cost",
+    "phoenix_metrics",
+    "phoenix_report_index",
     "model_committee",
     "model_committee_gui",
     "model_committee_patch",

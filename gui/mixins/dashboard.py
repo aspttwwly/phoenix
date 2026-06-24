@@ -339,6 +339,19 @@ class DashboardMixin:
             return
         self._show_report(Path(items[sel[0]]["path"]))
 
+    def _report_candidates(self) -> list[Path]:
+        """Return all ``report.md`` paths under ``runs/``, newest first."""
+        runs_dir = Path.cwd() / "runs"
+        if not runs_dir.exists():
+            return []
+        paths = sorted(runs_dir.glob("*/report.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+        return paths
+
+    def _latest_report(self) -> Path | None:
+        """Return the most recent ``report.md`` path, or None."""
+        candidates = self._report_candidates()
+        return candidates[0] if candidates else None
+
     def _load_latest_report(self) -> None:
         path = self._latest_report()
         if not path:

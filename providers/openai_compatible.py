@@ -98,8 +98,8 @@ class OpenAICompatibleClient:
         temperature: float = 0.2,
         max_tokens: int = 2048,
         extra_body: dict[str, Any] | None = None,
-    ) -> str:
-        """Send a ``/chat/completions`` request and return the text output.
+    ) -> tuple[str, dict[str, Any]]:
+        """Send a ``/chat/completions`` request and return ``(text, usage)``.
 
         Handles DeepSeek ``reasoning`` / ``reasoning_content`` fields as a
         fallback when ``content`` is empty.
@@ -113,7 +113,9 @@ class OpenAICompatibleClient:
         if extra_body:
             payload.update(extra_body)
         data = self._request_json("/chat/completions", payload)
-        return self._parse_chat_response(data)
+        text = self._parse_chat_response(data)
+        usage = data.get("usage") or {}
+        return text, usage
 
     def list_models(self) -> list[str]:
         """Return sorted model IDs from the ``/models`` endpoint."""

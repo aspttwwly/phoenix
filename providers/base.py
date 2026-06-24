@@ -22,8 +22,13 @@ class ProviderClient(Protocol):
         temperature: float = 0.2,
         max_tokens: int = 2048,
         extra_body: dict[str, Any] | None = None,
-    ) -> str:
-        """Send a chat completion request and return the model's text output."""
+    ) -> tuple[str, dict[str, Any]]:
+        """Send a chat completion request and return ``(text, usage)``.
+
+        ``usage`` is a dict that may contain ``prompt_tokens``,
+        ``completion_tokens``, and ``total_tokens``.  Providers that do not
+        report usage should return an empty dict.
+        """
         ...
 
     def list_models(self) -> list[str]:

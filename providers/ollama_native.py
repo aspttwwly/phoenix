@@ -79,7 +79,7 @@ class OllamaNativeClient(OpenAICompatibleClient):
         temperature: float = 0.2,
         max_tokens: int = 2048,
         extra_body: dict[str, Any] | None = None,
-    ) -> str:
+    ) -> tuple[str, dict[str, Any]]:
         """Use the Ollama native ``/api/chat`` endpoint for text conversations."""
         option_extra, payload_extra = self._split_ollama_extra_body(extra_body)
         options: dict[str, Any] = {"temperature": temperature, "num_predict": max_tokens}
@@ -92,7 +92,14 @@ class OllamaNativeClient(OpenAICompatibleClient):
         }
         payload.update(payload_extra)
         data = self._request_json_url(self._ollama_chat_url(), payload)
-        return self._parse_ollama_response(data)
+        text = self._parse_ollama_response(data)
+        usage: dict[str, Any] = {}
+        if "prompt_eval_count" in data:
+            usage["prompt_tokens"] = data["prompt_eval_count"]
+        if "eval_count" in data:
+            usage["completion_tokens"] = data["eval_count"]
+        usage["total_tokens"] = usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0)
+        return text, usage
 
     def chat_with_images(
         self,
@@ -102,7 +109,7 @@ class OllamaNativeClient(OpenAICompatibleClient):
         temperature: float = 0.2,
         max_tokens: int = 2048,
         extra_body: dict[str, Any] | None = None,
-    ) -> str:
+    ) -> tuple[str, dict[str, Any]]:
         """Send a chat request with base64-encoded images via Ollama native API."""
         # Import here to avoid hard dependency on PIL at module level
         try:
@@ -144,7 +151,14 @@ class OllamaNativeClient(OpenAICompatibleClient):
         }
         payload.update(payload_extra)
         data = self._request_json_url(self._ollama_chat_url(), payload)
-        return self._parse_ollama_response(data)
+        text = self._parse_ollama_response(data)
+        usage: dict[str, Any] = {}
+        if "prompt_eval_count" in data:
+            usage["prompt_tokens"] = data["prompt_eval_count"]
+        if "eval_count" in data:
+            usage["completion_tokens"] = data["eval_count"]
+        usage["total_tokens"] = usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0)
+        return text, usage
 
     # ── Model listing ────────────────────────────────────────────────
 
