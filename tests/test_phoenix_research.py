@@ -23,8 +23,12 @@ class PhoenixResearchStoreTests(unittest.TestCase):
 
     def test_hypothesis_evidence_decision_summary(self) -> None:
         project = self.store.create_project("Routing", "Which model should review patches?")
-        evidence = self.store.add_evidence(project["project_id"], "DeepSeek caught API key errors.", source_type="report")
-        hypothesis = self.store.add_hypothesis(project["project_id"], "Remote reviewer should gate releases.", evidence_ids=[evidence["id"]])
+        evidence = self.store.add_evidence(
+            project["project_id"], "DeepSeek caught API key errors.", source_type="report"
+        )
+        hypothesis = self.store.add_hypothesis(
+            project["project_id"], "Remote reviewer should gate releases.", evidence_ids=[evidence["id"]]
+        )
         decision = self.store.add_decision(
             project["project_id"],
             "Require DeepSeek on milestone gates.",

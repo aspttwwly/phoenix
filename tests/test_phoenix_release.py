@@ -106,7 +106,9 @@ class PhoenixReleasePreflightTests(unittest.TestCase):
         )
         self.write("candidate_commit.py", "commit_candidate run_local_verification\n")
         self.write("release_gate.py", "run_release_gate promote_text\n")
-        self.write("phoenix_release.py", "build_autonomy_acceptance_dossier AUTONOMY_ACCEPTANCE_DOSSIER_SCHEMA_VERSION\n")
+        self.write(
+            "phoenix_release.py", "build_autonomy_acceptance_dossier AUTONOMY_ACCEPTANCE_DOSSIER_SCHEMA_VERSION\n"
+        )
         run_git(self.root, ["add", "."])
         run_git(self.root, ["commit", "-m", "add closure evidence"])
         run_git(self.root, ["tag", "-a", "v2.8", "-m", "v2.8"])

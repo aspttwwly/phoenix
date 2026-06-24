@@ -1,0 +1,212 @@
+[
+  {
+    "symbol": "sh601088",
+    "created_at": "2026-05-29 23:24:27",
+    "data_end_date": "2026-05-29",
+    "next_month_params": {
+      "bb_n": 21,
+      "bb_k": 1.4,
+      "bounce_days": 2,
+      "macd_fast": 10,
+      "macd_slow": 20,
+      "macd_signal": 8,
+      "macd_mode": "golden_cross",
+      "macd_window": 2,
+      "atr_n": 18,
+      "a1": 1.4,
+      "b1": 1.4,
+      "b2": 2.6,
+      "add_on": true,
+      "cooldown": 3
+    },
+    "backtest_metrics": {
+      "ann_ret": 0.24103319644927979,
+      "sharpe": 2.26971321377466,
+      "mdd": -0.03289937973022461,
+      "calmar": 7.3263750076293945,
+      "r_squared": 0.8860207473342303,
+      "hit_rate": 1.0,
+      "n_trades": 5
+    }
+  },
+  {
+    "symbol": "sh600350",
+    "created_at": "2026-05-29 23:25:17",
+    "data_end_date": "2026-05-29",
+    "next_month_params": {
+      "bb_n": 18,
+      "bb_k": 1.8,
+      "bounce_days": 3,
+      "macd_fast": 8,
+      "macd_slow": 20,
+      "macd_signal": 6,
+      "macd_mode": "golden_cross",
+      "macd_window": 3,
+      "atr_n": 26,
+      "a1": 1.0,
+      "b1": 1.4,
+      "b2": 3.0,
+      "add_on": true,
+      "cooldown": 3
+    },
+    "backtest_metrics": {
+      "ann_ret": 0.27401530742645264,
+      "sharpe": 2.493638483560631,
+      "mdd": -0.03379166126251221,
+      "calmar": 8.108962059020996,
+      "r_squared": 0.6315789009763362,
+      "hit_rate": 1.0,
+      "n_trades": 3
+    }
+  },
+  {
+    "symbol": "sh601939",
+    "created_at": "2026-05-29 23:26:15",
+    "data_end_date": "2026-05-29",
+    "next_month_params": {
+      "bb_n": 18,
+      "bb_k": 1.2,
+      "bounce_days": 2,
+      "macd_fast": 8,
+      "macd_slow": 20,
+      "macd_signal": 8,
+      "macd_mode": "golden_cross",
+      "macd_window": 3,
+      "atr_n": 22,
+      "a1": 1.0,
+      "b1": 1.7999999999999998,
+      "b2": 3.0,
+      "add_on": false,
+      "cooldown": 3
+    },
+    "backtest_metrics": {
+      "ann_ret": 0.04200434684753418,
+      "sharpe": 1.9024613026236208,
+      "mdd": -0.007052004337310791,
+      "calmar": 5.956369876861572,
+      "r_squared": 0.8657242383127162,
+      "hit_rate": 1.0,
+      "n_trades": 4
+    }
+  },
+  {
+    "symbol": "sh600863",
+    "created_at": "2026-05-29 23:27:10",
+    "data_end_date": "2026-05-29",
+    "next_month_params": {
+      "bb_n": 24,
+      "bb_k": 1.8,
+      "bounce_days": 3,
+      "macd_fast": 12,
+      "macd_slow": 20,
+      "macd_signal": 8,
+      "macd_mode": "hist_up",
+      "macd_window": 3,
+      "atr_n": 12,
+      "a1": 1.4,
+      "b1": 1.7999999999999998,
+      "b2": 2.4,
+      "add_on": true,
+      "cooldown": 5
+    },
+    "backtest_metrics": {
+      "ann_ret": 0.18634891510009766,
+      "sharpe": 1.9039305758156804,
+      "mdd": -0.016718566417694092,
+      "calmar": 11.146225929260254,
+      "r_squared": 0.30704213281648585,
+      "hit_rate": 0.6666666666666666,
+      "n_trades": 3
+    }
+  },
+  {
+    "symbol": "sz001331",
+    "created_at": "2026-05-29 23:27:46",
+    "data_end_date": "2026-05-29",
+    "next_month_params": {
+      "bb_n": 24,
+      "bb_k": 1.4,
+      "bounce_days": 3,
+      "macd_fast": 10,
+      "macd_slow": 20,
+      "macd_signal": 6,
+      "macd_mode": "golden_cross",
+      "macd_window": 3,
+      "atr_n": 12,
+      "a1": 1.0,
+      "b1": 2.4,
+      "b2": 3.4,
+      "add_on": true,
+      "cooldown": 4
+    },
+    "backtest_metrics": {
+      "ann_ret": 1.0914909839630127,
+      "sharpe": 3.501915083257117,
+      "mdd": -0.01632481813430786,
+      "calmar": 66.86083221435547,
+      "r_squared": 0.6942954844615015,
+      "hit_rate": 0.6666666666666666,
+      "n_trades": 3
+    }
+  },
+  {
+    "symbol": "sh600025",
+    "created_at": "2026-05-29 23:28:33",
+    "data_end_date": "2026-05-29",
+    "next_month_params": {
+      "bb_n": 27,
+      "bb_k": 1.2,
+      "bounce_days": 3,
+      "macd_fast": 14,
+      "macd_slow": 20,
+      "macd_signal": 12,
+      "macd_mode": "hist_up",
+      "macd_window": 2,
+      "atr_n": 18,
+      "a1": 1.4,
+      "b1": 1.4,
+      "b2": 3.4,
+      "add_on": true,
+      "cooldown": 5
+    },
+    "backtest_metrics": {
+      "ann_ret": 0.02471756935119629,
+      "sharpe": 1.0248882703951239,
+      "mdd": -0.022449731826782227,
+      "calmar": 1.1010184288024902,
+      "r_squared": 0.486270846771706,
+      "hit_rate": 0.5,
+      "n_trades": 4
+    }
+  },
+  {
+    "symbol": "sh600900",
+    "created_at": "2026-05-29 23:31:34",
+    "data_end_date": "2026-05-29",
+    "next_month_params": {
+      "bb_n": 30,
+      "bb_k": 1.4,
+      "bounce_days": 4,
+      "macd_fast": 12,
+      "macd_slow": 20,
+      "macd_signal": 10,
+      "macd_mode": "golden_cross",
+      "macd_window": 3,
+      "atr_n": 12,
+      "a1": 1.2,
+      "b1": 1.7999999999999998,
+      "b2": 2.4,
+      "add_on": true,
+      "cooldown": 3
+    },
+    "backtest_metrics": {
+      "ann_ret": 0.027564048767089844,
+      "sharpe": 0.8323504362807854,
+      "mdd": -0.023538053035736084,
+      "calmar": 1.1710419654846191,
+      "r_squared": 0.016316731449706807,
+      "hit_rate": 0.5,
+      "n_trades": 2
+    }
+  }
+]

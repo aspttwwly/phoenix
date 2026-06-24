@@ -5,29 +5,30 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 try:
     from .model_committee import CommitteeRunner, explain_provider_error
     from .model_committee_patch import ControlledPatchWorkflow
-    from .phoenix_reliability import ProviderReliabilityStore
     from .phoenix_patch_plan import PhoenixPatchPlanStore
     from .phoenix_release import PhoenixReleasePreflight
+    from .phoenix_reliability import ProviderReliabilityStore
     from .phoenix_research import PhoenixResearchStore
     from .phoenix_stage_plan import PhoenixStagePlanStore
 except ImportError:  # pragma: no cover - supports running as a script.
     from model_committee import CommitteeRunner, explain_provider_error
     from model_committee_patch import ControlledPatchWorkflow
-    from phoenix_reliability import ProviderReliabilityStore
     from phoenix_patch_plan import PhoenixPatchPlanStore
     from phoenix_release import PhoenixReleasePreflight
+    from phoenix_reliability import ProviderReliabilityStore
     from phoenix_research import PhoenixResearchStore
     from phoenix_stage_plan import PhoenixStagePlanStore
 
 
-DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
+DEFAULT_AUTOPILOT_CONFIG: dict[str, Any] = {
     "active_stage": "v0.4",
     "target_version": "v1.0",
     "max_cycles_per_start": 1,
@@ -117,12 +118,12 @@ def _utc_now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
 
 
-def default_autopilot_config_path(root: Optional[Path] = None) -> Path:
+def default_autopilot_config_path(root: Path | None = None) -> Path:
     base = Path(root) if root else Path(__file__).resolve().parent
     return base / "autopilot_config.json"
 
 
-def load_autopilot_config(path: Path) -> Dict[str, Any]:
+def load_autopilot_config(path: Path) -> dict[str, Any]:
     config = json.loads(json.dumps(DEFAULT_AUTOPILOT_CONFIG))
     if path.exists():
         with path.open("r", encoding="utf-8") as fh:
@@ -132,7 +133,7 @@ def load_autopilot_config(path: Path) -> Dict[str, Any]:
     return config
 
 
-def save_autopilot_config(config: Dict[str, Any], path: Path) -> None:
+def save_autopilot_config(config: dict[str, Any], path: Path) -> None:
     merged = json.loads(json.dumps(DEFAULT_AUTOPILOT_CONFIG))
     merged.update(config)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,7 +154,7 @@ class AutopilotRecord:
     state_path: str
     report_path: str = ""
 
-    def to_dict(self) -> Dict[str, str]:
+    def to_dict(self) -> dict[str, str]:
         return {
             "cycle_id": self.cycle_id,
             "stage": self.stage,
@@ -171,9 +172,9 @@ class PhoenixAutopilot:
     def __init__(
         self,
         root: Path,
-        committee_config: Dict[str, Any],
+        committee_config: dict[str, Any],
         committee_config_path: Path,
-        autopilot_config: Optional[Dict[str, Any]] = None,
+        autopilot_config: dict[str, Any] | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         self.committee_config = committee_config
@@ -186,12 +187,12 @@ class PhoenixAutopilot:
         self.research_store = PhoenixResearchStore(self.root)
         self.stage_plan_store = PhoenixStagePlanStore(self.root)
 
-    def run_cycle(self) -> Dict[str, Any]:
+    def run_cycle(self) -> dict[str, Any]:
         stage = str(self.autopilot_config.get("active_stage") or "v0.4")
         target = str(self.autopilot_config.get("target_version") or "v1.0")
         cycle_id = _dt.datetime.now().strftime("autopilot_%Y%m%d_%H%M%S")
         selected_models = self._selected_models()
-        runtime_errors: List[str] = []
+        runtime_errors: list[str] = []
         try:
             stage_plan = self._ensure_stage_plan(stage, target)
         except Exception as exc:
@@ -275,7 +276,7 @@ class PhoenixAutopilot:
         }
         return payload
 
-    def run_loop(self, resume: bool = False) -> Dict[str, Any]:
+    def run_loop(self, resume: bool = False) -> dict[str, Any]:
         max_cycles = max(1, int(self.autopilot_config.get("max_cycles_per_start") or 1))
         loop_id = _dt.datetime.now().strftime("autopilot_loop_%Y%m%d_%H%M%S")
         if resume:
@@ -294,7 +295,7 @@ class PhoenixAutopilot:
                 "stop_reason": "",
             }
         )
-        cycles: List[Dict[str, Any]] = []
+        cycles: list[dict[str, Any]] = []
         final_status = "completed"
         for index in range(max_cycles):
             if self.stop_requested():
@@ -343,7 +344,7 @@ class PhoenixAutopilot:
             "text": self._format_loop_status(state, cycles),
         }
 
-    def request_stop(self, reason: str = "Stop requested by user.") -> Dict[str, Any]:
+    def request_stop(self, reason: str = "Stop requested by user.") -> dict[str, Any]:
         state = self.load_loop_state()
         if not state:
             state = {
@@ -365,7 +366,7 @@ class PhoenixAutopilot:
         )
         return self._write_loop_state(state)
 
-    def clear_stop_request(self) -> Dict[str, Any]:
+    def clear_stop_request(self) -> dict[str, Any]:
         state = self.load_loop_state()
         if not state:
             state = {}
@@ -375,7 +376,7 @@ class PhoenixAutopilot:
     def stop_requested(self) -> bool:
         return bool(self.load_loop_state().get("requested_stop"))
 
-    def load_loop_state(self) -> Dict[str, Any]:
+    def load_loop_state(self) -> dict[str, Any]:
         path = self._loop_state_path()
         if not path.exists():
             return {}
@@ -390,7 +391,7 @@ class PhoenixAutopilot:
                 "updated_at": _utc_now(),
             }
 
-    def _write_loop_state(self, state: Dict[str, Any]) -> Dict[str, Any]:
+    def _write_loop_state(self, state: dict[str, Any]) -> dict[str, Any]:
         path = self._loop_state_path()
         state = dict(state)
         state.setdefault("schema", "phoenix_autopilot_loop_v1")
@@ -409,7 +410,7 @@ class PhoenixAutopilot:
         raw = str(self.autopilot_config.get("loop_state_file") or "docs/autopilot/loop_state.json").strip()
         return self._safe_root_path(raw)
 
-    def _ensure_stage_plan(self, stage: str, target: str) -> Dict[str, Any]:
+    def _ensure_stage_plan(self, stage: str, target: str) -> dict[str, Any]:
         if not bool(self.autopilot_config.get("auto_stage_plan", True)):
             return {}
         configured_id = str(self.autopilot_config.get("stage_plan_id") or "").strip()
@@ -455,19 +456,19 @@ class PhoenixAutopilot:
 
     def _record_stage_plan_cycle(
         self,
-        plan: Dict[str, Any],
+        plan: dict[str, Any],
         stage: str,
         target: str,
         cycle_id: str,
-        selected_models: List[str],
-        health: List[Dict[str, Any]],
-        verification: List[Dict[str, Any]],
-        committee: Dict[str, Any],
-        decision: Dict[str, Any],
+        selected_models: list[str],
+        health: list[dict[str, Any]],
+        verification: list[dict[str, Any]],
+        committee: dict[str, Any],
+        decision: dict[str, Any],
         records: AutopilotRecord,
-        checkpoint: Optional[Dict[str, Any]] = None,
-        runtime_errors: Optional[List[str]] = None,
-    ) -> Dict[str, Any]:
+        checkpoint: dict[str, Any] | None = None,
+        runtime_errors: list[str] | None = None,
+    ) -> dict[str, Any]:
         if not plan:
             return {}
         plan_id = str(plan.get("plan_id") or "")
@@ -475,12 +476,8 @@ class PhoenixAutopilot:
             return {}
         verification_total = len(verification)
         verification_passed = sum(1 for item in verification if item.get("ok"))
-        blockers: List[str] = []
-        failed_checks = [
-            " ".join(item.get("command") or [])
-            for item in verification
-            if not item.get("ok")
-        ]
+        blockers: list[str] = []
+        failed_checks = [" ".join(item.get("command") or []) for item in verification if not item.get("ok")]
         if failed_checks:
             blockers.append("Failed verification: " + "; ".join(failed_checks))
         if decision.get("deepseek_required") and not decision.get("deepseek_ok"):
@@ -537,19 +534,19 @@ class PhoenixAutopilot:
 
     def _safe_record_stage_plan_cycle(
         self,
-        plan: Dict[str, Any],
+        plan: dict[str, Any],
         stage: str,
         target: str,
         cycle_id: str,
-        selected_models: List[str],
-        health: List[Dict[str, Any]],
-        verification: List[Dict[str, Any]],
-        committee: Dict[str, Any],
-        decision: Dict[str, Any],
+        selected_models: list[str],
+        health: list[dict[str, Any]],
+        verification: list[dict[str, Any]],
+        committee: dict[str, Any],
+        decision: dict[str, Any],
         records: AutopilotRecord,
-        checkpoint: Optional[Dict[str, Any]] = None,
-        runtime_errors: Optional[List[str]] = None,
-    ) -> Dict[str, Any]:
+        checkpoint: dict[str, Any] | None = None,
+        runtime_errors: list[str] | None = None,
+    ) -> dict[str, Any]:
         try:
             return self._record_stage_plan_cycle(
                 plan=plan,
@@ -579,10 +576,10 @@ class PhoenixAutopilot:
                 "plan_path": "",
             }
 
-    def _git_checkpoint(self, cycle_id: str, decision: Dict[str, Any]) -> Dict[str, Any]:
+    def _git_checkpoint(self, cycle_id: str, decision: dict[str, Any]) -> dict[str, Any]:
         allow_commit = bool(self.autopilot_config.get("allow_git_commit", False))
         allow_tag = bool(self.autopilot_config.get("allow_git_tag", False))
-        result: Dict[str, Any] = {
+        result: dict[str, Any] = {
             "status": "SKIPPED",
             "cycle_id": cycle_id,
             "commit_requested": allow_commit,
@@ -617,10 +614,10 @@ class PhoenixAutopilot:
             result["error"] = str(exc)
             return result
 
-    def preview_git_checkpoint(self, decision_status: str = "PASS") -> Dict[str, Any]:
+    def preview_git_checkpoint(self, decision_status: str = "PASS") -> dict[str, Any]:
         allow_commit = bool(self.autopilot_config.get("allow_git_commit", False))
         allow_tag = bool(self.autopilot_config.get("allow_git_tag", False))
-        result: Dict[str, Any] = {
+        result: dict[str, Any] = {
             "status": "READY",
             "decision_status": decision_status,
             "commit_requested": allow_commit,
@@ -691,17 +688,19 @@ class PhoenixAutopilot:
                     result["details"].append(f"Tag is available: {tag_name}.")
         return result
 
-    def create_patch_work_order(self, requirement: str = "") -> Dict[str, Any]:
+    def create_patch_work_order(self, requirement: str = "") -> dict[str, Any]:
         stage = str(self.autopilot_config.get("active_stage") or "v0.4")
         target = str(self.autopilot_config.get("target_version") or "v1.0")
-        runtime_errors: List[str] = []
+        runtime_errors: list[str] = []
         try:
             plan = self._ensure_stage_plan(stage, target)
         except Exception as exc:
             plan = {}
             runtime_errors.append(f"Stage-plan initialization failed: {exc}")
-        state: Dict[str, Any] = {}
-        plan_id = str(plan.get("plan_id") or self.autopilot_config.get("stage_plan_id") or f"{target}-autonomous-rd-loop")
+        state: dict[str, Any] = {}
+        plan_id = str(
+            plan.get("plan_id") or self.autopilot_config.get("stage_plan_id") or f"{target}-autonomous-rd-loop"
+        )
         if plan:
             try:
                 state = self.stage_plan_store.current_state(plan_id)
@@ -758,7 +757,7 @@ class PhoenixAutopilot:
         result["text"] = self.format_patch_work_order_result(result)
         return result
 
-    def format_patch_work_order_result(self, result: Dict[str, Any]) -> str:
+    def format_patch_work_order_result(self, result: dict[str, Any]) -> str:
         work_order = result.get("work_order") or {}
         paths = result.get("paths") or {}
         editable = work_order.get("editable_paths") or []
@@ -802,9 +801,11 @@ class PhoenixAutopilot:
         )
         return "\n".join(lines).rstrip()
 
-    def create_work_order_queue(self, work_orders: Optional[Iterable[Dict[str, Any]]] = None, title: str = "") -> Dict[str, Any]:
+    def create_work_order_queue(
+        self, work_orders: Iterable[dict[str, Any]] | None = None, title: str = ""
+    ) -> dict[str, Any]:
         orders = list(work_orders or [])
-        runtime_errors: List[str] = []
+        runtime_errors: list[str] = []
         if not orders:
             try:
                 orders = [self.patch_plan_store.read_latest_work_order()]
@@ -831,10 +832,10 @@ class PhoenixAutopilot:
 
     def run_work_order_queue(
         self,
-        queue: Optional[Dict[str, Any]] = None,
+        queue: dict[str, Any] | None = None,
         *,
-        max_tasks: Optional[int] = None,
-    ) -> Dict[str, Any]:
+        max_tasks: int | None = None,
+    ) -> dict[str, Any]:
         if queue is None:
             try:
                 queue = self.patch_plan_store.read_latest_work_order_queue()
@@ -950,7 +951,9 @@ class PhoenixAutopilot:
             stopped_on_blocker = True
             break
         if not stopped_on_blocker:
-            incomplete = [item for item in items if str(item.get("status") or "") in {"queued", "retry_ready", "running"}]
+            incomplete = [
+                item for item in items if str(item.get("status") or "") in {"queued", "retry_ready", "running"}
+            ]
             blocked = [item for item in items if str(item.get("status") or "") not in {"completed", "skipped"}]
             if incomplete:
                 for item in incomplete:
@@ -983,16 +986,16 @@ class PhoenixAutopilot:
         result["text"] = self.format_work_order_queue_result(result)
         return result
 
-    def retry_work_order_queue_task(self, task_id: str = "", reason: str = "") -> Dict[str, Any]:
+    def retry_work_order_queue_task(self, task_id: str = "", reason: str = "") -> dict[str, Any]:
         return self._update_work_order_queue_task(action="retry", task_id=task_id, reason=reason)
 
-    def skip_work_order_queue_task(self, task_id: str = "", reason: str = "") -> Dict[str, Any]:
+    def skip_work_order_queue_task(self, task_id: str = "", reason: str = "") -> dict[str, Any]:
         return self._update_work_order_queue_task(action="skip", task_id=task_id, reason=reason)
 
-    def resume_work_order_queue(self, *, max_tasks: Optional[int] = None) -> Dict[str, Any]:
+    def resume_work_order_queue(self, *, max_tasks: int | None = None) -> dict[str, Any]:
         return self.run_work_order_queue(max_tasks=max_tasks)
 
-    def generate_work_order_queue_dossier(self, queue: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def generate_work_order_queue_dossier(self, queue: dict[str, Any] | None = None) -> dict[str, Any]:
         if queue is None:
             queue = self.patch_plan_store.read_latest_work_order_queue()
         queue = dict(queue or {})
@@ -1014,7 +1017,7 @@ class PhoenixAutopilot:
         result["text"] = self.format_work_order_queue_dossier_result(result)
         return result
 
-    def generate_autonomy_acceptance_dossier(self, baseline_version: str = "") -> Dict[str, Any]:
+    def generate_autonomy_acceptance_dossier(self, baseline_version: str = "") -> dict[str, Any]:
         target = str(self.autopilot_config.get("target_version") or "").strip()
         stage = str(self.autopilot_config.get("active_stage") or target).strip()
         if not target:
@@ -1044,7 +1047,7 @@ class PhoenixAutopilot:
             "text": text,
         }
 
-    def _attach_work_order_queue_dossier(self, result: Dict[str, Any], queue: Dict[str, Any]) -> None:
+    def _attach_work_order_queue_dossier(self, result: dict[str, Any], queue: dict[str, Any]) -> None:
         try:
             dossier_result = self.generate_work_order_queue_dossier(queue)
             result["dossier"] = dossier_result.get("dossier") or {}
@@ -1052,7 +1055,7 @@ class PhoenixAutopilot:
         except Exception as exc:
             result["dossier_error"] = str(exc)
 
-    def _update_work_order_queue_task(self, *, action: str, task_id: str = "", reason: str = "") -> Dict[str, Any]:
+    def _update_work_order_queue_task(self, *, action: str, task_id: str = "", reason: str = "") -> dict[str, Any]:
         queue = self.patch_plan_store.read_latest_work_order_queue()
         queue = dict(queue or {})
         items = [dict(item) for item in queue.get("items") or []]
@@ -1114,7 +1117,7 @@ class PhoenixAutopilot:
         result["text"] = self.format_work_order_queue_result(result)
         return result
 
-    def _select_queue_recovery_task(self, items: List[Dict[str, Any]], task_id: str = "") -> Dict[str, Any]:
+    def _select_queue_recovery_task(self, items: list[dict[str, Any]], task_id: str = "") -> dict[str, Any]:
         clean = str(task_id or "").strip()
         if clean:
             for item in items:
@@ -1126,13 +1129,13 @@ class PhoenixAutopilot:
                 return item
         raise ValueError("No blocked queue task is available for recovery.")
 
-    def _is_queue_recovery_candidate(self, item: Dict[str, Any]) -> bool:
+    def _is_queue_recovery_candidate(self, item: dict[str, Any]) -> bool:
         status = str(item.get("status") or "")
         if status in {"completed", "skipped", "queued", "retry_ready"}:
             return False
         return bool(status or item.get("blockers") or item.get("recovery_action") == "retry_or_skip")
 
-    def _recalculate_work_order_queue(self, queue: Dict[str, Any]) -> None:
+    def _recalculate_work_order_queue(self, queue: dict[str, Any]) -> None:
         items = queue.get("items") or []
         blocked_items = [
             item
@@ -1159,7 +1162,7 @@ class PhoenixAutopilot:
             queue["next_action"] = "All queued Work Orders completed or skipped."
         queue["updated_at"] = _utc_now()
 
-    def _queue_memory_summary(self, loop_result: Dict[str, Any]) -> str:
+    def _queue_memory_summary(self, loop_result: dict[str, Any]) -> str:
         memory = loop_result.get("research_memory") or {}
         records = memory.get("records") or []
         if memory:
@@ -1167,7 +1170,7 @@ class PhoenixAutopilot:
                 f"Research Memory project={memory.get('project_id') or '(none)'} "
                 f"records={len(records)} errors={len(memory.get('errors') or [])}"
             )
-        counts: List[str] = []
+        counts: list[str] = []
         for item in loop_result.get("iterations") or []:
             context = item.get("memory_context") or {}
             if context:
@@ -1176,8 +1179,8 @@ class PhoenixAutopilot:
             return "Memory hits by iteration: " + ", ".join(counts)
         return ""
 
-    def _queue_eval_regression_summary(self, loop_result: Dict[str, Any]) -> str:
-        summaries: List[str] = []
+    def _queue_eval_regression_summary(self, loop_result: dict[str, Any]) -> str:
+        summaries: list[str] = []
         for item in loop_result.get("iterations") or []:
             eval_result = item.get("eval_regression") or {}
             if not eval_result:
@@ -1190,7 +1193,7 @@ class PhoenixAutopilot:
             )
         return "; ".join(summaries)
 
-    def format_work_order_queue_result(self, result: Dict[str, Any]) -> str:
+    def format_work_order_queue_result(self, result: dict[str, Any]) -> str:
         queue = result.get("queue") or {}
         paths = result.get("paths") or {}
         dossier = result.get("dossier") or {}
@@ -1253,7 +1256,7 @@ class PhoenixAutopilot:
             lines.extend(["", f"Dossier error: {result.get('dossier_error')}"])
         return "\n".join(lines).rstrip()
 
-    def format_work_order_queue_dossier_result(self, result: Dict[str, Any]) -> str:
+    def format_work_order_queue_dossier_result(self, result: dict[str, Any]) -> str:
         dossier = result.get("dossier") or {}
         paths = result.get("paths") or {}
         counts = dossier.get("counts") or {}
@@ -1292,8 +1295,8 @@ class PhoenixAutopilot:
     def run_patch_repair_loop(
         self,
         proposal_diff: str = "",
-        semantic_review: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        semantic_review: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         stage = str(self.autopilot_config.get("active_stage") or "v0.4")
         target = str(self.autopilot_config.get("target_version") or "v1.0")
         loop_id = _dt.datetime.now().strftime("patch_loop_%Y%m%d_%H%M%S")
@@ -1308,8 +1311,8 @@ class PhoenixAutopilot:
         eval_regression_enabled = bool(self.autopilot_config.get("patch_loop_eval_regression_enabled", True))
         eval_regression_blocking = bool(self.autopilot_config.get("patch_loop_eval_regression_blocking", False))
         workflow = ControlledPatchWorkflow(self.root)
-        iterations: List[Dict[str, Any]] = []
-        blockers: List[str] = []
+        iterations: list[dict[str, Any]] = []
+        blockers: list[str] = []
         repair_attempts_used = 0
         status = "blocked"
         next_action = "Inspect the patch loop record and repair the blocker."
@@ -1326,11 +1329,13 @@ class PhoenixAutopilot:
                 status = "stopped"
                 next_action = "Clear the Autopilot stop request before continuing the patch loop."
                 break
-            iteration: Dict[str, Any] = {
+            iteration: dict[str, Any] = {
                 "iteration": index,
                 "work_order_id": current_work_order.get("work_order_id", ""),
                 "work_order_source": current_work_order.get("source", ""),
-                "attempt_type": "repair" if str(current_work_order.get("source") or "") == "verification_failure_repair" else "initial",
+                "attempt_type": "repair"
+                if str(current_work_order.get("source") or "") == "verification_failure_repair"
+                else "initial",
                 "repair_attempt": repair_attempts_used
                 if str(current_work_order.get("source") or "") == "verification_failure_repair"
                 else 0,
@@ -1375,7 +1380,7 @@ class PhoenixAutopilot:
                 break
 
             diff_text = seeded_diff
-            model_payload: Dict[str, Any] = {}
+            model_payload: dict[str, Any] = {}
             if not diff_text:
                 model_payload = self._generate_patch_loop_diff(
                     loop_id=loop_id,
@@ -1410,7 +1415,9 @@ class PhoenixAutopilot:
             manifest_files = workflow.write_patch_manifest(session_id, manifest)
             manifest["manifest_files"] = manifest_files
             try:
-                Path(manifest_files["manifest_path"]).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+                Path(manifest_files["manifest_path"]).write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
             except Exception:
                 pass
             iteration["artifacts"]["manifest"] = manifest_files
@@ -1598,17 +1605,23 @@ class PhoenixAutopilot:
                 iteration["blockers"].append(message)
                 blockers.append(message)
                 status = "blocked"
-                next_action = "Inspect the repair Work Order and raise the repair limit only if the scope is still safe."
+                next_action = (
+                    "Inspect the repair Work Order and raise the repair limit only if the scope is still safe."
+                )
             else:
                 repair_status["limit_reason"] = "Patch loop reached max iterations."
                 status = "repair_needed"
-                next_action = "Patch loop reached its iteration limit after verification failure; inspect the repair Work Order."
+                next_action = (
+                    "Patch loop reached its iteration limit after verification failure; inspect the repair Work Order."
+                )
             iteration["repair"] = repair_status
             break
 
         if status == "repair_needed" and len(iterations) >= max_iterations:
             status = "blocked"
-            next_action = "Patch loop reached its iteration limit after verification failure; inspect the repair Work Order."
+            next_action = (
+                "Patch loop reached its iteration limit after verification failure; inspect the repair Work Order."
+            )
             blockers.append("Patch loop reached max iterations before verification passed.")
 
         result = {
@@ -1643,13 +1656,13 @@ class PhoenixAutopilot:
 
     def _patch_loop_memory_context(
         self,
-        work_order: Dict[str, Any],
-        inputs: Dict[str, Any],
+        work_order: dict[str, Any],
+        inputs: dict[str, Any],
         *,
         target: str,
         stage: str,
-    ) -> Dict[str, Any]:
-        context: Dict[str, Any] = {
+    ) -> dict[str, Any]:
+        context: dict[str, Any] = {
             "schema": "phoenix_patch_loop_memory_context_v1",
             "enabled": bool(
                 self.autopilot_config.get("patch_loop_memory_lookup_enabled", True)
@@ -1724,15 +1737,15 @@ class PhoenixAutopilot:
 
     def _rank_research_memory_records(
         self,
-        records: List[Dict[str, Any]],
+        records: list[dict[str, Any]],
         kind: str,
         query: str,
         editable_paths: Iterable[str],
         limit: int,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         query_tokens = set(self._memory_tokens(query))
         path_tokens = [str(path).lower() for path in editable_paths if str(path).strip()]
-        ranked: List[Tuple[float, int, Dict[str, Any]]] = []
+        ranked: list[tuple[float, int, dict[str, Any]]] = []
         recent_offset = max(len(records), 1)
         for index, record in enumerate(records):
             text = self._research_record_search_text(record, kind)
@@ -1755,7 +1768,7 @@ class PhoenixAutopilot:
                 continue
             ranked.append((score, index, record))
         ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        deduped: List[Tuple[float, Dict[str, Any]]] = []
+        deduped: list[tuple[float, dict[str, Any]]] = []
         seen_fingerprints = set()
         for score, _index, record in ranked:
             fingerprint = self._research_record_fingerprint(kind, record)
@@ -1767,7 +1780,7 @@ class PhoenixAutopilot:
                 break
         return [self._summarize_research_record(kind, record, score) for score, record in deduped]
 
-    def _research_duplicate_count(self, kind: str, records: List[Dict[str, Any]]) -> int:
+    def _research_duplicate_count(self, kind: str, records: list[dict[str, Any]]) -> int:
         seen = set()
         duplicates = 0
         for record in records:
@@ -1777,7 +1790,7 @@ class PhoenixAutopilot:
             seen.add(fingerprint)
         return duplicates
 
-    def _research_record_fingerprint(self, kind: str, record: Dict[str, Any]) -> str:
+    def _research_record_fingerprint(self, kind: str, record: dict[str, Any]) -> str:
         if kind == "failures":
             fields = [record.get("task"), record.get("output"), record.get("expected"), record.get("reason")]
         elif kind == "eval_cases":
@@ -1787,18 +1800,23 @@ class PhoenixAutopilot:
         elif kind == "hypotheses":
             fields = [record.get("statement"), record.get("confidence")]
         else:
-            fields = [record.get("summary"), record.get("source_type"), record.get("source_path"), record.get("content")]
+            fields = [
+                record.get("summary"),
+                record.get("source_type"),
+                record.get("source_path"),
+                record.get("content"),
+            ]
         text = "\n".join(str(item or "").strip().lower() for item in fields if str(item or "").strip())
         return re.sub(r"\s+", " ", text)[:2000] or str(record.get("id") or "")
 
-    def _memory_tokens(self, text: str) -> List[str]:
+    def _memory_tokens(self, text: str) -> list[str]:
         return [
             item.lower()
             for item in re.findall(r"[A-Za-z0-9_./:-]{2,}|[\u4e00-\u9fff]", str(text or ""))
             if item.strip()
         ]
 
-    def _research_record_search_text(self, record: Dict[str, Any], kind: str) -> str:
+    def _research_record_search_text(self, record: dict[str, Any], kind: str) -> str:
         fields = [
             record.get("id"),
             record.get("kind"),
@@ -1823,8 +1841,8 @@ class PhoenixAutopilot:
             fields.append(json.dumps(metadata, ensure_ascii=False, sort_keys=True))
         return "\n".join(str(item) for item in fields if item)
 
-    def _summarize_research_record(self, kind: str, record: Dict[str, Any], score: float) -> Dict[str, Any]:
-        item: Dict[str, Any] = {
+    def _summarize_research_record(self, kind: str, record: dict[str, Any], score: float) -> dict[str, Any]:
+        item: dict[str, Any] = {
             "id": str(record.get("id") or ""),
             "kind": kind,
             "score": round(float(score), 3),
@@ -1877,7 +1895,7 @@ class PhoenixAutopilot:
             )
         return item
 
-    def _patch_loop_memory_context_summary(self, memory_context: Dict[str, Any]) -> Dict[str, Any]:
+    def _patch_loop_memory_context_summary(self, memory_context: dict[str, Any]) -> dict[str, Any]:
         hits = memory_context.get("hits") or {}
         return {
             "enabled": bool(memory_context.get("enabled")),
@@ -1888,14 +1906,16 @@ class PhoenixAutopilot:
             "errors": list(memory_context.get("errors") or []),
         }
 
-    def _format_patch_loop_memory_prompt(self, memory_context: Optional[Dict[str, Any]]) -> str:
+    def _format_patch_loop_memory_prompt(self, memory_context: dict[str, Any] | None) -> str:
         if not memory_context or not memory_context.get("enabled"):
             return ""
         hits = memory_context.get("hits") or {}
         if not memory_context.get("hit_count"):
             errors = memory_context.get("errors") or []
             suffix = "\n".join(f"- {item}" for item in errors)
-            return "\n\nRelevant Research Memory:\n- No relevant records found." + (f"\nErrors:\n{suffix}" if suffix else "")
+            return "\n\nRelevant Research Memory:\n- No relevant records found." + (
+                f"\nErrors:\n{suffix}" if suffix else ""
+            )
         lines = [
             "",
             "",
@@ -1920,7 +1940,7 @@ class PhoenixAutopilot:
                 lines.append(self._format_memory_hit_for_prompt(kind, item))
         return "\n".join(lines)
 
-    def _format_memory_hit_for_prompt(self, kind: str, item: Dict[str, Any]) -> str:
+    def _format_memory_hit_for_prompt(self, kind: str, item: dict[str, Any]) -> str:
         prefix = f"- {item.get('id') or '(no id)'} score={item.get('score')}: "
         if kind == "failures":
             return (
@@ -1943,18 +1963,18 @@ class PhoenixAutopilot:
     def _run_patch_loop_eval_regression(
         self,
         *,
-        memory_context: Dict[str, Any],
+        memory_context: dict[str, Any],
         diff_text: str,
-        verify_result: Dict[str, Any],
-        iteration: Dict[str, Any],
-    ) -> Dict[str, Any]:
-        eval_cases = list(((memory_context.get("hits") or {}).get("eval_cases") or []))
+        verify_result: dict[str, Any],
+        iteration: dict[str, Any],
+    ) -> dict[str, Any]:
+        eval_cases = list((memory_context.get("hits") or {}).get("eval_cases") or [])
         try:
             limit = int(self.autopilot_config.get("patch_loop_eval_case_limit") or 8)
         except (TypeError, ValueError):
             limit = 8
         eval_cases = eval_cases[: min(max(limit, 1), 50)]
-        result: Dict[str, Any] = {
+        result: dict[str, Any] = {
             "schema": "phoenix_patch_loop_eval_regression_v1",
             "enabled": bool(self.autopilot_config.get("patch_loop_eval_regression_enabled", True)),
             "blocking": bool(self.autopilot_config.get("patch_loop_eval_regression_blocking", False)),
@@ -2015,7 +2035,7 @@ class PhoenixAutopilot:
         )
         return result
 
-    def _record_patch_loop_research_memory(self, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _record_patch_loop_research_memory(self, result: dict[str, Any]) -> dict[str, Any]:
         memory = {
             "enabled": bool(self.autopilot_config.get("patch_loop_research_memory_enabled", True)),
             "project_id": "",
@@ -2028,15 +2048,21 @@ class PhoenixAutopilot:
             project = self._patch_loop_research_project(result)
             project_id = str(project.get("project_id") or "")
             memory["project_id"] = project_id
-            linked_evidence: List[str] = []
+            linked_evidence: list[str] = []
 
-            def remember(kind: str, record: Dict[str, Any]) -> None:
+            def remember(kind: str, record: dict[str, Any]) -> None:
                 if not isinstance(record, dict):
                     return
                 item = {
                     "kind": kind,
                     "id": str(record.get("id") or ""),
-                    "summary": str(record.get("summary") or record.get("decision") or record.get("statement") or record.get("task") or ""),
+                    "summary": str(
+                        record.get("summary")
+                        or record.get("decision")
+                        or record.get("statement")
+                        or record.get("task")
+                        or ""
+                    ),
                 }
                 if record.get("source_path"):
                     item["source_path"] = str(record.get("source_path"))
@@ -2098,7 +2124,7 @@ class PhoenixAutopilot:
             memory["errors"].append(str(exc))
         return memory
 
-    def _patch_loop_research_project(self, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _patch_loop_research_project(self, result: dict[str, Any]) -> dict[str, Any]:
         configured = str(self.autopilot_config.get("patch_loop_research_project_id") or "").strip()
         if configured:
             return self.research_store.load_project(configured)
@@ -2122,10 +2148,10 @@ class PhoenixAutopilot:
     def _patch_loop_iteration_research_evidence(
         self,
         project_id: str,
-        result: Dict[str, Any],
-        iteration: Dict[str, Any],
-    ) -> List[Dict[str, Any]]:
-        records: List[Dict[str, Any]] = []
+        result: dict[str, Any],
+        iteration: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
         artifacts = iteration.get("artifacts") or {}
         loop_id = str(result.get("loop_id") or "")
         iteration_no = iteration.get("iteration")
@@ -2197,7 +2223,11 @@ class PhoenixAutopilot:
                     source_type="verification_result",
                     source_path=self._research_source_path(artifacts.get("pipeline") or {}),
                     content=self._clip_text(json.dumps(verify_result, ensure_ascii=False, indent=2), 5000),
-                    metadata={**base_metadata, "verify_ok": bool(verify_result.get("ok")), "command": verify_result.get("command")},
+                    metadata={
+                        **base_metadata,
+                        "verify_ok": bool(verify_result.get("ok")),
+                        "command": verify_result.get("command"),
+                    },
                 )
             )
         eval_regression = iteration.get("eval_regression") or {}
@@ -2244,10 +2274,10 @@ class PhoenixAutopilot:
     def _record_patch_loop_failure(
         self,
         project_id: str,
-        result: Dict[str, Any],
-        iteration: Dict[str, Any],
-        linked_evidence: List[str],
-    ) -> Dict[str, Any]:
+        result: dict[str, Any],
+        iteration: dict[str, Any],
+        linked_evidence: list[str],
+    ) -> dict[str, Any]:
         verify_result = iteration.get("verify_result") or {}
         output = (
             str(verify_result.get("stderr") or "").strip()
@@ -2272,7 +2302,7 @@ class PhoenixAutopilot:
             model=", ".join(str(item) for item in model_aliases),
         )
 
-    def _patch_loop_research_hypothesis(self, result: Dict[str, Any]) -> str:
+    def _patch_loop_research_hypothesis(self, result: dict[str, Any]) -> str:
         status = str(result.get("status") or "")
         loop_id = str(result.get("loop_id") or "")
         if status == "verified" and int(result.get("repair_attempts_used") or 0) > 0:
@@ -2287,7 +2317,7 @@ class PhoenixAutopilot:
             return f"Human approval remains the correct boundary before applying patch-loop diffs for {loop_id}."
         return f"Patch-loop evidence for {loop_id} should be retained as reusable research memory."
 
-    def _patch_loop_research_confidence(self, result: Dict[str, Any]) -> str:
+    def _patch_loop_research_confidence(self, result: dict[str, Any]) -> str:
         status = str(result.get("status") or "")
         if status == "verified":
             return "high"
@@ -2295,7 +2325,7 @@ class PhoenixAutopilot:
             return "medium"
         return "low"
 
-    def _patch_loop_research_decision(self, result: Dict[str, Any]) -> str:
+    def _patch_loop_research_decision(self, result: dict[str, Any]) -> str:
         status = str(result.get("status") or "")
         loop_id = str(result.get("loop_id") or "")
         if status == "verified":
@@ -2308,7 +2338,7 @@ class PhoenixAutopilot:
             return f"Keep Patch Loop {loop_id} blocked and use the repair Work Order or recorded failure evidence next."
         return f"Preserve Patch Loop {loop_id} evidence before continuing."
 
-    def _patch_loop_research_rationale(self, result: Dict[str, Any]) -> str:
+    def _patch_loop_research_rationale(self, result: dict[str, Any]) -> str:
         lines = [
             f"Status: {result.get('status')}",
             f"Next action: {result.get('next_action')}",
@@ -2320,7 +2350,7 @@ class PhoenixAutopilot:
             lines.append("Blockers: " + "; ".join(str(item) for item in blockers))
         return "\n".join(lines)
 
-    def _research_source_path(self, paths: Dict[str, Any]) -> str:
+    def _research_source_path(self, paths: dict[str, Any]) -> str:
         if not isinstance(paths, dict):
             return ""
         for key in (
@@ -2344,7 +2374,7 @@ class PhoenixAutopilot:
             return text
         return text[:limit].rstrip() + "\n...[truncated]"
 
-    def format_patch_loop_result(self, result: Dict[str, Any]) -> str:
+    def format_patch_loop_result(self, result: dict[str, Any]) -> str:
         lines = [
             "# Phoenix Autopilot Patch Loop",
             "",
@@ -2467,7 +2497,7 @@ class PhoenixAutopilot:
             value = 1
         return min(max(value, 1), 5)
 
-    def _patch_loop_max_repair_attempts(self, max_iterations: Optional[int] = None) -> int:
+    def _patch_loop_max_repair_attempts(self, max_iterations: int | None = None) -> int:
         if max_iterations is None:
             max_iterations = self._patch_loop_max_iterations()
         try:
@@ -2476,13 +2506,11 @@ class PhoenixAutopilot:
             value = 1
         return min(max(value, 0), max(max_iterations - 1, 0), 4)
 
-    def _patch_loop_models(self) -> List[str]:
+    def _patch_loop_models(self) -> list[str]:
         configured = self.autopilot_config.get("patch_loop_models") or []
         if isinstance(configured, str):
             candidates = [
-                item.strip()
-                for item in configured.replace(";", "\n").replace(",", "\n").splitlines()
-                if item.strip()
+                item.strip() for item in configured.replace(";", "\n").replace(",", "\n").splitlines() if item.strip()
             ]
         else:
             candidates = [str(item).strip() for item in configured if str(item).strip()]
@@ -2491,13 +2519,11 @@ class PhoenixAutopilot:
         models = self.committee_config.get("models", {})
         return [alias for alias in candidates if alias in models]
 
-    def _patch_loop_semantic_review_models(self) -> List[str]:
+    def _patch_loop_semantic_review_models(self) -> list[str]:
         configured = self.autopilot_config.get("patch_loop_semantic_review_models") or []
         if isinstance(configured, str):
             candidates = [
-                item.strip()
-                for item in configured.replace(";", "\n").replace(",", "\n").splitlines()
-                if item.strip()
+                item.strip() for item in configured.replace(";", "\n").replace(",", "\n").splitlines() if item.strip()
             ]
         else:
             candidates = [str(item).strip() for item in configured if str(item).strip()]
@@ -2516,10 +2542,10 @@ class PhoenixAutopilot:
         *,
         loop_id: str,
         iteration: int,
-        work_order: Dict[str, Any],
-        inputs: Dict[str, Any],
-        memory_context: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        work_order: dict[str, Any],
+        inputs: dict[str, Any],
+        memory_context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         models = self._patch_loop_models()
         allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
         if not models:
@@ -2560,10 +2586,10 @@ class PhoenixAutopilot:
 
     def _patch_loop_task(
         self,
-        work_order: Dict[str, Any],
-        inputs: Dict[str, Any],
+        work_order: dict[str, Any],
+        inputs: dict[str, Any],
         iteration: int,
-        memory_context: Optional[Dict[str, Any]] = None,
+        memory_context: dict[str, Any] | None = None,
     ) -> str:
         editable = list(inputs.get("editable_paths") or [])
         requirement = str(inputs.get("requirement") or "").strip()
@@ -2589,24 +2615,27 @@ class PhoenixAutopilot:
         *,
         loop_id: str,
         iteration: int,
-        work_order: Dict[str, Any],
-        inputs: Dict[str, Any],
+        work_order: dict[str, Any],
+        inputs: dict[str, Any],
         diff_text: str,
-        manifest: Dict[str, Any],
-        memory_context: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        manifest: dict[str, Any],
+        memory_context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         models = self._patch_loop_semantic_review_models()
         allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
         if not models:
-            return self._normalize_patch_semantic_review(
-                {
-                    "ok": False,
-                    "verdict": "BLOCK",
-                    "reason": "No semantic review models are configured.",
-                    "models": [],
-                    "dry_run": not allow_remote,
-                }
-            ) or {}
+            return (
+                self._normalize_patch_semantic_review(
+                    {
+                        "ok": False,
+                        "verdict": "BLOCK",
+                        "reason": "No semantic review models are configured.",
+                        "models": [],
+                        "dry_run": not allow_remote,
+                    }
+                )
+                or {}
+            )
         task = self._patch_semantic_review_task(work_order, inputs, diff_text, manifest, memory_context=memory_context)
         try:
             runner = CommitteeRunner(self._committee_config_for_models(models), self.committee_config_path)
@@ -2626,25 +2655,28 @@ class PhoenixAutopilot:
             review["models"] = models
             return review
         except Exception as exc:
-            return self._normalize_patch_semantic_review(
-                {
-                    "ok": False,
-                    "verdict": "BLOCK",
-                    "reason": str(exc),
-                    "error": str(exc),
-                    "diagnosis": explain_provider_error(str(exc)),
-                    "models": models,
-                    "dry_run": not allow_remote,
-                }
-            ) or {}
+            return (
+                self._normalize_patch_semantic_review(
+                    {
+                        "ok": False,
+                        "verdict": "BLOCK",
+                        "reason": str(exc),
+                        "error": str(exc),
+                        "diagnosis": explain_provider_error(str(exc)),
+                        "models": models,
+                        "dry_run": not allow_remote,
+                    }
+                )
+                or {}
+            )
 
     def _patch_semantic_review_task(
         self,
-        work_order: Dict[str, Any],
-        inputs: Dict[str, Any],
+        work_order: dict[str, Any],
+        inputs: dict[str, Any],
         diff_text: str,
-        manifest: Dict[str, Any],
-        memory_context: Optional[Dict[str, Any]] = None,
+        manifest: dict[str, Any],
+        memory_context: dict[str, Any] | None = None,
     ) -> str:
         manifest_summary = {
             "risk_level": manifest.get("risk_level"),
@@ -2678,7 +2710,7 @@ class PhoenixAutopilot:
             "After the VERDICT line, include: key evidence, semantic risks, scope check, and required fixes."
         )
 
-    def _semantic_review_from_payload(self, payload: Dict[str, Any], report: str, *, dry_run: bool) -> Dict[str, Any]:
+    def _semantic_review_from_payload(self, payload: dict[str, Any], report: str, *, dry_run: bool) -> dict[str, Any]:
         outputs = []
         verdicts = []
         for item in payload.get("results") or []:
@@ -2699,14 +2731,17 @@ class PhoenixAutopilot:
         ok = bool(verdict == "APPROVE" and not dry_run)
         if dry_run:
             reason = "Semantic review was dry-run; apply cannot be approved without a live model verdict."
-        return self._normalize_patch_semantic_review(
-            {
-                "ok": ok,
-                "verdict": verdict,
-                "reason": reason,
-                "dry_run": dry_run,
-            }
-        ) or {}
+        return (
+            self._normalize_patch_semantic_review(
+                {
+                    "ok": ok,
+                    "verdict": verdict,
+                    "reason": reason,
+                    "dry_run": dry_run,
+                }
+            )
+            or {}
+        )
 
     def _parse_semantic_verdict(self, text: str) -> str:
         match = re.search(r"(?im)^\s*VERDICT\s*:\s*(APPROVE|BLOCK|NEEDS_CHANGES)\b", text)
@@ -2714,7 +2749,7 @@ class PhoenixAutopilot:
             return match.group(1).upper()
         return "BLOCK"
 
-    def _semantic_review_reason(self, outputs: List[str]) -> str:
+    def _semantic_review_reason(self, outputs: list[str]) -> str:
         for output in outputs:
             for line in str(output or "").splitlines():
                 clean = line.strip()
@@ -2722,7 +2757,7 @@ class PhoenixAutopilot:
                     return clean[:500]
         return "No semantic review rationale was provided."
 
-    def _normalize_patch_semantic_review(self, review: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    def _normalize_patch_semantic_review(self, review: dict[str, Any] | None) -> dict[str, Any] | None:
         if review is None:
             return None
         verdict = str(review.get("verdict") or ("APPROVE" if review.get("ok") else "BLOCK")).strip().upper()
@@ -2762,7 +2797,7 @@ class PhoenixAutopilot:
         path.write_text(diff_text.rstrip() + "\n", encoding="utf-8")
         return str(path)
 
-    def _write_patch_semantic_review(self, session_id: str, review: Dict[str, Any]) -> Dict[str, str]:
+    def _write_patch_semantic_review(self, session_id: str, review: dict[str, Any]) -> dict[str, str]:
         session_dir = (self.root / "patch_sessions" / session_id).resolve()
         try:
             session_dir.relative_to((self.root / "patch_sessions").resolve())
@@ -2775,7 +2810,7 @@ class PhoenixAutopilot:
         md_path.write_text(self._format_patch_semantic_review_markdown(review), encoding="utf-8")
         return {"review_path": str(json_path), "summary_path": str(md_path)}
 
-    def _format_patch_semantic_review_markdown(self, review: Dict[str, Any]) -> str:
+    def _format_patch_semantic_review_markdown(self, review: dict[str, Any]) -> str:
         lines = [
             "# Phoenix Patch Semantic Review Gate",
             "",
@@ -2796,7 +2831,7 @@ class PhoenixAutopilot:
             lines.extend(["", "## Diagnosis", "", str(review.get("diagnosis"))])
         return "\n".join(lines).rstrip() + "\n"
 
-    def _write_patch_loop_record(self, result: Dict[str, Any]) -> Dict[str, str]:
+    def _write_patch_loop_record(self, result: dict[str, Any]) -> dict[str, str]:
         root = self.root / "patch_sessions" / "autopilot_loops"
         root.mkdir(parents=True, exist_ok=True)
         loop_id = str(result.get("loop_id") or _dt.datetime.now().strftime("patch_loop_%Y%m%d_%H%M%S"))
@@ -2815,7 +2850,7 @@ class PhoenixAutopilot:
             "latest_summary_path": str(latest_md),
         }
 
-    def _record_patch_loop_stage_progress(self, result: Dict[str, Any]) -> None:
+    def _record_patch_loop_stage_progress(self, result: dict[str, Any]) -> None:
         if not bool(self.autopilot_config.get("auto_stage_plan", True)):
             return
         stage = str(result.get("active_stage") or self.autopilot_config.get("active_stage") or "v0.4")
@@ -2863,7 +2898,7 @@ class PhoenixAutopilot:
         except Exception:
             return
 
-    def _git_commit_checkpoint(self, result: Dict[str, Any]) -> bool:
+    def _git_commit_checkpoint(self, result: dict[str, Any]) -> bool:
         paths = self._git_checkpoint_paths()
         if not paths:
             result["details"].append("Commit skipped: no explicit git_checkpoint_paths configured.")
@@ -2891,7 +2926,7 @@ class PhoenixAutopilot:
         result["details"].append(f"Committed explicit checkpoint paths: {', '.join(paths)}")
         return True
 
-    def _git_tag_checkpoint(self, result: Dict[str, Any]) -> None:
+    def _git_tag_checkpoint(self, result: dict[str, Any]) -> None:
         tag_name = str(self.autopilot_config.get("git_tag_name") or "").strip()
         if not tag_name:
             result["details"].append("Tag skipped: no git_tag_name configured.")
@@ -2914,8 +2949,8 @@ class PhoenixAutopilot:
         result["tag"] = tag_name
         result["details"].append(f"Created tag: {tag_name}")
 
-    def _git_checkpoint_paths(self) -> List[str]:
-        paths: List[str] = []
+    def _git_checkpoint_paths(self) -> list[str]:
+        paths: list[str] = []
         for item in self._raw_git_checkpoint_path_items():
             if not item:
                 continue
@@ -2924,7 +2959,7 @@ class PhoenixAutopilot:
                 paths.append(safe)
         return paths
 
-    def _raw_git_checkpoint_path_items(self) -> List[str]:
+    def _raw_git_checkpoint_path_items(self) -> list[str]:
         raw = self.autopilot_config.get("git_checkpoint_paths") or []
         if isinstance(raw, str):
             return [part.strip() for part in raw.replace(";", "\n").replace(",", "\n").splitlines() if part.strip()]
@@ -2975,7 +3010,7 @@ class PhoenixAutopilot:
             raise ValueError(f"Path escapes Phoenix root: {raw}") from exc
         return resolved
 
-    def _run_git(self, args: List[str]) -> Dict[str, Any]:
+    def _run_git(self, args: list[str]) -> dict[str, Any]:
         completed = subprocess.run(
             ["git", *args],
             cwd=self.root,
@@ -2997,7 +3032,7 @@ class PhoenixAutopilot:
         forbidden = set(" ~^:?*[\\")
         return not any(char in forbidden for char in value)
 
-    def _config_with_deepseek_key_file(self) -> Dict[str, Any]:
+    def _config_with_deepseek_key_file(self) -> dict[str, Any]:
         config = json.loads(json.dumps(self.committee_config))
         raw_key_file = str(self.autopilot_config.get("deepseek_key_file") or "").strip()
         if not raw_key_file:
@@ -3013,12 +3048,10 @@ class PhoenixAutopilot:
                 provider["api_key_file"] = str(key_path)
         return config
 
-    def _deepseek_provider_ids(self, config: Optional[Dict[str, Any]] = None) -> set:
+    def _deepseek_provider_ids(self, config: dict[str, Any] | None = None) -> set:
         source = config or self.committee_config
         explicit = {
-            str(item).strip()
-            for item in self.autopilot_config.get("deepseek_provider_ids", [])
-            if str(item).strip()
+            str(item).strip() for item in self.autopilot_config.get("deepseek_provider_ids", []) if str(item).strip()
         }
         if explicit:
             return explicit
@@ -3029,7 +3062,7 @@ class PhoenixAutopilot:
             if "deepseek" in f"{provider_name} {provider.get('base_url', '')}".lower()
         }
 
-    def _selected_models(self) -> List[str]:
+    def _selected_models(self) -> list[str]:
         configured = [str(item).strip() for item in self.autopilot_config.get("models", []) if str(item).strip()]
         models = self.committee_config.get("models", {})
         if configured:
@@ -3048,20 +3081,19 @@ class PhoenixAutopilot:
                 local.append(alias)
         return (deepseek[:4] + local[:2]) or sorted(models)[:4]
 
-    def _provider_health(self, selected_models: List[str]) -> List[Dict[str, Any]]:
-        results: List[Dict[str, Any]] = []
+    def _provider_health(self, selected_models: list[str]) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
         effective_config = self._config_with_deepseek_key_file()
         runner = CommitteeRunner(effective_config, self.committee_config_path)
         allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
         selected_provider_ids = {
-            str(effective_config.get("models", {}).get(alias, {}).get("provider") or "")
-            for alias in selected_models
+            str(effective_config.get("models", {}).get(alias, {}).get("provider") or "") for alias in selected_models
         }
         for name, provider in sorted(effective_config.get("providers", {}).items()):
             base_url = str(provider.get("base_url") or "").strip()
             local = bool(provider.get("local"))
             key_source = self._key_source(provider)
-            entry: Dict[str, Any] = {
+            entry: dict[str, Any] = {
                 "provider": name,
                 "base_url": base_url,
                 "local": local,
@@ -3093,7 +3125,7 @@ class PhoenixAutopilot:
             results.append(entry)
         return results
 
-    def _key_source(self, provider: Dict[str, Any]) -> str:
+    def _key_source(self, provider: dict[str, Any]) -> str:
         if provider.get("local"):
             return "not required"
         if str(provider.get("api_key") or "").strip():
@@ -3108,8 +3140,8 @@ class PhoenixAutopilot:
             return f"missing env:{env_name}"
         return "missing key"
 
-    def _run_verification(self) -> List[Dict[str, Any]]:
-        checks: List[Dict[str, Any]] = []
+    def _run_verification(self) -> list[dict[str, Any]]:
+        checks: list[dict[str, Any]] = []
         for raw in self.autopilot_config.get("verification_commands", []):
             if isinstance(raw, list):
                 args = [str(part) for part in raw if str(part).strip()]
@@ -3163,10 +3195,10 @@ class PhoenixAutopilot:
         stage: str,
         target: str,
         cycle_id: str,
-        models: List[str],
-        health: List[Dict[str, Any]],
-        verification: List[Dict[str, Any]],
-    ) -> Dict[str, Any]:
+        models: list[str],
+        health: list[dict[str, Any]],
+        verification: list[dict[str, Any]],
+    ) -> dict[str, Any]:
         allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
         task = self._committee_task(stage, target, health, verification)
         files = self._review_files(stage)
@@ -3203,7 +3235,7 @@ class PhoenixAutopilot:
                 "diagnosis": explain_provider_error(str(exc)),
             }
 
-    def _committee_config_for_models(self, models: List[str]) -> Dict[str, Any]:
+    def _committee_config_for_models(self, models: list[str]) -> dict[str, Any]:
         config = json.loads(json.dumps(self.reliability_store.enrich_config(self._config_with_deepseek_key_file())))
         settings = config.setdefault("settings", {})
         review_max_file_chars = int(self.autopilot_config.get("review_max_file_chars") or 12000)
@@ -3230,15 +3262,17 @@ class PhoenixAutopilot:
         self,
         stage: str,
         target: str,
-        health: List[Dict[str, Any]],
-        verification: List[Dict[str, Any]],
+        health: list[dict[str, Any]],
+        verification: list[dict[str, Any]],
     ) -> str:
         health_lines = []
         for item in health:
             status = "OK" if item.get("ok") else "ERROR"
             scope = "selected" if item.get("selected") else "optional"
             detail = item.get("diagnosis") or f"{item.get('model_count', 0)} model(s)"
-            health_lines.append(f"- {item.get('provider')}: {status}; scope={scope}; key={item.get('key_source')}; {detail}")
+            health_lines.append(
+                f"- {item.get('provider')}: {status}; scope={scope}; key={item.get('key_source')}; {detail}"
+            )
         verification_lines = []
         for item in verification:
             status = "PASS" if item.get("ok") else "FAIL"
@@ -3251,12 +3285,8 @@ class PhoenixAutopilot:
             f"Target version: {target}\n\n"
             "Phoenix self-iteration goal:\n"
             f"{self.autopilot_config.get('self_iteration_goal') or DEFAULT_AUTOPILOT_CONFIG['self_iteration_goal']}\n\n"
-            "Current cycle provider health:\n"
-            + "\n".join(health_lines)
-            + "\n\n"
-            "Current cycle local verification:\n"
-            + "\n".join(verification_lines)
-            + "\n\n"
+            "Current cycle provider health:\n" + "\n".join(health_lines) + "\n\n"
+            "Current cycle local verification:\n" + "\n".join(verification_lines) + "\n\n"
             "Important: the current cycle evidence above is authoritative. Older draft notes may describe prior failed key attempts and must not override the current health results. Optional/non-selected provider failures are not blocking for this cycle unless the selected committee models depend on them.\n\n"
             "Judge whether this stage is moving safely toward the roadmap. Focus on:\n"
             "1. Whether the implementation matches AUTONOMOUS_PROTOCOL.md.\n"
@@ -3266,7 +3296,7 @@ class PhoenixAutopilot:
             "Return: Key judgment, evidence, risks, required fixes, and acceptance decision."
         )
 
-    def _review_files(self, stage: str) -> List[str]:
+    def _review_files(self, stage: str) -> list[str]:
         candidates = [
             "README.md",
             "ROADMAP.md",
@@ -3305,19 +3335,17 @@ class PhoenixAutopilot:
             if safe.is_file():
                 configured.append(str(safe))
         default_files = [str(self.root / item) for item in candidates if (self.root / item).exists()]
-        merged: List[str] = []
+        merged: list[str] = []
         for item in configured + default_files:
             if item not in merged:
                 merged.append(item)
         return merged
 
-    def _patch_work_order_files(self, stage: str) -> List[str]:
+    def _patch_work_order_files(self, stage: str) -> list[str]:
         configured = self.autopilot_config.get("patch_work_order_files") or []
         if isinstance(configured, str):
             raw_items = [
-                item.strip()
-                for item in configured.replace(";", "\n").replace(",", "\n").splitlines()
-                if item.strip()
+                item.strip() for item in configured.replace(";", "\n").replace(",", "\n").splitlines() if item.strip()
             ]
         else:
             raw_items = [str(item).strip() for item in configured if str(item).strip()]
@@ -3326,20 +3354,17 @@ class PhoenixAutopilot:
         safe, _rejected = self.patch_plan_store.normalize_editable_paths(raw_items)
         return [str(self.root / item) for item in safe]
 
-    def _deepseek_ok(self, payload: Dict[str, Any]) -> bool:
+    def _deepseek_ok(self, payload: dict[str, Any]) -> bool:
         deepseek_provider_ids = self._deepseek_provider_ids()
         for item in payload.get("results", []):
             if str(item.get("provider") or "") in deepseek_provider_ids and item.get("ok"):
                 return True
-            marker = " ".join(
-                str(item.get(key) or "")
-                for key in ("alias", "provider", "model")
-            ).lower()
+            marker = " ".join(str(item.get(key) or "") for key in ("alias", "provider", "model")).lower()
             if "deepseek" in marker and item.get("ok"):
                 return True
         return False
 
-    def _decision(self, verification: List[Dict[str, Any]], committee: Dict[str, Any]) -> Dict[str, Any]:
+    def _decision(self, verification: list[dict[str, Any]], committee: dict[str, Any]) -> dict[str, Any]:
         verification_ok = all(item.get("ok") for item in verification) if verification else False
         require_deepseek = bool(self.autopilot_config.get("require_deepseek", True))
         deepseek_ok = bool(committee.get("deepseek_ok"))
@@ -3351,7 +3376,9 @@ class PhoenixAutopilot:
             summary = "Core gates passed, but at least one committee participant reported an issue."
         elif verification_ok and require_deepseek and committee.get("dry_run") and not deepseek_ok:
             status = "NEEDS_ATTENTION"
-            summary = "Local verification passed, but live DeepSeek acceptance is still required because this was a dry run."
+            summary = (
+                "Local verification passed, but live DeepSeek acceptance is still required because this was a dry run."
+            )
         else:
             status = "BLOCKED"
             summary = "Required verification or DeepSeek acceptance did not pass."
@@ -3369,11 +3396,11 @@ class PhoenixAutopilot:
         cycle_id: str,
         stage: str,
         target: str,
-        selected_models: List[str],
-        health: List[Dict[str, Any]],
-        verification: List[Dict[str, Any]],
-        committee: Dict[str, Any],
-        decision: Dict[str, Any],
+        selected_models: list[str],
+        health: list[dict[str, Any]],
+        verification: list[dict[str, Any]],
+        committee: dict[str, Any],
+        decision: dict[str, Any],
     ) -> AutopilotRecord:
         autopilot_dir = self.root / "docs" / "autopilot"
         verification_dir = self.root / "docs" / "verification"
@@ -3426,12 +3453,12 @@ class PhoenixAutopilot:
         cycle_id: str,
         stage: str,
         target: str,
-        selected_models: List[str],
-        health: List[Dict[str, Any]],
-        verification: List[Dict[str, Any]],
-        committee: Dict[str, Any],
-        decision: Dict[str, Any],
-    ) -> Tuple[AutopilotRecord, List[str]]:
+        selected_models: list[str],
+        health: list[dict[str, Any]],
+        verification: list[dict[str, Any]],
+        committee: dict[str, Any],
+        decision: dict[str, Any],
+    ) -> tuple[AutopilotRecord, list[str]]:
         try:
             return (
                 self._write_records(
@@ -3468,7 +3495,7 @@ class PhoenixAutopilot:
         cycle_id: str,
         stage: str,
         target: str,
-        verification: List[Dict[str, Any]],
+        verification: list[dict[str, Any]],
     ) -> str:
         lines = [
             f"# Phoenix {stage} Autopilot Verification",
@@ -3495,10 +3522,10 @@ class PhoenixAutopilot:
         cycle_id: str,
         stage: str,
         target: str,
-        models: List[str],
-        health: List[Dict[str, Any]],
-        committee: Dict[str, Any],
-        decision: Dict[str, Any],
+        models: list[str],
+        health: list[dict[str, Any]],
+        committee: dict[str, Any],
+        decision: dict[str, Any],
     ) -> str:
         lines = [
             f"# Phoenix {stage} Autopilot Committee Review",
@@ -3516,7 +3543,9 @@ class PhoenixAutopilot:
         for item in health:
             status = "OK" if item.get("ok") else "ERROR"
             scope = "selected" if item.get("selected") else "optional"
-            lines.append(f"- `{item.get('provider')}`: {status}; {scope}; {item.get('diagnosis') or item.get('model_count')}")
+            lines.append(
+                f"- `{item.get('provider')}`: {status}; {scope}; {item.get('diagnosis') or item.get('model_count')}"
+            )
         lines.extend(["", "## Summary", "", str(decision.get("summary") or "")])
         if committee.get("error"):
             lines.extend(["", "## Committee Error", "", str(committee.get("error"))])
@@ -3529,44 +3558,47 @@ class PhoenixAutopilot:
         cycle_id: str,
         stage: str,
         target: str,
-        models: List[str],
-        health: List[Dict[str, Any]],
-        verification: List[Dict[str, Any]],
-        committee: Dict[str, Any],
-        decision: Dict[str, Any],
+        models: list[str],
+        health: list[dict[str, Any]],
+        verification: list[dict[str, Any]],
+        committee: dict[str, Any],
+        decision: dict[str, Any],
     ) -> str:
-        return "\n".join(
-            [
-                f"# Phoenix Autopilot Cycle `{cycle_id}`",
-                "",
-                f"- Stage: `{stage}`",
-                f"- Target: `{target}`",
-                f"- Status: `{decision.get('status')}`",
-                f"- Summary: {decision.get('summary')}",
-                f"- Models: `{', '.join(models) or 'auto'}`",
-                f"- Verification checks: `{sum(1 for item in verification if item.get('ok'))}/{len(verification)}`",
-                f"- DeepSeek OK: `{decision.get('deepseek_ok')}`",
-                f"- Committee report: `{committee.get('report_path') or '(not generated)'}`",
-                "",
-                "## Provider Health",
-                "",
-                *[
-                    f"- `{item.get('provider')}`: {'OK' if item.get('ok') else 'ERROR'}; {'selected' if item.get('selected') else 'optional'}; {item.get('diagnosis') or str(item.get('model_count')) + ' model(s)'}"
-                    for item in health
-                ],
-            ]
-        ).rstrip() + "\n"
+        return (
+            "\n".join(
+                [
+                    f"# Phoenix Autopilot Cycle `{cycle_id}`",
+                    "",
+                    f"- Stage: `{stage}`",
+                    f"- Target: `{target}`",
+                    f"- Status: `{decision.get('status')}`",
+                    f"- Summary: {decision.get('summary')}",
+                    f"- Models: `{', '.join(models) or 'auto'}`",
+                    f"- Verification checks: `{sum(1 for item in verification if item.get('ok'))}/{len(verification)}`",
+                    f"- DeepSeek OK: `{decision.get('deepseek_ok')}`",
+                    f"- Committee report: `{committee.get('report_path') or '(not generated)'}`",
+                    "",
+                    "## Provider Health",
+                    "",
+                    *[
+                        f"- `{item.get('provider')}`: {'OK' if item.get('ok') else 'ERROR'}; {'selected' if item.get('selected') else 'optional'}; {item.get('diagnosis') or str(item.get('model_count')) + ' model(s)'}"
+                        for item in health
+                    ],
+                ]
+            ).rstrip()
+            + "\n"
+        )
 
     def _format_status(
         self,
         record: AutopilotRecord,
-        health: List[Dict[str, Any]],
-        verification: List[Dict[str, Any]],
-        committee: Dict[str, Any],
-        decision: Dict[str, Any],
-        stage_plan: Optional[Dict[str, Any]] = None,
-        checkpoint: Optional[Dict[str, Any]] = None,
-        runtime_errors: Optional[List[str]] = None,
+        health: list[dict[str, Any]],
+        verification: list[dict[str, Any]],
+        committee: dict[str, Any],
+        decision: dict[str, Any],
+        stage_plan: dict[str, Any] | None = None,
+        checkpoint: dict[str, Any] | None = None,
+        runtime_errors: list[str] | None = None,
     ) -> str:
         lines = [
             "# Phoenix Autopilot Cycle",
@@ -3628,7 +3660,7 @@ class PhoenixAutopilot:
             lines.extend(["", "Committee error:", str(committee.get("error"))])
         return "\n".join(lines).rstrip()
 
-    def _format_loop_status(self, state: Dict[str, Any], cycles: List[Dict[str, Any]]) -> str:
+    def _format_loop_status(self, state: dict[str, Any], cycles: list[dict[str, Any]]) -> str:
         lines = [
             "# Phoenix Autopilot Loop",
             "",

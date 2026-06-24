@@ -7,9 +7,10 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 
 @dataclass
@@ -17,10 +18,10 @@ class PatchApplyResult:
     ok: bool
     message: str
     backup_dir: str = ""
-    touched_files: Optional[List[str]] = None
-    analysis: Optional[Dict[str, Any]] = None
+    touched_files: list[str] | None = None
+    analysis: dict[str, Any] | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "message": self.message,
@@ -74,16 +75,16 @@ class ControlledPatchWorkflow:
             raise ValueError(f"Target is outside allowed root: {item}") from exc
         return rel.as_posix()
 
-    def relative_paths(self, paths: Iterable[str | Path]) -> List[str]:
-        clean: List[str] = []
+    def relative_paths(self, paths: Iterable[str | Path]) -> list[str]:
+        clean: list[str] = []
         for path in paths:
             rel = self.relative_path(path)
             if rel not in clean:
                 clean.append(rel)
         return clean
 
-    def extract_patch_paths(self, patch_text: str) -> List[str]:
-        paths: List[str] = []
+    def extract_patch_paths(self, patch_text: str) -> list[str]:
+        paths: list[str] = []
         for raw in patch_text.splitlines():
             line = raw.strip()
             if line.startswith("diff --git "):
@@ -93,7 +94,7 @@ class ControlledPatchWorkflow:
             elif line.startswith("--- ") or line.startswith("+++ "):
                 value = line[4:].strip().split("\t", 1)[0]
                 paths.append(value)
-        clean: List[str] = []
+        clean: list[str] = []
         for value in paths:
             if not value or value == "/dev/null":
                 continue
@@ -104,7 +105,7 @@ class ControlledPatchWorkflow:
                 clean.append(value)
         return clean
 
-    def normalize_allowed_paths(self, allowed_paths: Optional[Iterable[str | Path]]) -> List[str]:
+    def normalize_allowed_paths(self, allowed_paths: Iterable[str | Path] | None) -> list[str]:
         if not allowed_paths:
             return []
         return self.relative_paths(allowed_paths)
@@ -112,8 +113,8 @@ class ControlledPatchWorkflow:
     def validate_patch_paths(
         self,
         patch_text: str,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
-    ) -> Tuple[bool, List[str], str]:
+        allowed_paths: Iterable[str | Path] | None = None,
+    ) -> tuple[bool, list[str], str]:
         paths = self.extract_patch_paths(patch_text)
         if not paths:
             return False, [], "No file paths found in patch."
@@ -138,11 +139,11 @@ class ControlledPatchWorkflow:
     def analyze_patch(
         self,
         patch_text: str,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
-    ) -> Dict[str, Any]:
+        allowed_paths: Iterable[str | Path] | None = None,
+    ) -> dict[str, Any]:
         allowed = set(self.normalize_allowed_paths(allowed_paths)) if allowed_paths else set()
-        files: Dict[str, Dict[str, Any]] = {}
-        warnings: List[str] = []
+        files: dict[str, dict[str, Any]] = {}
+        warnings: list[str] = []
         current_path = ""
         old_path = ""
         new_path = ""
@@ -155,7 +156,7 @@ class ControlledPatchWorkflow:
                 value = value[2:]
             return value.replace("\\", "/").strip("/")
 
-        def file_entry(path: str) -> Dict[str, Any]:
+        def file_entry(path: str) -> dict[str, Any]:
             return files.setdefault(
                 path,
                 {
@@ -254,7 +255,7 @@ class ControlledPatchWorkflow:
     def check_patch(
         self,
         patch_text: str,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> PatchApplyResult:
         analysis = self.analyze_patch(patch_text, allowed_paths=allowed_paths)
         ok, paths, message = self.validate_patch_paths(patch_text, allowed_paths=allowed_paths)
@@ -276,14 +277,16 @@ class ControlledPatchWorkflow:
         finally:
             Path(patch_path).unlink(missing_ok=True)
         if check.returncode != 0:
-            return PatchApplyResult(False, f"Patch check failed:\n{check.stderr or check.stdout}", touched_files=paths, analysis=analysis)
+            return PatchApplyResult(
+                False, f"Patch check failed:\n{check.stderr or check.stdout}", touched_files=paths, analysis=analysis
+            )
         return PatchApplyResult(True, "Patch check passed.", touched_files=paths, analysis=analysis)
 
-    def _patch_risk(self, check_result: PatchApplyResult) -> Tuple[str, List[str]]:
+    def _patch_risk(self, check_result: PatchApplyResult) -> tuple[str, list[str]]:
         analysis = check_result.analysis or {}
         warnings = [str(item) for item in analysis.get("warnings") or []]
         files = list(analysis.get("files") or [])
-        reasons: List[str] = []
+        reasons: list[str] = []
         if not check_result.ok:
             reasons.append(check_result.message)
         for warning in warnings:
@@ -322,8 +325,8 @@ class ControlledPatchWorkflow:
             level = "low"
         return level, sorted(set(reason for reason in reasons if reason))
 
-    def _verification_plan(self, touched_files: Iterable[str], verification_command: str = "") -> List[Dict[str, Any]]:
-        steps: List[Dict[str, Any]] = []
+    def _verification_plan(self, touched_files: Iterable[str], verification_command: str = "") -> list[dict[str, Any]]:
+        steps: list[dict[str, Any]] = []
         command = verification_command.strip()
         if command:
             steps.append(
@@ -357,10 +360,10 @@ class ControlledPatchWorkflow:
         self,
         patch_text: str,
         requirement: str = "",
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
         approved: bool = False,
         verification_command: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         check_result = self.check_patch(patch_text, allowed_paths=allowed_paths)
         touched = list(check_result.touched_files or [])
         risk_level, risk_reasons = self._patch_risk(check_result)
@@ -382,7 +385,7 @@ class ControlledPatchWorkflow:
             "verification_plan": self._verification_plan(touched, verification_command),
         }
 
-    def format_patch_manifest_markdown(self, manifest: Dict[str, Any]) -> str:
+    def format_patch_manifest_markdown(self, manifest: dict[str, Any]) -> str:
         lines = [
             "# Phoenix Patch Manifest",
             "",
@@ -417,7 +420,7 @@ class ControlledPatchWorkflow:
         lines.append("```")
         return "\n".join(lines).rstrip() + "\n"
 
-    def write_patch_manifest(self, session_id: str, manifest: Dict[str, Any]) -> Dict[str, str]:
+    def write_patch_manifest(self, session_id: str, manifest: dict[str, Any]) -> dict[str, str]:
         if not session_id:
             raise ValueError("Patch session ID is required.")
         session_dir = (self.session_root / session_id).resolve()
@@ -430,19 +433,23 @@ class ControlledPatchWorkflow:
         md_path = session_dir / "patch_manifest.md"
         json_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         md_path.write_text(self.format_patch_manifest_markdown(manifest), encoding="utf-8")
-        payload = {"manifest_path": str(json_path), "summary_path": str(md_path), "risk_level": manifest.get("risk_level")}
+        payload = {
+            "manifest_path": str(json_path),
+            "summary_path": str(md_path),
+            "risk_level": manifest.get("risk_level"),
+        }
         self.record_event(session_id, "patch_manifest_written", payload)
         return payload
 
     def build_patch_pipeline_plan(
         self,
-        manifest: Dict[str, Any],
+        manifest: dict[str, Any],
         *,
         review_status: str = "not_requested",
-        work_order: Optional[Dict[str, Any]] = None,
-        apply_result: Optional[Dict[str, Any]] = None,
-        verify_result: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        work_order: dict[str, Any] | None = None,
+        apply_result: dict[str, Any] | None = None,
+        verify_result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         check = manifest.get("check") or {}
         check_ok = bool(check.get("ok"))
         approved = bool(manifest.get("approved"))
@@ -472,12 +479,16 @@ class ControlledPatchWorkflow:
             },
             {
                 "name": "apply_patch",
-                "status": "done" if apply_ok else ("ready" if can_apply else ("blocked" if not check_ok else "waiting")),
+                "status": "done"
+                if apply_ok
+                else ("ready" if can_apply else ("blocked" if not check_ok else "waiting")),
                 "summary": (apply_result or {}).get("message") or "Apply is available only after check and approval.",
             },
             {
                 "name": "verify",
-                "status": "done" if verify_ok else ("blocked" if verify_result and not verify_ok else ("ready" if apply_ok else "waiting")),
+                "status": "done"
+                if verify_ok
+                else ("blocked" if verify_result and not verify_ok else ("ready" if apply_ok else "waiting")),
                 "summary": (verify_result or {}).get("command") or "Run verification after apply.",
             },
             {
@@ -521,7 +532,7 @@ class ControlledPatchWorkflow:
             "next_action": next_action,
         }
 
-    def format_patch_pipeline_markdown(self, pipeline: Dict[str, Any]) -> str:
+    def format_patch_pipeline_markdown(self, pipeline: dict[str, Any]) -> str:
         lines = [
             "# Phoenix Patch Pipeline",
             "",
@@ -561,7 +572,7 @@ class ControlledPatchWorkflow:
             lines.append("```")
         return "\n".join(lines).rstrip() + "\n"
 
-    def write_patch_pipeline_plan(self, session_id: str, pipeline: Dict[str, Any]) -> Dict[str, str]:
+    def write_patch_pipeline_plan(self, session_id: str, pipeline: dict[str, Any]) -> dict[str, str]:
         if not session_id:
             raise ValueError("Patch session ID is required.")
         session_dir = (self.session_root / session_id).resolve()
@@ -574,21 +585,25 @@ class ControlledPatchWorkflow:
         md_path = session_dir / "patch_pipeline.md"
         json_path.write_text(json.dumps(pipeline, ensure_ascii=False, indent=2), encoding="utf-8")
         md_path.write_text(self.format_patch_pipeline_markdown(pipeline), encoding="utf-8")
-        payload = {"pipeline_path": str(json_path), "summary_path": str(md_path), "next_action": pipeline.get("next_action")}
+        payload = {
+            "pipeline_path": str(json_path),
+            "summary_path": str(md_path),
+            "next_action": pipeline.get("next_action"),
+        }
         self.record_event(session_id, "patch_pipeline_written", payload)
         return payload
 
     def build_verification_failure_sample(
         self,
-        verify_result: Dict[str, Any],
+        verify_result: dict[str, Any],
         *,
-        touched_files: Optional[Iterable[str | Path]] = None,
+        touched_files: Iterable[str | Path] | None = None,
         requirement: str = "",
-        work_order: Optional[Dict[str, Any]] = None,
-        manifest: Optional[Dict[str, Any]] = None,
-        pipeline: Optional[Dict[str, Any]] = None,
-        apply_result: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        work_order: dict[str, Any] | None = None,
+        manifest: dict[str, Any] | None = None,
+        pipeline: dict[str, Any] | None = None,
+        apply_result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         return {
             "schema": "phoenix_verification_failure_v1",
             "created_at": _dt.datetime.now().isoformat(timespec="seconds"),
@@ -616,7 +631,7 @@ class ControlledPatchWorkflow:
             ),
         }
 
-    def format_verification_failure_markdown(self, sample: Dict[str, Any]) -> str:
+    def format_verification_failure_markdown(self, sample: dict[str, Any]) -> str:
         lines = [
             "# Phoenix Verification Failure Sample",
             "",
@@ -646,7 +661,7 @@ class ControlledPatchWorkflow:
         lines.extend(["", "## Repair Instruction", "", str(sample.get("repair_instruction") or "")])
         return "\n".join(lines).rstrip() + "\n"
 
-    def write_verification_failure_sample(self, session_id: str, sample: Dict[str, Any]) -> Dict[str, str]:
+    def write_verification_failure_sample(self, session_id: str, sample: dict[str, Any]) -> dict[str, str]:
         if not session_id:
             raise ValueError("Patch session ID is required.")
         session_dir = (self.session_root / session_id).resolve()
@@ -669,7 +684,7 @@ class ControlledPatchWorkflow:
         backup_dir = self.backup_root / stamp
         files_dir = backup_dir / "files"
         files_dir.mkdir(parents=True, exist_ok=True)
-        manifest: List[Dict[str, Any]] = []
+        manifest: list[dict[str, Any]] = []
         for rel in relative_paths:
             source = (self.workspace_root / rel).resolve()
             destination = files_dir / rel
@@ -690,8 +705,8 @@ class ControlledPatchWorkflow:
     def start_session(
         self,
         requirement: str,
-        selected_paths: Optional[Iterable[str | Path]] = None,
-        metadata: Optional[Dict[str, Any]] = None,
+        selected_paths: Iterable[str | Path] | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> str:
         stamp = _dt.datetime.now().strftime("patch_%Y%m%d_%H%M%S")
         session_dir = self.session_root / stamp
@@ -713,7 +728,7 @@ class ControlledPatchWorkflow:
         self.record_event(session_dir.name, "session_started", payload)
         return session_dir.name
 
-    def record_event(self, session_id: str, event: str, payload: Optional[Dict[str, Any]] = None) -> str:
+    def record_event(self, session_id: str, event: str, payload: dict[str, Any] | None = None) -> str:
         if not session_id:
             return ""
         session_dir = (self.session_root / session_id).resolve()
@@ -743,7 +758,7 @@ class ControlledPatchWorkflow:
         self,
         patch_text: str,
         approved: bool,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> PatchApplyResult:
         if not approved:
             return PatchApplyResult(False, "Patch is not approved.")
@@ -764,14 +779,22 @@ class ControlledPatchWorkflow:
                 timeout=60,
             )
             if apply.returncode != 0:
-                return PatchApplyResult(False, f"Patch apply failed:\n{apply.stderr or apply.stdout}", backup_dir, paths, check_result.analysis)
+                return PatchApplyResult(
+                    False,
+                    f"Patch apply failed:\n{apply.stderr or apply.stdout}",
+                    backup_dir,
+                    paths,
+                    check_result.analysis,
+                )
             return PatchApplyResult(True, "Patch applied.", backup_dir, paths, check_result.analysis)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return PatchApplyResult(False, f"Patch apply could not run: {exc}", backup_dir, paths, check_result.analysis)
+            return PatchApplyResult(
+                False, f"Patch apply could not run: {exc}", backup_dir, paths, check_result.analysis
+            )
         finally:
             Path(patch_path).unlink(missing_ok=True)
 
-    def verify(self, touched_files: Iterable[str], command: str = "") -> Dict[str, Any]:
+    def verify(self, touched_files: Iterable[str], command: str = "") -> dict[str, Any]:
         if command.strip():
             args = shlex.split(command)
             if not args:
@@ -784,7 +807,9 @@ class ControlledPatchWorkflow:
                 timeout=300,
             )
             return {"ok": proc.returncode == 0, "command": command, "stdout": proc.stdout, "stderr": proc.stderr}
-        py_files = [str((self.workspace_root / rel).resolve()) for rel in touched_files if str(rel).lower().endswith(".py")]
+        py_files = [
+            str((self.workspace_root / rel).resolve()) for rel in touched_files if str(rel).lower().endswith(".py")
+        ]
         if not py_files:
             return {"ok": True, "command": "", "stdout": "No Python files to compile.", "stderr": ""}
         proc = subprocess.run(
@@ -794,7 +819,12 @@ class ControlledPatchWorkflow:
             capture_output=True,
             timeout=300,
         )
-        return {"ok": proc.returncode == 0, "command": "python -m py_compile <touched .py files>", "stdout": proc.stdout, "stderr": proc.stderr}
+        return {
+            "ok": proc.returncode == 0,
+            "command": "python -m py_compile <touched .py files>",
+            "stdout": proc.stdout,
+            "stderr": proc.stderr,
+        }
 
     def rollback(self, backup_dir: str | Path) -> PatchApplyResult:
         backup_path = Path(backup_dir).resolve()
@@ -806,7 +836,7 @@ class ControlledPatchWorkflow:
         if not manifest_path.exists():
             return PatchApplyResult(False, "Backup manifest not found.")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        restored: List[str] = []
+        restored: list[str] = []
         for item in manifest:
             rel = str(item.get("relative_path") or "")
             if not rel:

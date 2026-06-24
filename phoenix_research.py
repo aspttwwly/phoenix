@@ -4,9 +4,9 @@ import datetime as _dt
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
-
+from typing import Any
 
 RESEARCH_SCHEMA_VERSION = "research_memory_v1"
 
@@ -30,8 +30,8 @@ class PhoenixResearchStore:
         title: str,
         question: str,
         description: str = "",
-        tags: Optional[Iterable[str]] = None,
-    ) -> Dict[str, Any]:
+        tags: Iterable[str] | None = None,
+    ) -> dict[str, Any]:
         title = title.strip()
         question = question.strip()
         if not title:
@@ -61,10 +61,10 @@ class PhoenixResearchStore:
         self._append_event(project_id, "project_created", project)
         return project
 
-    def list_projects(self) -> List[Dict[str, Any]]:
+    def list_projects(self) -> list[dict[str, Any]]:
         if not self.projects_root.exists():
             return []
-        projects: List[Dict[str, Any]] = []
+        projects: list[dict[str, Any]] = []
         for path in sorted(self.projects_root.glob("*/project.json")):
             try:
                 projects.append(json.loads(path.read_text(encoding="utf-8")))
@@ -72,7 +72,7 @@ class PhoenixResearchStore:
                 continue
         return sorted(projects, key=lambda item: str(item.get("updated_at") or ""), reverse=True)
 
-    def load_project(self, project_id: str) -> Dict[str, Any]:
+    def load_project(self, project_id: str) -> dict[str, Any]:
         project_path = self._project_dir(project_id) / "project.json"
         if not project_path.exists():
             raise FileNotFoundError(f"Research project not found: {project_id}")
@@ -83,8 +83,8 @@ class PhoenixResearchStore:
         project_id: str,
         statement: str,
         confidence: str = "medium",
-        evidence_ids: Optional[Iterable[str]] = None,
-    ) -> Dict[str, Any]:
+        evidence_ids: Iterable[str] | None = None,
+    ) -> dict[str, Any]:
         record = self._base_record(project_id, "hypothesis")
         record.update(
             {
@@ -105,8 +105,8 @@ class PhoenixResearchStore:
         source_type: str = "note",
         source_path: str = "",
         content: str = "",
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         record = self._base_record(project_id, "evidence")
         record.update(
             {
@@ -126,9 +126,9 @@ class PhoenixResearchStore:
         project_id: str,
         decision: str,
         rationale: str = "",
-        evidence_ids: Optional[Iterable[str]] = None,
+        evidence_ids: Iterable[str] | None = None,
         replaces_decision_id: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         record = self._base_record(project_id, "decision")
         record.update(
             {
@@ -150,7 +150,7 @@ class PhoenixResearchStore:
         expected: str = "",
         reason: str = "",
         model: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         record = self._base_record(project_id, "failure")
         record.update(
             {
@@ -165,7 +165,7 @@ class PhoenixResearchStore:
             raise ValueError("Failure task and output are required.")
         return self._append_record(project_id, "failures.jsonl", "failure_added", record)
 
-    def add_eval_case_from_failure(self, project_id: str, failure_id: str) -> Dict[str, Any]:
+    def add_eval_case_from_failure(self, project_id: str, failure_id: str) -> dict[str, Any]:
         failures = {item["id"]: item for item in self.read_records(project_id, "failures")}
         failure = failures.get(failure_id)
         if not failure:
@@ -187,11 +187,11 @@ class PhoenixResearchStore:
         self,
         project_id: str,
         question: str,
-        participant_outputs: Iterable[Dict[str, Any]],
+        participant_outputs: Iterable[dict[str, Any]],
         consensus: str,
         disagreements: str = "",
-        recommended_experiments: Optional[Iterable[str]] = None,
-    ) -> Dict[str, Any]:
+        recommended_experiments: Iterable[str] | None = None,
+    ) -> dict[str, Any]:
         record = self._base_record(project_id, "debate")
         outputs = [dict(item) for item in participant_outputs]
         record.update(
@@ -200,7 +200,9 @@ class PhoenixResearchStore:
                 "participant_outputs": outputs,
                 "consensus": consensus.strip(),
                 "disagreements": disagreements.strip(),
-                "recommended_experiments": [str(item).strip() for item in recommended_experiments or [] if str(item).strip()],
+                "recommended_experiments": [
+                    str(item).strip() for item in recommended_experiments or [] if str(item).strip()
+                ],
             }
         )
         if not record["question"] or not outputs:
@@ -213,8 +215,8 @@ class PhoenixResearchStore:
         name: str,
         prompt: str,
         purpose: str = "",
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         record = self._base_record(project_id, "prompt_version")
         record.update(
             {
@@ -235,8 +237,8 @@ class PhoenixResearchStore:
         model_aliases: Iterable[str],
         routing_notes: str = "",
         prompt_version_id: str = "",
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         aliases = [str(item).strip() for item in model_aliases if str(item).strip()]
         record = self._base_record(project_id, "routing_strategy")
         record.update(
@@ -256,14 +258,14 @@ class PhoenixResearchStore:
         self,
         project_id: str,
         strategy_id: str,
-        results: Iterable[Dict[str, Any]],
+        results: Iterable[dict[str, Any]],
         notes: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         strategies = {item["id"]: item for item in self.read_records(project_id, "routing_strategies")}
         if strategy_id not in strategies:
             raise ValueError(f"Routing strategy not found: {strategy_id}")
         eval_cases = {item["id"]: item for item in self.read_records(project_id, "eval_cases")}
-        clean_results: List[Dict[str, Any]] = []
+        clean_results: list[dict[str, Any]] = []
         for item in results:
             eval_case_id = str(item.get("eval_case_id") or "").strip()
             if eval_case_id not in eval_cases:
@@ -301,19 +303,23 @@ class PhoenixResearchStore:
         )
         return self._append_record(project_id, "routing_evaluations.jsonl", "routing_evaluation_added", record)
 
-    def compare_routing_strategies(self, project_id: str) -> List[Dict[str, Any]]:
+    def compare_routing_strategies(self, project_id: str) -> list[dict[str, Any]]:
         evaluations = self.read_records(project_id, "routing_evaluations")
-        latest_by_strategy: Dict[str, Dict[str, Any]] = {}
+        latest_by_strategy: dict[str, dict[str, Any]] = {}
         for item in evaluations:
             latest_by_strategy[str(item.get("strategy_id") or "")] = item
         ranking = list(latest_by_strategy.values())
         return sorted(
             ranking,
-            key=lambda item: (float(item.get("pass_rate") or 0), float(item.get("average_score") or 0), str(item.get("created_at") or "")),
+            key=lambda item: (
+                float(item.get("pass_rate") or 0),
+                float(item.get("average_score") or 0),
+                str(item.get("created_at") or ""),
+            ),
             reverse=True,
         )
 
-    def read_records(self, project_id: str, kind: str) -> List[Dict[str, Any]]:
+    def read_records(self, project_id: str, kind: str) -> list[dict[str, Any]]:
         filename = {
             "hypotheses": "hypotheses.jsonl",
             "evidence": "evidence.jsonl",
@@ -330,7 +336,7 @@ class PhoenixResearchStore:
             raise ValueError(f"Unknown research record kind: {kind}")
         return self._read_jsonl(self._project_dir(project_id) / filename)
 
-    def project_summary(self, project_id: str) -> Dict[str, Any]:
+    def project_summary(self, project_id: str) -> dict[str, Any]:
         project = self.load_project(project_id)
         counts = {
             "hypotheses": len(self.read_records(project_id, "hypotheses")),
@@ -376,13 +382,13 @@ class PhoenixResearchStore:
             raise ValueError("Research project path escapes the research root.") from exc
         return path
 
-    def _write_project(self, project: Dict[str, Any]) -> None:
+    def _write_project(self, project: dict[str, Any]) -> None:
         project["updated_at"] = _utc_now()
         path = self._project_dir(str(project["project_id"]))
         path.mkdir(parents=True, exist_ok=True)
         (path / "project.json").write_text(json.dumps(project, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def _base_record(self, project_id: str, kind: str) -> Dict[str, Any]:
+    def _base_record(self, project_id: str, kind: str) -> dict[str, Any]:
         self.load_project(project_id)
         return {
             "schema": RESEARCH_SCHEMA_VERSION,
@@ -392,7 +398,7 @@ class PhoenixResearchStore:
             "kind": kind,
         }
 
-    def _append_record(self, project_id: str, filename: str, event: str, record: Dict[str, Any]) -> Dict[str, Any]:
+    def _append_record(self, project_id: str, filename: str, event: str, record: dict[str, Any]) -> dict[str, Any]:
         project_dir = self._project_dir(project_id)
         self._append_jsonl(project_dir / filename, record)
         self._append_event(project_id, event, record)
@@ -400,7 +406,7 @@ class PhoenixResearchStore:
         self._write_project(project)
         return record
 
-    def _append_event(self, project_id: str, event: str, payload: Dict[str, Any]) -> None:
+    def _append_event(self, project_id: str, event: str, payload: dict[str, Any]) -> None:
         entry = {
             "schema": RESEARCH_SCHEMA_VERSION,
             "event": event,
@@ -410,15 +416,15 @@ class PhoenixResearchStore:
         }
         self._append_jsonl(self._project_dir(project_id) / "events.jsonl", entry)
 
-    def _append_jsonl(self, path: Path, record: Dict[str, Any]) -> None:
+    def _append_jsonl(self, path: Path, record: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    def _read_jsonl(self, path: Path) -> List[Dict[str, Any]]:
+    def _read_jsonl(self, path: Path) -> list[dict[str, Any]]:
         if not path.exists():
             return []
-        records: List[Dict[str, Any]] = []
+        records: list[dict[str, Any]] = []
         for line in path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue

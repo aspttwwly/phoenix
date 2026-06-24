@@ -1,0 +1,9 @@
+2026-03-11 16:43:59,866 - [WARNING] - [sz301345] [2025-02-27] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:43:59,878 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:43:59,902 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:43:59,918 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:43:59,931 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:43:59,954 - [WARNING] - [sz301345] [2026-01-14] 历史回放忽略无效买入信号：当前 qty=50
+2026-03-11 16:43:59,958 - [WARNING] - {"stock": "sz301345", "date": "2026-01-26", "event": "AUDIT_PATCHED_EXIT", "strategy_sig": "移动止损全平→次日开盘", "expected_action": "SELLALL", "expected_desc": "移动止损全平→次日开盘", "close": 211.38, "atr": 10.224285714285712, "highest_close": 257.6, "first_stop": 237.1514285714286, "trail_stop": 229.9944285714286, "entry_price": 233.98, "partial1_done": true, "param_ver": "2026-01_v11_788456a8"}
+2026-03-11 16:43:59,959 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:43:59,971 - [WARNING] - [sz301345] [SYNC_LEDGER_TODAY] 检测到异常仓位状态，已规范化: qty=150, partial1_done=False -> qty=100, partial1_done=False

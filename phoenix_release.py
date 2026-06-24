@@ -5,8 +5,7 @@ import json
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List
-
+from typing import Any
 
 LOCAL_ONLY_DIRTY_PATHS = {
     "autopilot_config.json",
@@ -79,7 +78,7 @@ class PhoenixReleasePreflight:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).resolve()
 
-    def run_git(self, args: List[str], check: bool = False) -> subprocess.CompletedProcess[str]:
+    def run_git(self, args: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
         completed = subprocess.run(
             ["git", *args],
             cwd=str(self.root),
@@ -91,12 +90,12 @@ class PhoenixReleasePreflight:
             raise RuntimeError((completed.stderr or completed.stdout or f"git {' '.join(args)} failed").strip())
         return completed
 
-    def status_items(self) -> List[GitStatusItem]:
+    def status_items(self) -> list[GitStatusItem]:
         status = self.run_git(
             ["-c", "core.quotePath=false", "status", "--porcelain=v1", "--untracked-files=all"],
             check=True,
         ).stdout.splitlines()
-        items: List[GitStatusItem] = []
+        items: list[GitStatusItem] = []
         for line in status:
             if len(line) < 4:
                 continue
@@ -113,14 +112,14 @@ class PhoenixReleasePreflight:
         tags = self.run_git(["tag", "--points-at", "HEAD"], check=True).stdout.splitlines()
         return version in {item.strip() for item in tags}
 
-    def draft_paths(self, version: str) -> Dict[str, str]:
+    def draft_paths(self, version: str) -> dict[str, str]:
         return {
             "release": f"docs/releases/{version}-draft.md",
             "verification": f"docs/verification/{version}-draft.md",
             "committee_review": f"docs/committee_reviews/{version}-draft.md",
         }
 
-    def official_paths(self, version: str) -> Dict[str, str]:
+    def official_paths(self, version: str) -> dict[str, str]:
         return {
             "release": f"docs/releases/{version}.md",
             "verification": f"docs/verification/{version}.md",
@@ -133,7 +132,7 @@ class PhoenixReleasePreflight:
         *,
         baseline_version: str = "",
         scope_note: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         version = version.strip()
         baseline_version = baseline_version.strip()
         capability_matrix = self._autonomy_capability_matrix()
@@ -147,7 +146,9 @@ class PhoenixReleasePreflight:
         release_state = {
             "target_version": version,
             "target_tag_exists": self.tag_exists(version) if version else False,
-            "target_tag_points_at_head": self.tag_points_at_head(version) if version and self.tag_exists(version) else False,
+            "target_tag_points_at_head": self.tag_points_at_head(version)
+            if version and self.tag_exists(version)
+            else False,
             "target_drafts": self._path_state(target_drafts),
             "target_official": self._path_state(target_official),
             "baseline_version": baseline_version,
@@ -159,12 +160,12 @@ class PhoenixReleasePreflight:
         if not release_state["target_tag_exists"]:
             warnings.append(f"Target release tag is not present yet: {version}")
         missing_target_drafts = [
-            item.get("path")
-            for item in release_state["target_drafts"].values()
-            if not item.get("exists")
+            item.get("path") for item in release_state["target_drafts"].values() if not item.get("exists")
         ]
         if missing_target_drafts:
-            warnings.append("Target draft evidence is missing: " + ", ".join(str(item) for item in missing_target_drafts))
+            warnings.append(
+                "Target draft evidence is missing: " + ", ".join(str(item) for item in missing_target_drafts)
+            )
         if baseline_version and not release_state["baseline_tag_exists"]:
             warnings.append(f"Baseline release tag is not present: {baseline_version}")
         blockers = [f"Missing closure capability: {item}" for item in missing_capabilities]
@@ -193,7 +194,7 @@ class PhoenixReleasePreflight:
             "next_action": next_action,
         }
 
-    def write_autonomy_acceptance_dossier(self, dossier: Dict[str, Any]) -> Dict[str, str]:
+    def write_autonomy_acceptance_dossier(self, dossier: dict[str, Any]) -> dict[str, str]:
         version = str(dossier.get("version") or "phoenix").strip().replace("/", "-").replace("\\", "-")
         dossier_dir = (self.root / "docs" / "autopilot" / "acceptance" / version).resolve()
         try:
@@ -210,13 +211,10 @@ class PhoenixReleasePreflight:
             "summary_path": str(md_path),
         }
 
-    def _path_state(self, paths: Dict[str, str]) -> Dict[str, Dict[str, Any]]:
-        return {
-            name: {"path": path, "exists": (self.root / path).exists()}
-            for name, path in paths.items()
-        }
+    def _path_state(self, paths: dict[str, str]) -> dict[str, dict[str, Any]]:
+        return {name: {"path": path, "exists": (self.root / path).exists()} for name, path in paths.items()}
 
-    def _autonomy_capability_matrix(self) -> List[Dict[str, Any]]:
+    def _autonomy_capability_matrix(self) -> list[dict[str, Any]]:
         checks = [
             {
                 "name": "Patch Work Orders",
@@ -279,7 +277,7 @@ class PhoenixReleasePreflight:
                 "tokens": ["build_autonomy_acceptance_dossier", "AUTONOMY_ACCEPTANCE_DOSSIER_SCHEMA_VERSION"],
             },
         ]
-        results: List[Dict[str, Any]] = []
+        results: list[dict[str, Any]] = []
         for check in checks:
             rel_path = str(check["file"])
             path = self.root / rel_path
@@ -297,9 +295,9 @@ class PhoenixReleasePreflight:
             )
         return results
 
-    def evaluate(self, version: str) -> Dict[str, Any]:
-        blockers: List[str] = []
-        warnings: List[str] = []
+    def evaluate(self, version: str) -> dict[str, Any]:
+        blockers: list[str] = []
+        warnings: list[str] = []
         status_items = self.status_items()
         relevant_dirty = sorted({item.path for item in status_items if is_release_relevant_dirty_path(item.path)})
         local_only_dirty = sorted({item.path for item in status_items if is_local_only_path(item.path)})
@@ -308,7 +306,9 @@ class PhoenixReleasePreflight:
             {
                 item.path
                 for item in status_items
-                if item.path not in relevant_dirty and item.path not in local_only_dirty and item.path not in runtime_dirty
+                if item.path not in relevant_dirty
+                and item.path not in local_only_dirty
+                and item.path not in runtime_dirty
             }
         )
 
@@ -341,8 +341,13 @@ class PhoenixReleasePreflight:
             "head": self.head_commit(),
             "tag_exists": tag_exists,
             "tag_points_at_head": self.tag_points_at_head(version) if tag_exists else False,
-            "draft_paths": {name: {"path": path, "exists": (self.root / path).exists()} for name, path in draft_paths.items()},
-            "official_paths": {name: {"path": path, "exists": (self.root / path).exists()} for name, path in self.official_paths(version).items()},
+            "draft_paths": {
+                name: {"path": path, "exists": (self.root / path).exists()} for name, path in draft_paths.items()
+            },
+            "official_paths": {
+                name: {"path": path, "exists": (self.root / path).exists()}
+                for name, path in self.official_paths(version).items()
+            },
             "dirty": {
                 "release_relevant": relevant_dirty,
                 "local_only": local_only_dirty,
@@ -354,7 +359,7 @@ class PhoenixReleasePreflight:
             "next_action": "Run release gate." if not blockers else "Resolve blockers before release gate.",
         }
 
-    def assert_ready(self, version: str) -> Dict[str, Any]:
+    def assert_ready(self, version: str) -> dict[str, Any]:
         result = self.evaluate(version)
         if result["ok"]:
             return result
@@ -364,7 +369,7 @@ class PhoenixReleasePreflight:
         raise RuntimeError(f"Release preflight failed for {version}.\n{formatted}{detail}")
 
 
-def format_release_preflight(result: Dict[str, Any]) -> str:
+def format_release_preflight(result: dict[str, Any]) -> str:
     lines = [
         "# Phoenix Release Preflight",
         "",
@@ -392,7 +397,7 @@ def format_release_preflight(result: Dict[str, Any]) -> str:
     return "\n".join(lines).rstrip()
 
 
-def format_autonomy_acceptance_dossier(dossier: Dict[str, Any]) -> str:
+def format_autonomy_acceptance_dossier(dossier: dict[str, Any]) -> str:
     score = dossier.get("capability_score") or {}
     release_state = dossier.get("release_state") or {}
     lines = [
@@ -428,7 +433,11 @@ def format_autonomy_acceptance_dossier(dossier: Dict[str, Any]) -> str:
             f"- Baseline tag exists: `{release_state.get('baseline_tag_exists')}`",
         ]
     )
-    for label, key in (("Target drafts", "target_drafts"), ("Target official", "target_official"), ("Baseline official", "baseline_official")):
+    for label, key in (
+        ("Target drafts", "target_drafts"),
+        ("Target official", "target_official"),
+        ("Baseline official", "baseline_official"),
+    ):
         paths = release_state.get(key) or {}
         if paths:
             lines.extend(["", f"### {label}", ""])

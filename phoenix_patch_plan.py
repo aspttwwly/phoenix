@@ -3,8 +3,9 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 try:
     from .model_committee_patch import ControlledPatchWorkflow
@@ -26,13 +27,13 @@ def _slug(value: str) -> str:
     return clean[:80] or "patch-work-order"
 
 
-def _clean_list(values: Optional[Iterable[Any]]) -> List[str]:
+def _clean_list(values: Iterable[Any] | None) -> list[str]:
     return [str(item).strip() for item in values or [] if str(item).strip()]
 
 
-def _unique_preserving_order(values: Iterable[Any]) -> List[str]:
+def _unique_preserving_order(values: Iterable[Any]) -> list[str]:
     seen = set()
-    unique: List[str] = []
+    unique: list[str] = []
     for raw in values:
         item = str(raw or "").strip()
         if not item or item in seen:
@@ -65,9 +66,9 @@ class PhoenixPatchPlanStore:
         self.work_orders_root = self.root / "patch_sessions" / "work_orders"
         self.work_order_queue_root = self.root / "patch_sessions" / "work_order_queue"
 
-    def normalize_editable_paths(self, paths: Iterable[str | Path]) -> Tuple[List[str], List[Dict[str, str]]]:
-        safe: List[str] = []
-        rejected: List[Dict[str, str]] = []
+    def normalize_editable_paths(self, paths: Iterable[str | Path]) -> tuple[list[str], list[dict[str, str]]]:
+        safe: list[str] = []
+        rejected: list[dict[str, str]] = []
         for raw in paths:
             value = str(raw).strip()
             if not value:
@@ -102,14 +103,14 @@ class PhoenixPatchPlanStore:
     def build_work_order(
         self,
         *,
-        stage_plan: Optional[Dict[str, Any]] = None,
-        stage_plan_state: Optional[Dict[str, Any]] = None,
+        stage_plan: dict[str, Any] | None = None,
+        stage_plan_state: dict[str, Any] | None = None,
         target_version: str,
         active_stage: str,
         requirement: str = "",
-        editable_paths: Optional[Iterable[str | Path]] = None,
+        editable_paths: Iterable[str | Path] | None = None,
         source: str = "autopilot",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         plan = stage_plan or {}
         state = stage_plan_state or {}
         state_stage = state.get("active_stage") or {}
@@ -129,9 +130,7 @@ class PhoenixPatchPlanStore:
             "Generate a small, reviewable patch proposal only; do not apply changes automatically."
         )
         now = _utc_now()
-        work_order_id = _slug(
-            f"{active_stage}-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        )
+        work_order_id = _slug(f"{active_stage}-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}")
         return {
             "schema": PATCH_WORK_ORDER_SCHEMA_VERSION,
             "work_order_id": work_order_id,
@@ -170,7 +169,7 @@ class PhoenixPatchPlanStore:
             "blockers": [] if safe_paths else ["No safe editable paths were available for this work order."],
         }
 
-    def write_work_order(self, work_order: Dict[str, Any]) -> Dict[str, str]:
+    def write_work_order(self, work_order: dict[str, Any]) -> dict[str, str]:
         work_order_id = _slug(str(work_order.get("work_order_id") or "patch-work-order"))
         order_dir = (self.work_orders_root / work_order_id).resolve()
         try:
@@ -196,14 +195,14 @@ class PhoenixPatchPlanStore:
 
     def build_work_order_queue(
         self,
-        work_orders: Iterable[Dict[str, Any]],
+        work_orders: Iterable[dict[str, Any]],
         *,
         title: str = "Phoenix Work Order Queue",
         source: str = "autopilot",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         now = _utc_now()
         queue_id = _slug(f"queue-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}")
-        items: List[Dict[str, Any]] = []
+        items: list[dict[str, Any]] = []
         for idx, work_order in enumerate(work_orders, start=1):
             order = dict(work_order)
             work_order_id = str(order.get("work_order_id") or f"work-order-{idx}")
@@ -239,7 +238,9 @@ class PhoenixPatchPlanStore:
                     "updated_at": now,
                 }
             )
-        queue_blockers = [f"{item['work_order_id']}: " + "; ".join(item["blockers"]) for item in items if item.get("blockers")]
+        queue_blockers = [
+            f"{item['work_order_id']}: " + "; ".join(item["blockers"]) for item in items if item.get("blockers")
+        ]
         return {
             "schema": WORK_ORDER_QUEUE_SCHEMA_VERSION,
             "queue_id": queue_id,
@@ -254,7 +255,7 @@ class PhoenixPatchPlanStore:
             "next_action": "Run queued Work Orders." if items and not queue_blockers else "Resolve queue blockers.",
         }
 
-    def write_work_order_queue(self, queue: Dict[str, Any]) -> Dict[str, str]:
+    def write_work_order_queue(self, queue: dict[str, Any]) -> dict[str, str]:
         queue_id = _slug(str(queue.get("queue_id") or "work-order-queue"))
         queue["queue_id"] = queue_id
         queue["updated_at"] = _utc_now()
@@ -280,7 +281,7 @@ class PhoenixPatchPlanStore:
             "latest_summary_path": str(latest_md),
         }
 
-    def read_work_order_queue(self, path_or_id: str | Path) -> Dict[str, Any]:
+    def read_work_order_queue(self, path_or_id: str | Path) -> dict[str, Any]:
         raw = Path(path_or_id)
         if raw.suffix.lower() == ".json":
             path = raw.expanduser()
@@ -302,25 +303,25 @@ class PhoenixPatchPlanStore:
             raise ValueError(f"Unsupported Work Order queue schema: {data.get('schema')}")
         return data
 
-    def read_latest_work_order_queue(self) -> Dict[str, Any]:
+    def read_latest_work_order_queue(self) -> dict[str, Any]:
         return self.read_work_order_queue(self.work_order_queue_root / "latest.json")
 
     def build_work_order_queue_dossier(
         self,
-        queue: Dict[str, Any],
+        queue: dict[str, Any],
         *,
         target_version: str = "",
         title: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         items = [dict(item) for item in queue.get("items") or []]
-        counts: Dict[str, int] = {}
-        blockers: List[str] = list(queue.get("blockers") or [])
-        evidence_chain: List[Dict[str, Any]] = []
-        memory_summaries: List[str] = []
-        eval_summaries: List[str] = []
-        failed_eval_tasks: List[str] = []
-        recovery_actions: List[Dict[str, Any]] = []
-        skipped_tasks: List[Dict[str, str]] = []
+        counts: dict[str, int] = {}
+        blockers: list[str] = list(queue.get("blockers") or [])
+        evidence_chain: list[dict[str, Any]] = []
+        memory_summaries: list[str] = []
+        eval_summaries: list[str] = []
+        failed_eval_tasks: list[str] = []
+        recovery_actions: list[dict[str, Any]] = []
+        skipped_tasks: list[dict[str, str]] = []
         for item in items:
             status = str(item.get("status") or "unknown")
             counts[status] = counts.get(status, 0) + 1
@@ -385,7 +386,7 @@ class PhoenixPatchPlanStore:
                 readiness = "ready"
             else:
                 readiness = "needs_review"
-        recommended_actions: List[str] = []
+        recommended_actions: list[str] = []
         if readiness == "empty":
             recommended_actions.append("Create a Work Order Queue before running autonomous patch work.")
         if recovery_actions:
@@ -398,9 +399,13 @@ class PhoenixPatchPlanStore:
         if skipped_tasks:
             recommended_actions.append("Review skipped tasks before release acceptance.")
         if failed_eval_tasks:
-            recommended_actions.append("Inspect failed Research Memory eval regression signals before release acceptance.")
+            recommended_actions.append(
+                "Inspect failed Research Memory eval regression signals before release acceptance."
+            )
         if readiness == "ready":
-            recommended_actions.append("Proceed to candidate commit and release preflight when other release evidence is ready.")
+            recommended_actions.append(
+                "Proceed to candidate commit and release preflight when other release evidence is ready."
+            )
         if not recommended_actions:
             recommended_actions.append(str(queue.get("next_action") or "Inspect the queue evidence before continuing."))
         return {
@@ -433,7 +438,7 @@ class PhoenixPatchPlanStore:
             "next_action": recommended_actions[0],
         }
 
-    def write_work_order_queue_dossier(self, dossier: Dict[str, Any]) -> Dict[str, str]:
+    def write_work_order_queue_dossier(self, dossier: dict[str, Any]) -> dict[str, str]:
         queue_id = _slug(str(dossier.get("queue_id") or "latest"))
         dossier["queue_id"] = queue_id
         dossier_dir = (self.work_order_queue_root / queue_id).resolve()
@@ -458,7 +463,7 @@ class PhoenixPatchPlanStore:
             "latest_summary_path": str(latest_md),
         }
 
-    def format_work_order_queue_dossier_markdown(self, dossier: Dict[str, Any]) -> str:
+    def format_work_order_queue_dossier_markdown(self, dossier: dict[str, Any]) -> str:
         counts = dossier.get("counts") or {}
         lines = [
             f"# Phoenix Work Order Queue Dossier: {dossier.get('queue_id')}",
@@ -516,12 +521,10 @@ class PhoenixPatchPlanStore:
         for item in evidence:
             path = item.get("summary_path") or item.get("json_path") or item.get("path") or ""
             suffix = f" -> `{path}`" if path else ""
-            lines.append(
-                f"- `{item.get('kind')}` task `{item.get('work_order_id')}`: {item.get('summary')}{suffix}"
-            )
+            lines.append(f"- `{item.get('kind')}` task `{item.get('work_order_id')}`: {item.get('summary')}{suffix}")
         return "\n".join(lines).rstrip() + "\n"
 
-    def format_work_order_queue_markdown(self, queue: Dict[str, Any]) -> str:
+    def format_work_order_queue_markdown(self, queue: dict[str, Any]) -> str:
         items = queue.get("items") or []
         lines = [
             f"# Phoenix Work Order Queue: {queue.get('queue_id')}",
@@ -577,12 +580,17 @@ class PhoenixPatchPlanStore:
                 for evidence_item in evidence:
                     label = evidence_item.get("kind") or "evidence"
                     summary = evidence_item.get("summary") or ""
-                    path = evidence_item.get("path") or evidence_item.get("summary_path") or evidence_item.get("json_path") or ""
+                    path = (
+                        evidence_item.get("path")
+                        or evidence_item.get("summary_path")
+                        or evidence_item.get("json_path")
+                        or ""
+                    )
                     lines.append(f"- `{label}`: {summary}{(' -> `' + str(path) + '`') if path else ''}")
             lines.append("")
         return "\n".join(lines).rstrip() + "\n"
 
-    def read_work_order(self, path_or_id: str | Path) -> Dict[str, Any]:
+    def read_work_order(self, path_or_id: str | Path) -> dict[str, Any]:
         raw = Path(path_or_id)
         if raw.suffix.lower() == ".json":
             path = raw.expanduser()
@@ -604,10 +612,10 @@ class PhoenixPatchPlanStore:
             raise ValueError(f"Unsupported patch work order schema: {data.get('schema')}")
         return data
 
-    def read_latest_work_order(self) -> Dict[str, Any]:
+    def read_latest_work_order(self) -> dict[str, Any]:
         return self.read_work_order(self.work_orders_root / "latest.json")
 
-    def patch_lab_inputs(self, work_order: Dict[str, Any]) -> Dict[str, Any]:
+    def patch_lab_inputs(self, work_order: dict[str, Any]) -> dict[str, Any]:
         safe_paths, rejected_paths = self.normalize_editable_paths(work_order.get("editable_paths") or [])
         if not safe_paths:
             raise ValueError("Patch work order has no safe editable paths.")
@@ -654,11 +662,11 @@ class PhoenixPatchPlanStore:
     def build_repair_work_order_from_failure(
         self,
         *,
-        original_work_order: Optional[Dict[str, Any]],
-        failure_sample: Dict[str, Any],
-        editable_paths: Optional[Iterable[str | Path]] = None,
+        original_work_order: dict[str, Any] | None,
+        failure_sample: dict[str, Any],
+        editable_paths: Iterable[str | Path] | None = None,
         source: str = "verification_failure_repair",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         original = original_work_order or {}
         verify_result = failure_sample.get("verify_result") or {}
         touched = list(editable_paths or failure_sample.get("touched_files") or original.get("editable_paths") or [])
@@ -686,7 +694,9 @@ class PhoenixPatchPlanStore:
             requirement_lines.extend(["", "Verification stdout:", stdout])
         work_order = {
             "schema": PATCH_WORK_ORDER_SCHEMA_VERSION,
-            "work_order_id": _slug(f"repair-{parent_id or active_stage}-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"),
+            "work_order_id": _slug(
+                f"repair-{parent_id or active_stage}-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+            ),
             "created_at": _utc_now(),
             "source": source,
             "target_version": target_version,
@@ -735,7 +745,7 @@ class PhoenixPatchPlanStore:
         }
         return work_order
 
-    def format_work_order_markdown(self, work_order: Dict[str, Any]) -> str:
+    def format_work_order_markdown(self, work_order: dict[str, Any]) -> str:
         lines = [
             f"# Phoenix Patch Work Order: {work_order.get('work_order_id')}",
             "",

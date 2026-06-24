@@ -3,12 +3,12 @@ from __future__ import annotations
 import copy
 import datetime as _dt
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any
 
 from task_plan_schema import load_task_plan
-
 
 PATCH_BLOCKED = "patch_blocked"
 VALIDATION_FAILED = "validation_failed"
@@ -20,10 +20,10 @@ class PatchRecordResult:
     ok: bool
     status: str
     reason: str = ""
-    event: Dict[str, Any] = field(default_factory=dict)
-    task_plan: Dict[str, Any] = field(default_factory=dict)
+    event: dict[str, Any] = field(default_factory=dict)
+    task_plan: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "status": self.status,
@@ -85,7 +85,7 @@ def record_patch_result(
     )
 
 
-def summarize_patch_result(patch_result: Mapping[str, Any]) -> Dict[str, Any]:
+def summarize_patch_result(patch_result: Mapping[str, Any]) -> dict[str, Any]:
     patch_engine = patch_result.get("patch_engine") if isinstance(patch_result, Mapping) else None
     engine = patch_engine if isinstance(patch_engine, Mapping) else patch_result
 
@@ -101,10 +101,10 @@ def summarize_patch_result(patch_result: Mapping[str, Any]) -> Dict[str, Any]:
         structured_candidates = _coerce_optional_int(patch_result.get("candidate_count"))
 
     engine_ok = _coerce_optional_bool(engine.get("ok"))
+    check = patch_result.get("check")
+    check_ok = _coerce_optional_bool(check.get("ok")) if isinstance(check, Mapping) else None
     apply_ok = _coerce_optional_bool(patch_result.get("apply_ok", patch_result.get("applied")))
-    validation_ok = _coerce_optional_bool(
-        patch_result.get("validation_ok", patch_result.get("verification_ok"))
-    )
+    validation_ok = _coerce_optional_bool(patch_result.get("validation_ok", patch_result.get("verification_ok")))
 
     if not diff_found:
         return _summary(
@@ -126,6 +126,14 @@ def summarize_patch_result(patch_result: Mapping[str, Any]) -> Dict[str, Any]:
         return _summary(
             PATCH_BLOCKED,
             str(engine.get("message") or "Patch engine reported failure."),
+            diff_found=diff_found,
+            structured_candidates=structured_candidates,
+        )
+
+    if check_ok is False:
+        return _summary(
+            PATCH_BLOCKED,
+            str(check.get("message") or "Patch check failed.") if isinstance(check, Mapping) else "Patch check failed.",
             diff_found=diff_found,
             structured_candidates=structured_candidates,
         )
@@ -167,8 +175,8 @@ def _summary(
     reason: str,
     *,
     diff_found: bool,
-    structured_candidates: Optional[int],
-) -> Dict[str, Any]:
+    structured_candidates: int | None,
+) -> dict[str, Any]:
     return {
         "status": status,
         "reason": reason,
@@ -177,7 +185,7 @@ def _summary(
     }
 
 
-def _build_event(summary: Mapping[str, Any], *, stage_id: str, role: str) -> Dict[str, Any]:
+def _build_event(summary: Mapping[str, Any], *, stage_id: str, role: str) -> dict[str, Any]:
     return {
         "timestamp": _utc_now(),
         "role": role,
@@ -193,7 +201,7 @@ def _build_event(summary: Mapping[str, Any], *, stage_id: str, role: str) -> Dic
 
 
 def _append_stage_evidence(
-    plan: Dict[str, Any],
+    plan: dict[str, Any],
     stage_id: str,
     event: Mapping[str, Any],
     *,
@@ -220,7 +228,7 @@ def _append_stage_evidence(
         return
 
 
-def _coerce_optional_bool(value: Any) -> Optional[bool]:
+def _coerce_optional_bool(value: Any) -> bool | None:
     if value is None:
         return None
     if isinstance(value, bool):
@@ -234,7 +242,7 @@ def _coerce_optional_bool(value: Any) -> Optional[bool]:
     return bool(value)
 
 
-def _coerce_optional_int(value: Any) -> Optional[int]:
+def _coerce_optional_int(value: Any) -> int | None:
     if value is None or value == "":
         return None
     try:
@@ -245,4 +253,3 @@ def _coerce_optional_int(value: Any) -> Optional[int]:
 
 def _utc_now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
-

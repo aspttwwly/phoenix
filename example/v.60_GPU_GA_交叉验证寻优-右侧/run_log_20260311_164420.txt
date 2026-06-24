@@ -1,0 +1,245 @@
+2026-03-11 16:44:21,162 - [WARNING] - [sh600113] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,166 - [WARNING] - [sh600113] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,179 - [WARNING] - [sh600113] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,200 - [WARNING] - [sh600113] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,209 - [WARNING] - [sh600113] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,238 - [WARNING] - [sh600113] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,244 - [WARNING] - [sh600113] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,340 - [WARNING] - [sh600323] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,357 - [WARNING] - [sh600323] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,373 - [WARNING] - [sh600323] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,383 - [WARNING] - [sh600323] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,495 - [WARNING] - [sh600660] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,500 - [WARNING] - [sh600660] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,527 - [WARNING] - [sh600660] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,659 - [WARNING] - [sh600900] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,666 - [WARNING] - [sh600900] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,706 - [WARNING] - [sh600900] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,810 - [WARNING] - [sh601288] [2025-04-07] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:21,817 - [WARNING] - [sh601288] [2025-05-06] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:21,833 - [WARNING] - [sh601288] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,853 - [WARNING] - [sh601288] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,859 - [WARNING] - [sh601288] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,880 - [WARNING] - [sh601288] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,889 - [WARNING] - [sh601288] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:21,983 - [WARNING] - [sh603699] [2025-04-03] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:21,983 - [WARNING] - [sh603699] [2025-04-07] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:21,999 - [WARNING] - [sh603699] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,004 - [WARNING] - [sh603699] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,007 - [WARNING] - [sh603699] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,030 - [WARNING] - [sh603699] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,037 - [WARNING] - [sh603699] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,041 - [WARNING] - [sh603699] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,043 - [WARNING] - [sh603699] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,054 - [WARNING] - [sh603699] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,067 - [WARNING] - [sh603699] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,143 - [WARNING] - [sh605318] [2025-04-16] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:22,153 - [WARNING] - [sh605318] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,177 - [WARNING] - [sh605318] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,194 - [WARNING] - [sh605318] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,213 - [WARNING] - [sh605318] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,216 - [WARNING] - [sh605318] [2026-01-14] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:22,217 - [WARNING] - [sh605318] [2026-01-15] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:22,306 - [WARNING] - [sh605499] [2025-04-21] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:22,322 - [WARNING] - [sh605499] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,454 - [WARNING] - [sh688002] [2025-02-28] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:22,461 - [WARNING] - [sh688002] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,487 - [WARNING] - [sh688002] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,500 - [WARNING] - [sh688002] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,508 - [WARNING] - [sh688002] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,515 - [WARNING] - [sh688002] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,533 - [WARNING] - [sh688002] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,539 - [WARNING] - [sh688002] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,548 - [WARNING] - [sh688002] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,633 - [WARNING] - [sh688013] [2025-03-21] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:22,634 - [WARNING] - [sh688013] [2025-03-24] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:22,659 - [WARNING] - [sh688013] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,671 - [WARNING] - [sh688013] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,688 - [WARNING] - [sh688013] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,694 - [WARNING] - [sh688013] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,799 - [WARNING] - [sh688027] [2025-03-03] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:22,804 - [WARNING] - [sh688027] [2025-03-21] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:22,830 - [WARNING] - [sh688027] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,844 - [WARNING] - [sh688027] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,860 - [WARNING] - [sh688027] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,887 - [WARNING] - [sh688027] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,958 - [WARNING] - [sh688093] [2025-03-17] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:22,959 - [WARNING] - [sh688093] [2025-03-19] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:22,987 - [WARNING] - [sh688093] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:22,996 - [WARNING] - [sh688093] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,002 - [WARNING] - [sh688093] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,012 - [WARNING] - [sh688093] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,053 - [WARNING] - [sh688093] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,062 - [WARNING] - [sh688093] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,131 - [WARNING] - [sh688109] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,156 - [WARNING] - [sh688109] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,161 - [WARNING] - [sh688109] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,167 - [WARNING] - [sh688109] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,186 - [WARNING] - [sh688109] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,198 - [WARNING] - [sh688109] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,203 - [WARNING] - [sh688109] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,220 - [WARNING] - [sh688109] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,230 - [WARNING] - [sh688109] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,290 - [WARNING] - [sh688125] [2025-03-06] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:23,291 - [WARNING] - [sh688125] [2025-03-07] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:23,310 - [WARNING] - [sh688125] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,330 - [WARNING] - [sh688125] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,346 - [WARNING] - [sh688125] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,361 - [WARNING] - [sh688125] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,383 - [WARNING] - [sh688125] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,480 - [WARNING] - [sh688183] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,502 - [WARNING] - [sh688183] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,507 - [WARNING] - [sh688183] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,520 - [WARNING] - [sh688183] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,531 - [WARNING] - [sh688183] [2025-12-16] 历史回放忽略无效SELL50信号：当前 qty=50
+2026-03-11 16:44:23,544 - [WARNING] - [sh688183] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,621 - [WARNING] - [sh688215] [2025-02-28] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:23,627 - [WARNING] - [sh688215] [2025-03-21] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:23,655 - [WARNING] - [sh688215] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,676 - [WARNING] - [sh688215] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,685 - [WARNING] - [sh688215] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,692 - [WARNING] - [sh688215] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,805 - [WARNING] - [sh688226] [2025-03-27] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:23,846 - [WARNING] - [sh688226] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,859 - [WARNING] - [sh688226] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,900 - [WARNING] - [sh688226] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:23,981 - [WARNING] - [sh688257] [2025-04-07] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:23,981 - [WARNING] - [sh688257] [2025-04-08] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:23,992 - [WARNING] - [sh688257] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,007 - [WARNING] - [sh688257] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,022 - [WARNING] - [sh688257] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,038 - [WARNING] - [sh688257] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,053 - [WARNING] - [sh688257] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,128 - [WARNING] - [sh688313] [2025-02-27] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:24,129 - [WARNING] - [sh688313] [2025-02-28] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:24,135 - [WARNING] - [sh688313] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,151 - [WARNING] - [sh688313] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,164 - [WARNING] - [sh688313] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,180 - [WARNING] - [sh688313] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,188 - [WARNING] - [sh688313] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,203 - [WARNING] - [sh688313] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,214 - [WARNING] - [sh688313] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,220 - [WARNING] - [sh688313] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,306 - [WARNING] - [sh688386] [2025-04-01] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:24,320 - [WARNING] - [sh688386] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,337 - [WARNING] - [sh688386] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,357 - [WARNING] - [sh688386] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,369 - [WARNING] - [sh688386] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,405 - [WARNING] - [sh688386] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,474 - [WARNING] - [sh688506] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,485 - [WARNING] - [sh688506] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,500 - [WARNING] - [sh688506] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,512 - [WARNING] - [sh688506] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,532 - [WARNING] - [sh688506] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,633 - [WARNING] - [sh688585] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,644 - [WARNING] - [sh688585] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,667 - [WARNING] - [sh688585] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,671 - [WARNING] - [sh688585] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,680 - [WARNING] - [sh688585] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,697 - [WARNING] - [sh688585] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,723 - [WARNING] - [sh688585] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,794 - [WARNING] - [sh688611] [2025-03-21] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:24,809 - [WARNING] - [sh688611] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,840 - [WARNING] - [sh688611] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,869 - [WARNING] - [sh688611] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,935 - [WARNING] - [sz001238] [2025-03-26] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:24,959 - [WARNING] - [sz001238] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,975 - [WARNING] - [sz001238] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:24,994 - [WARNING] - [sz001238] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,004 - [WARNING] - [sz001238] [2025-12-11] 历史回放忽略无效SELL50信号：当前 qty=50
+2026-03-11 16:44:25,005 - [WARNING] - [sz001238] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,030 - [WARNING] - [sz001238] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,100 - [WARNING] - [sz002379] [2025-03-26] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:25,101 - [WARNING] - [sz002379] [2025-03-31] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:25,130 - [WARNING] - [sz002379] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,145 - [WARNING] - [sz002379] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,152 - [WARNING] - [sz002379] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,169 - [WARNING] - [sz002379] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,180 - [WARNING] - [sz002379] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,270 - [WARNING] - [sz002595] [2025-03-13] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:25,275 - [WARNING] - [sz002595] [2025-04-03] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:25,288 - [WARNING] - [sz002595] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,294 - [WARNING] - [sz002595] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,320 - [WARNING] - [sz002595] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,330 - [WARNING] - [sz002595] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,336 - [WARNING] - [sz002595] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,346 - [WARNING] - [sz002595] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,355 - [WARNING] - [sz002595] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,363 - [WARNING] - [sz002595] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,443 - [WARNING] - [sz300139] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,451 - [WARNING] - [sz300139] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,463 - [WARNING] - [sz300139] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,472 - [WARNING] - [sz300139] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,493 - [WARNING] - [sz300139] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,518 - [WARNING] - [sz300139] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,597 - [WARNING] - [sz300476] [2025-04-01] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:25,598 - [WARNING] - [sz300476] [2025-04-02] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:25,615 - [WARNING] - [sz300476] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,632 - [WARNING] - [sz300476] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,653 - [WARNING] - [sz300476] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,666 - [WARNING] - [sz300476] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,691 - [WARNING] - [sz300476] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,804 - [WARNING] - [sz300502] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,830 - [WARNING] - [sz300502] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,841 - [WARNING] - [sz300502] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,862 - [WARNING] - [sz300502] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,863 - [WARNING] - [sz300502] [2026-01-14] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:25,864 - [WARNING] - [sz300502] [2026-01-15] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:25,879 - [WARNING] - [sz300502] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:25,952 - [WARNING] - [sz300669] [2025-03-25] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:25,953 - [WARNING] - [sz300669] [2025-03-28] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:26,002 - [WARNING] - [sz300669] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,153 - [WARNING] - [sz300749] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,178 - [WARNING] - [sz300749] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,197 - [WARNING] - [sz300749] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,212 - [WARNING] - [sz300749] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,287 - [WARNING] - [sz300756] [2025-03-20] 历史回放忽略无效SELL50信号：当前 qty=0
+2026-03-11 16:44:26,291 - [WARNING] - [sz300756] [2025-04-07] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:26,313 - [WARNING] - [sz300756] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,329 - [WARNING] - [sz300756] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,349 - [WARNING] - [sz300756] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,360 - [WARNING] - [sz300756] [2025-12-04] 历史回放忽略无效SELL50信号：当前 qty=50
+2026-03-11 16:44:26,375 - [WARNING] - [sz300756] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,486 - [WARNING] - [sz300972] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,511 - [WARNING] - [sz300972] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,534 - [WARNING] - [sz300972] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,569 - [WARNING] - [sz300972] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,643 - [WARNING] - [sz300984] [2025-04-03] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:26,655 - [WARNING] - [sz300984] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,689 - [WARNING] - [sz300984] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,727 - [WARNING] - [sz300984] [2026-01-28] 历史回放忽略无效SELL50信号：当前 qty=50
+2026-03-11 16:44:26,728 - [WARNING] - [sz300984] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,737 - [WARNING] - [sz300984] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,804 - [WARNING] - [sz301209] [2025-03-19] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:26,820 - [WARNING] - [sz301209] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,836 - [WARNING] - [sz301209] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,882 - [WARNING] - [sz301209] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,903 - [WARNING] - [sz301209] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:26,990 - [WARNING] - [sz301232] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,010 - [WARNING] - [sz301232] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,026 - [WARNING] - [sz301232] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,043 - [WARNING] - [sz301232] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,054 - [WARNING] - [sz301232] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,150 - [WARNING] - [sz301263] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,159 - [WARNING] - [sz301263] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,231 - [WARNING] - [sz301263] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,288 - [WARNING] - [sz301345] [2025-02-27] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:27,298 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,322 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,338 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,350 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,374 - [WARNING] - [sz301345] [2026-01-14] 历史回放忽略无效买入信号：当前 qty=50
+2026-03-11 16:44:27,378 - [WARNING] - {"stock": "sz301345", "date": "2026-01-26", "event": "AUDIT_PATCHED_EXIT", "strategy_sig": "移动止损全平→次日开盘", "expected_action": "SELLALL", "expected_desc": "移动止损全平→次日开盘", "close": 211.38, "atr": 10.224285714285712, "highest_close": 257.6, "first_stop": 237.1514285714286, "trail_stop": 229.9944285714286, "entry_price": 233.98, "partial1_done": true, "param_ver": "2026-01_v11_788456a8"}
+2026-03-11 16:44:27,379 - [WARNING] - [sz301345] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,392 - [WARNING] - [sz301345] [SYNC_LEDGER_TODAY] 检测到异常仓位状态，已规范化: qty=150, partial1_done=False -> qty=100, partial1_done=False
+2026-03-11 16:44:27,456 - [WARNING] - [sz301377] [2025-04-01] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:27,483 - [WARNING] - [sz301377] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,502 - [WARNING] - [sz301377] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,515 - [WARNING] - [sz301377] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,538 - [WARNING] - [sz301377] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,540 - [WARNING] - [sz301377] [2026-01-28] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:27,609 - [WARNING] - [sz301550] [2025-03-25] 历史回放忽略无效SELLALL信号：当前无仓位
+2026-03-11 16:44:27,629 - [WARNING] - [sz301550] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,657 - [WARNING] - [sz301550] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,688 - [WARNING] - [sz301550] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False
+2026-03-11 16:44:27,695 - [WARNING] - [sz301550] [EXEC_PENDING] 检测到异常仓位状态，已规范化: qty=0, partial1_done=True -> qty=0, partial1_done=False

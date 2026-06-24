@@ -151,6 +151,34 @@ class TaskPlanSchemaTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertIn("workflow[0].blocked_reason is required when stage status is blocked.", result.errors)
 
+    def test_optional_stage_scope_validates_related_symbols(self) -> None:
+        plan = valid_plan()
+        plan["workflow"][0]["scope"] = {
+            "editable_files": ["model_committee_gui.py"],
+            "must_review_symbols": ["model_committee_gui.py:1-10 run"],
+            "related_symbols": [
+                {
+                    "symbol": "run",
+                    "file": "model_committee_gui.py",
+                    "start_line": 1,
+                    "end_line": 10,
+                }
+            ],
+        }
+
+        result = validate_task_plan(plan)
+
+        self.assertTrue(result.ok, result.to_dict())
+
+    def test_malformed_stage_scope_is_rejected(self) -> None:
+        plan = valid_plan()
+        plan["workflow"][0]["scope"] = {"related_symbols": [{"symbol": "run"}]}
+
+        result = validate_task_plan(plan)
+
+        self.assertFalse(result.ok)
+        self.assertIn("workflow[0].scope.related_symbols[0].file is required.", result.errors)
+
     def test_transition_helpers_follow_protocol(self) -> None:
         self.assertTrue(is_valid_task_status_transition("draft", "analysis_completed"))
         self.assertTrue(is_valid_task_status_transition("analysis_completed", "requires_user_decision"))

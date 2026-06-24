@@ -162,7 +162,7 @@ deleted file mode 100644
         self.assertTrue(result["stderr"])
 
     def test_custom_verify_command_does_not_use_shell_chaining(self) -> None:
-        result = self.workflow.verify([], "python -c \"print('ok')\" && python -c \"raise SystemExit(7)\"")
+        result = self.workflow.verify([], 'python -c "print(\'ok\')" && python -c "raise SystemExit(7)"')
         self.assertTrue(result["ok"], result["stderr"])
         self.assertIn("ok", result["stdout"])
 
@@ -198,7 +198,9 @@ deleted file mode 100644
 -print('a')
 +print('changed')
 """
-        manifest = self.workflow.build_patch_manifest(patch, requirement="change a", allowed_paths=["a.py"], approved=True)
+        manifest = self.workflow.build_patch_manifest(
+            patch, requirement="change a", allowed_paths=["a.py"], approved=True
+        )
 
         self.assertTrue(manifest["check"]["ok"])
         self.assertTrue(manifest["approved"])
@@ -292,7 +294,9 @@ deleted file mode 100644
 -print('a')
 +print('changed')
 """
-        manifest = self.workflow.build_patch_manifest(patch, requirement="change a", allowed_paths=["a.py"], approved=True)
+        manifest = self.workflow.build_patch_manifest(
+            patch, requirement="change a", allowed_paths=["a.py"], approved=True
+        )
         apply_result = {"ok": True, "message": "Patch applied.", "backup_dir": "backup", "touched_files": ["a.py"]}
 
         pipeline = self.workflow.build_patch_pipeline_plan(

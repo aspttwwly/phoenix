@@ -1,10 +1,10 @@
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any
 
-
-TAG_CAPABILITIES: Dict[str, List[str]] = {
+TAG_CAPABILITIES: dict[str, list[str]] = {
     "architecture": ["architecture", "reasoning"],
     "code": ["code"],
     "code_logic": ["code", "debugging", "reasoning"],
@@ -18,7 +18,7 @@ TAG_CAPABILITIES: Dict[str, List[str]] = {
     "vision": ["vision"],
 }
 
-ROLE_CAPABILITIES: Dict[str, List[str]] = {
+ROLE_CAPABILITIES: dict[str, list[str]] = {
     "architecture_reviewer": ["architecture", "reasoning"],
     "code_reviewer": ["code", "review"],
     "debugger": ["debugging", "code"],
@@ -28,7 +28,7 @@ ROLE_CAPABILITIES: Dict[str, List[str]] = {
     "synthesizer": ["synthesis", "communication"],
 }
 
-MODE_CAPABILITIES: Dict[str, List[str]] = {
+MODE_CAPABILITIES: dict[str, list[str]] = {
     "debug": ["debugging", "code"],
     "plan": ["planning", "reasoning"],
     "review": ["review", "evidence"],
@@ -43,11 +43,11 @@ class ProviderProfile:
     local: bool
     base_url: str
     cost_posture: str
-    modalities: List[str]
-    capabilities: List[str]
+    modalities: list[str]
+    capabilities: list[str]
     reliability: str
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "provider_id": self.provider_id,
             "local": self.local,
@@ -64,16 +64,16 @@ class ModelProfile:
     alias: str
     provider_id: str
     model_id: str
-    roles: List[str]
-    tags: List[str]
-    modalities: List[str]
-    capabilities: List[str]
+    roles: list[str]
+    tags: list[str]
+    modalities: list[str]
+    capabilities: list[str]
     cost_posture: str
-    context_limit: Optional[int]
+    context_limit: int | None
     reliability: str
     instructions: str
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "alias": self.alias,
             "provider_id": self.provider_id,
@@ -92,11 +92,11 @@ class ModelProfile:
 @dataclass(frozen=True)
 class TaskRequirements:
     mode: str
-    required_modalities: List[str]
-    desired_capabilities: List[str]
-    evidence_types: List[str]
+    required_modalities: list[str]
+    desired_capabilities: list[str]
+    evidence_types: list[str]
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "mode": self.mode,
             "required_modalities": list(self.required_modalities),
@@ -111,13 +111,13 @@ class RouteExplanation:
     provider_id: str
     model_id: str
     score: int
-    matched_capabilities: List[str]
-    missing_requirements: List[str]
-    reasons: List[str]
-    warnings: List[str]
+    matched_capabilities: list[str]
+    missing_requirements: list[str]
+    reasons: list[str]
+    warnings: list[str]
     profile: ModelProfile
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "alias": self.alias,
             "provider_id": self.provider_id,
@@ -131,7 +131,7 @@ class RouteExplanation:
         }
 
 
-def build_provider_profile(config: Dict[str, Any], provider_id: str) -> ProviderProfile:
+def build_provider_profile(config: dict[str, Any], provider_id: str) -> ProviderProfile:
     provider = _dict(config.get("providers", {}).get(provider_id, {}))
     local = bool(provider.get("local"))
     capabilities = _ordered_unique(_as_list(provider.get("capabilities")))
@@ -155,14 +155,14 @@ def build_provider_profile(config: Dict[str, Any], provider_id: str) -> Provider
     )
 
 
-def build_model_profile(config: Dict[str, Any], alias: str) -> ModelProfile:
+def build_model_profile(config: dict[str, Any], alias: str) -> ModelProfile:
     model = _dict(config.get("models", {}).get(alias, {}))
     provider_id = str(model.get("provider") or "")
     provider = build_provider_profile(config, provider_id)
     model_id = str(model.get("model") or "")
     roles = _ordered_unique(_as_list(model.get("roles")))
     tags = _ordered_unique(_as_list(model.get("tags")))
-    capabilities: List[str] = []
+    capabilities: list[str] = []
     for item in _as_list(model.get("capabilities")):
         capabilities.append(str(item).strip().lower())
     for role in roles:
@@ -208,7 +208,7 @@ def build_model_profile(config: Dict[str, Any], alias: str) -> ModelProfile:
     )
 
 
-def build_model_profiles(config: Dict[str, Any], aliases: Optional[Iterable[str]] = None) -> List[ModelProfile]:
+def build_model_profiles(config: dict[str, Any], aliases: Iterable[str] | None = None) -> list[ModelProfile]:
     model_map = _dict(config.get("models", {}))
     selected = list(aliases) if aliases is not None else sorted(model_map)
     return [build_model_profile(config, alias) for alias in selected if alias in model_map]
@@ -217,11 +217,11 @@ def build_model_profiles(config: Dict[str, Any], aliases: Optional[Iterable[str]
 def infer_task_requirements(
     task: str,
     mode: str = "review",
-    attachments: Optional[Iterable[Any]] = None,
+    attachments: Iterable[Any] | None = None,
 ) -> TaskRequirements:
     text = f"{mode} {task}".lower()
-    required_modalities: List[str] = ["text"]
-    evidence_types: List[str] = []
+    required_modalities: list[str] = ["text"]
+    evidence_types: list[str] = []
     for item in attachments or []:
         kind = _attachment_kind(item)
         if kind:
@@ -230,17 +230,24 @@ def infer_task_requirements(
                 required_modalities.append("image")
             elif kind == "audio":
                 required_modalities.append("audio")
-    if _contains_any(text, ["image", "photo", "picture", "screenshot", "camera", "vision", "图像", "图片", "截图", "摄像头", "视觉"]):
+    if _contains_any(
+        text, ["image", "photo", "picture", "screenshot", "camera", "vision", "图像", "图片", "截图", "摄像头", "视觉"]
+    ):
         required_modalities.append("image")
     if _contains_any(text, ["voice", "audio", "record", "语音", "音频", "录音"]):
         required_modalities.append("audio")
 
     desired = list(MODE_CAPABILITIES.get(mode, []))
-    if _contains_any(text, ["bug", "debug", "traceback", "exception", "脚本", "代码", "报错", "修复", "补丁", "diff", "patch"]):
+    if _contains_any(
+        text, ["bug", "debug", "traceback", "exception", "脚本", "代码", "报错", "修复", "补丁", "diff", "patch"]
+    ):
         desired.extend(["code", "debugging"])
     if _contains_any(text, ["architecture", "routing", "provider", "系统", "架构", "路由", "供应商", "中台"]):
         desired.extend(["architecture", "reasoning"])
-    if _contains_any(text, ["hypothesis", "evidence", "decision", "research", "eval", "benchmark", "假设", "证据", "决策", "评测", "研究"]):
+    if _contains_any(
+        text,
+        ["hypothesis", "evidence", "decision", "research", "eval", "benchmark", "假设", "证据", "决策", "评测", "研究"],
+    ):
         desired.extend(["research", "evidence", "evaluation"])
     if "image" in required_modalities:
         desired.append("vision")
@@ -255,24 +262,24 @@ def infer_task_requirements(
 
 
 def explain_model_selection(
-    config: Dict[str, Any],
+    config: dict[str, Any],
     aliases: Iterable[str],
     task: str = "",
     mode: str = "review",
-    attachments: Optional[Iterable[Any]] = None,
-) -> List[RouteExplanation]:
+    attachments: Iterable[Any] | None = None,
+) -> list[RouteExplanation]:
     requirements = infer_task_requirements(task, mode, attachments)
-    desired: Set[str] = set(requirements.desired_capabilities)
-    required_modalities: Set[str] = set(requirements.required_modalities)
-    explanations: List[RouteExplanation] = []
+    desired: set[str] = set(requirements.desired_capabilities)
+    required_modalities: set[str] = set(requirements.required_modalities)
+    explanations: list[RouteExplanation] = []
     for alias in aliases:
         profile = build_model_profile(config, alias)
         capabilities = set(profile.capabilities)
         modalities = set(profile.modalities)
         matched = sorted(desired & capabilities)
         missing = sorted(required_modalities - modalities)
-        reasons: List[str] = []
-        warnings: List[str] = []
+        reasons: list[str] = []
+        warnings: list[str] = []
         score = len(matched) * 2
         if matched:
             reasons.append("Matches task capabilities: " + ", ".join(matched) + ".")
@@ -319,13 +326,13 @@ def explain_model_selection(
 
 
 def recommend_model_aliases(
-    config: Dict[str, Any],
+    config: dict[str, Any],
     task: str = "",
     mode: str = "review",
-    attachments: Optional[Iterable[Any]] = None,
-    candidate_aliases: Optional[Iterable[str]] = None,
+    attachments: Iterable[Any] | None = None,
+    candidate_aliases: Iterable[str] | None = None,
     max_models: int = 4,
-) -> List[RouteExplanation]:
+) -> list[RouteExplanation]:
     model_map = _dict(config.get("models", {}))
     aliases = list(candidate_aliases) if candidate_aliases is not None else sorted(model_map)
     explanations = explain_model_selection(config, aliases, task, mode, attachments)
@@ -382,11 +389,11 @@ def profile_summary(profile: ModelProfile) -> str:
     return "\n".join(lines)
 
 
-def _dict(value: Any) -> Dict[str, Any]:
+def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> List[str]:
+def _as_list(value: Any) -> list[str]:
     if value is None:
         return []
     if isinstance(value, str):
@@ -396,9 +403,9 @@ def _as_list(value: Any) -> List[str]:
     return [str(value).strip()] if str(value).strip() else []
 
 
-def _ordered_unique(values: Iterable[str]) -> List[str]:
-    seen: Set[str] = set()
-    output: List[str] = []
+def _ordered_unique(values: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    output: list[str] = []
     for value in values:
         item = str(value).strip().lower()
         if not item or item in seen:
@@ -408,7 +415,7 @@ def _ordered_unique(values: Iterable[str]) -> List[str]:
     return output
 
 
-def _first_int(*values: Any) -> Optional[int]:
+def _first_int(*values: Any) -> int | None:
     for value in values:
         try:
             if value is None or value == "":

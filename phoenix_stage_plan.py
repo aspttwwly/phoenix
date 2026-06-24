@@ -4,9 +4,9 @@ import datetime as _dt
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
-
+from typing import Any
 
 STAGE_PLAN_SCHEMA_VERSION = "stage_plan_v1"
 
@@ -23,7 +23,7 @@ def _slug(value: str) -> str:
     return clean[:64] or "stage-plan"
 
 
-def _clean_list(values: Optional[Iterable[Any]]) -> List[str]:
+def _clean_list(values: Iterable[Any] | None) -> list[str]:
     return [str(item).strip() for item in values or [] if str(item).strip()]
 
 
@@ -37,19 +37,21 @@ class PhoenixStagePlanStore:
         title: str,
         objective: str,
         target_version: str = "",
-        scope: Optional[Iterable[Any]] = None,
-        acceptance_criteria: Optional[Iterable[Any]] = None,
-        safety_limits: Optional[Iterable[Any]] = None,
-        stages: Optional[Iterable[Dict[str, Any]]] = None,
+        scope: Iterable[Any] | None = None,
+        acceptance_criteria: Iterable[Any] | None = None,
+        safety_limits: Iterable[Any] | None = None,
+        stages: Iterable[dict[str, Any]] | None = None,
         plan_id: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         title = title.strip()
         objective = objective.strip()
         if not title:
             raise ValueError("Stage-plan title is required.")
         if not objective:
             raise ValueError("Stage-plan objective is required.")
-        clean_plan_id = self._unique_plan_id(plan_id or f"{_dt.datetime.now().strftime('%Y%m%d_%H%M%S')}_{_slug(title)}")
+        clean_plan_id = self._unique_plan_id(
+            plan_id or f"{_dt.datetime.now().strftime('%Y%m%d_%H%M%S')}_{_slug(title)}"
+        )
         now = _utc_now()
         clean_stages = [self._normalize_stage(item) for item in stages or []]
         plan = {
@@ -78,11 +80,11 @@ class PhoenixStagePlanStore:
         title: str,
         objective: str,
         target_version: str = "",
-        scope: Optional[Iterable[Any]] = None,
-        acceptance_criteria: Optional[Iterable[Any]] = None,
-        safety_limits: Optional[Iterable[Any]] = None,
-        stages: Optional[Iterable[Dict[str, Any]]] = None,
-    ) -> Dict[str, Any]:
+        scope: Iterable[Any] | None = None,
+        acceptance_criteria: Iterable[Any] | None = None,
+        safety_limits: Iterable[Any] | None = None,
+        stages: Iterable[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         clean_plan_id = _slug(plan_id)
         path = self._plan_dir(clean_plan_id) / "plan.json"
         if not path.exists():
@@ -130,10 +132,10 @@ class PhoenixStagePlanStore:
             )
         return self.load_plan(clean_plan_id)
 
-    def list_plans(self) -> List[Dict[str, Any]]:
+    def list_plans(self) -> list[dict[str, Any]]:
         if not self.plans_root.exists():
             return []
-        plans: List[Dict[str, Any]] = []
+        plans: list[dict[str, Any]] = []
         for path in sorted(self.plans_root.glob("*/plan.json")):
             try:
                 plans.append(json.loads(path.read_text(encoding="utf-8")))
@@ -141,7 +143,7 @@ class PhoenixStagePlanStore:
                 continue
         return sorted(plans, key=lambda item: str(item.get("updated_at") or ""), reverse=True)
 
-    def load_plan(self, plan_id: str) -> Dict[str, Any]:
+    def load_plan(self, plan_id: str) -> dict[str, Any]:
         plan_path = self._plan_dir(plan_id) / "plan.json"
         if not plan_path.exists():
             raise FileNotFoundError(f"Stage plan not found: {plan_id}")
@@ -153,9 +155,9 @@ class PhoenixStagePlanStore:
         stage_id: str,
         title: str,
         objective: str = "",
-        acceptance_criteria: Optional[Iterable[Any]] = None,
+        acceptance_criteria: Iterable[Any] | None = None,
         status: str = "pending",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         clean_status = self._validate_stage_status(status)
         plan = self.load_plan(plan_id)
         clean_stage_id = _slug(stage_id)
@@ -200,7 +202,7 @@ class PhoenixStagePlanStore:
         status: str,
         blocker_summary: str = "",
         completed_summary: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         clean_status = self._validate_stage_status(status)
         clean_stage_id = _slug(stage_id)
         plan = self.load_plan(plan_id)
@@ -233,12 +235,12 @@ class PhoenixStagePlanStore:
         stage_id: str,
         event_type: str,
         summary: str,
-        details: Optional[Dict[str, Any]] = None,
-        blockers: Optional[Iterable[Any]] = None,
-        completed_work: Optional[Iterable[Any]] = None,
-        skipped_work: Optional[Iterable[Any]] = None,
-        artifacts: Optional[Iterable[Any]] = None,
-    ) -> Dict[str, Any]:
+        details: dict[str, Any] | None = None,
+        blockers: Iterable[Any] | None = None,
+        completed_work: Iterable[Any] | None = None,
+        skipped_work: Iterable[Any] | None = None,
+        artifacts: Iterable[Any] | None = None,
+    ) -> dict[str, Any]:
         clean_stage_id = _slug(stage_id)
         clean_event_type = _slug(event_type)
         summary = summary.strip()
@@ -273,13 +275,13 @@ class PhoenixStagePlanStore:
             self.update_stage_status(plan_id, clean_stage_id, "in_progress")
         return record
 
-    def resolve_blocker(self, plan_id: str, blocker_id: str, resolution: str) -> Dict[str, Any]:
+    def resolve_blocker(self, plan_id: str, blocker_id: str, resolution: str) -> dict[str, Any]:
         resolution = resolution.strip()
         if not resolution:
             raise ValueError("Blocker resolution is required.")
         path = self._plan_dir(plan_id) / "blockers.jsonl"
         blockers = self._read_jsonl(path)
-        found: Optional[Dict[str, Any]] = None
+        found: dict[str, Any] | None = None
         for blocker in blockers:
             if blocker.get("id") == blocker_id:
                 blocker["status"] = "resolved"
@@ -293,7 +295,7 @@ class PhoenixStagePlanStore:
         self._append_event(plan_id, "blocker_resolved", found)
         return found
 
-    def read_records(self, plan_id: str, kind: str) -> List[Dict[str, Any]]:
+    def read_records(self, plan_id: str, kind: str) -> list[dict[str, Any]]:
         filename = {
             "progress": "progress.jsonl",
             "blockers": "blockers.jsonl",
@@ -303,7 +305,7 @@ class PhoenixStagePlanStore:
             raise ValueError(f"Unknown stage-plan record kind: {kind}")
         return self._read_jsonl(self._plan_dir(plan_id) / filename)
 
-    def current_state(self, plan_id: str) -> Dict[str, Any]:
+    def current_state(self, plan_id: str) -> dict[str, Any]:
         plan = self.load_plan(plan_id)
         progress = self.read_records(plan_id, "progress")
         blockers = self.read_records(plan_id, "blockers")
@@ -349,7 +351,7 @@ class PhoenixStagePlanStore:
             raise ValueError("Stage-plan path escapes the stage_plans root.") from exc
         return path
 
-    def _normalize_stage(self, raw: Dict[str, Any]) -> Dict[str, Any]:
+    def _normalize_stage(self, raw: dict[str, Any]) -> dict[str, Any]:
         title = str(raw.get("title") or raw.get("id") or "").strip()
         if not title:
             raise ValueError("Stage title is required.")
@@ -374,14 +376,14 @@ class PhoenixStagePlanStore:
             raise ValueError(f"Invalid stage status: {status}")
         return clean
 
-    def _stage_by_id(self, plan: Dict[str, Any], stage_id: str) -> Dict[str, Any]:
+    def _stage_by_id(self, plan: dict[str, Any], stage_id: str) -> dict[str, Any]:
         clean_stage_id = _slug(stage_id)
         for stage in plan.get("stages") or []:
             if stage.get("id") == clean_stage_id:
                 return stage
         raise ValueError(f"Stage not found: {clean_stage_id}")
 
-    def _active_stage(self, plan: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _active_stage(self, plan: dict[str, Any]) -> dict[str, Any] | None:
         active_id = str(plan.get("active_stage_id") or "")
         if active_id:
             try:
@@ -393,7 +395,7 @@ class PhoenixStagePlanStore:
                 return stage
         return None
 
-    def _refresh_plan_status(self, plan: Dict[str, Any]) -> None:
+    def _refresh_plan_status(self, plan: dict[str, Any]) -> None:
         stages = plan.get("stages") or []
         plan["updated_at"] = _utc_now()
         if any(stage.get("status") == "blocked" for stage in stages):
@@ -409,7 +411,7 @@ class PhoenixStagePlanStore:
             if active:
                 plan["active_stage_id"] = active.get("id", "")
 
-    def _write_plan(self, plan: Dict[str, Any]) -> None:
+    def _write_plan(self, plan: dict[str, Any]) -> None:
         if str(plan.get("status") or "") not in PLAN_STATUSES:
             raise ValueError(f"Invalid plan status: {plan.get('status')}")
         plan["updated_at"] = _utc_now()
@@ -433,7 +435,7 @@ class PhoenixStagePlanStore:
         self._append_jsonl(self._plan_dir(plan_id) / "blockers.jsonl", blocker)
         self._append_event(plan_id, "blocker_opened", blocker)
 
-    def _append_event(self, plan_id: str, event: str, payload: Dict[str, Any]) -> None:
+    def _append_event(self, plan_id: str, event: str, payload: dict[str, Any]) -> None:
         entry = {
             "schema": STAGE_PLAN_SCHEMA_VERSION,
             "event": event,
@@ -443,21 +445,21 @@ class PhoenixStagePlanStore:
         }
         self._append_jsonl(self._plan_dir(plan_id) / "events.jsonl", entry)
 
-    def _append_jsonl(self, path: Path, record: Dict[str, Any]) -> None:
+    def _append_jsonl(self, path: Path, record: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    def _write_jsonl(self, path: Path, records: List[Dict[str, Any]]) -> None:
+    def _write_jsonl(self, path: Path, records: list[dict[str, Any]]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as handle:
             for record in records:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    def _read_jsonl(self, path: Path) -> List[Dict[str, Any]]:
+    def _read_jsonl(self, path: Path) -> list[dict[str, Any]]:
         if not path.exists():
             return []
-        records: List[Dict[str, Any]] = []
+        records: list[dict[str, Any]] = []
         for line in path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue

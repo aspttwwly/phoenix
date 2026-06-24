@@ -4,11 +4,12 @@ import copy
 import datetime as _dt
 import json
 import re
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any
 
+from code_context_index import build_code_context_pack
 from task_plan_schema import unresolved_conflicts
-
 
 EDITABLE_SUFFIXES = {
     ".py",
@@ -56,16 +57,16 @@ def generate_task_plan(
     *,
     user_task: str,
     committee_report: str = "",
-    attachments: Optional[Iterable[str]] = None,
+    attachments: Iterable[str] | None = None,
     project_root: str | Path | None = None,
-    models: Optional[Iterable[str]] = None,
+    models: Iterable[str] | None = None,
     report_path: str = "",
     created_by: str = "multi_model_committee",
-    now: Optional[_dt.datetime] = None,
-) -> Dict[str, Any]:
+    now: _dt.datetime | None = None,
+) -> dict[str, Any]:
     """Build a conservative task_plan.json from a chat task and committee report."""
 
-    root = Path(project_root or Path.cwd()).resolve()
+    root = _resolve_project_root(project_root, attachments or [])
     timestamp = now or _dt.datetime.now()
     context = {
         "user_task": user_task,
@@ -86,7 +87,7 @@ def generate_task_plan(
     return normalize_generated_task_plan(plan)
 
 
-def normalize_generated_task_plan(plan: Mapping[str, Any]) -> Dict[str, Any]:
+def normalize_generated_task_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     normalized = copy.deepcopy(dict(plan))
     conflicts = normalized.get("conflicts") if isinstance(normalized.get("conflicts"), list) else []
     decisions = normalized.get("decision_points") if isinstance(normalized.get("decision_points"), list) else []
@@ -105,8 +106,8 @@ def normalize_generated_task_plan(plan: Mapping[str, Any]) -> Dict[str, Any]:
     return normalized
 
 
-def task_plan_decision_prompts(plan: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    prompts: List[Dict[str, Any]] = []
+def task_plan_decision_prompts(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
+    prompts: list[dict[str, Any]] = []
     for conflict in unresolved_conflicts(plan):
         options = _decision_options(conflict.get("decision_options"))
         if not options:
@@ -170,14 +171,14 @@ def resolve_task_plan_decision(
     prompt_id: str,
     selected_option: str,
     resolved_by: str = "user",
-    now: Optional[_dt.datetime] = None,
-) -> Dict[str, Any]:
+    now: _dt.datetime | None = None,
+) -> dict[str, Any]:
     updated = copy.deepcopy(dict(plan))
     stamp = (now or _dt.datetime.now(_dt.timezone.utc)).isoformat(timespec="seconds")
     prompt_type, _, prompt_key = str(prompt_id or "").partition(":")
     selected = str(selected_option or "").strip()
     resolved = False
-    event: Dict[str, Any] = {
+    event: dict[str, Any] = {
         "timestamp": stamp,
         "role": resolved_by,
         "stage_id": "",
@@ -220,7 +221,9 @@ def resolve_task_plan_decision(
             decision["resolved_at"] = stamp
             decision["resolved_by"] = resolved_by
             event["decision"]["decision_id"] = prompt_key
-            event["decision"]["consequence"] = option.get("consequence", "") if option else decision.get("consequence", "")
+            event["decision"]["consequence"] = (
+                option.get("consequence", "") if option else decision.get("consequence", "")
+            )
             resolved = True
             break
 
@@ -269,6 +272,30 @@ def build_patch_lab_requirement(plan: Mapping[str, Any], *, stage_id: str = "") 
             lines.append(f"- {item.get('name')}: {item.get('description')}")
         else:
             lines.append(f"- {item}")
+    scope = stage.get("scope") if isinstance(stage, Mapping) and isinstance(stage.get("scope"), Mapping) else {}
+    related_symbols = (
+        scope.get("related_symbols")
+        if isinstance(scope, Mapping) and isinstance(scope.get("related_symbols"), list)
+        else []
+    )
+    must_review = (
+        scope.get("must_review_symbols")
+        if isinstance(scope, Mapping) and isinstance(scope.get("must_review_symbols"), list)
+        else []
+    )
+    if related_symbols or must_review:
+        lines.extend(["", "Stage scope - must inspect related symbols:"])
+        if must_review:
+            lines.extend(f"- {item}" for item in _string_items(must_review[:20]))
+        else:
+            for item in related_symbols[:20]:
+                if not isinstance(item, Mapping):
+                    continue
+                lines.append(
+                    "- "
+                    + f"{item.get('file')}:{item.get('start_line')}-{item.get('end_line')} "
+                    + f"{item.get('symbol') or item.get('name')} ({item.get('kind')})"
+                )
     validation = plan.get("validation_plan") if isinstance(plan.get("validation_plan"), Mapping) else {}
     lines.extend(["", "Validation commands:"])
     lines.extend(f"- {cmd}" for cmd in _string_items(validation.get("commands")))
@@ -281,7 +308,18 @@ def summarize_task_plan(plan: Mapping[str, Any]) -> str:
     prompts = task_plan_decision_prompts(plan)
     stage_id = first_executable_stage_id(plan)
     assets = plan.get("source_assets") if isinstance(plan.get("source_assets"), Mapping) else {}
-    targets = assets.get("target_files") if isinstance(assets, Mapping) and isinstance(assets.get("target_files"), list) else []
+    targets = (
+        assets.get("target_files")
+        if isinstance(assets, Mapping) and isinstance(assets.get("target_files"), list)
+        else []
+    )
+    stage = _stage_by_id(plan, stage_id) if stage_id else None
+    scope = stage.get("scope") if isinstance(stage, Mapping) and isinstance(stage.get("scope"), Mapping) else {}
+    related_symbols = (
+        scope.get("related_symbols")
+        if isinstance(scope, Mapping) and isinstance(scope.get("related_symbols"), list)
+        else []
+    )
     lines = [
         "# Task Plan",
         "",
@@ -290,6 +328,7 @@ def summarize_task_plan(plan: Mapping[str, Any]) -> str:
         f"Title: {plan.get('task_title', '')}",
         f"Next stage: {stage_id or '(none)'}",
         f"Target files: {len(targets)}",
+        f"Related symbols: {len(related_symbols)}",
         f"Unresolved conflicts: {len(conflicts)}",
         f"Decision prompts: {len(prompts)}",
     ]
@@ -299,7 +338,7 @@ def summarize_task_plan(plan: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _fallback_task_plan(context: Mapping[str, Any]) -> Dict[str, Any]:
+def _fallback_task_plan(context: Mapping[str, Any]) -> dict[str, Any]:
     now = context["now"]
     if isinstance(now, _dt.datetime):
         created_at = now.isoformat(timespec="seconds")
@@ -320,6 +359,7 @@ def _fallback_task_plan(context: Mapping[str, Any]) -> Dict[str, Any]:
     title = _task_title(user_task, report)
     semantic_invariants = _semantic_invariants(quant)
     validation_commands = _validation_commands(target_files, quant)
+    code_scope = _build_code_scope(root, target_files, query=combined)
     return {
         "schema_version": "0.1",
         "task_id": task_id,
@@ -339,9 +379,12 @@ def _fallback_task_plan(context: Mapping[str, Any]) -> Dict[str, Any]:
             "reference_logs": reference_logs,
             "baseline_commit": None,
             "notes": "Generated from Command Chat. Patch Lab must use target_files as editable scope.",
+            "code_index": code_scope["code_index"],
         },
         "recognized_baseline": {
-            "what_user_accepts": ["The committee report is accepted as analysis context, not as executable instructions."],
+            "what_user_accepts": [
+                "The committee report is accepted as analysis context, not as executable instructions."
+            ],
             "what_user_wants_to_improve": [
                 "Reduce handoff ambiguity between analysis and patch stages.",
                 "Block patch execution when unresolved semantic conflicts exist.",
@@ -361,9 +404,11 @@ def _fallback_task_plan(context: Mapping[str, Any]) -> Dict[str, Any]:
                 "objective": title,
                 "inputs": ["task_plan.json", *reference_logs],
                 "outputs": ["patch proposal", "validation result", "task_plan evidence"],
+                "scope": code_scope["stage_scope"],
                 "acceptance_criteria": [
                     "Execution gatekeeper passes before any model patch call.",
                     "Patch proposal stays within source_assets.target_files.",
+                    "Patch proposal explicitly considers workflow.scope.related_symbols before editing.",
                     "Patch result and validation result are appended as evidence.",
                 ],
                 "blocked_reason": None,
@@ -408,9 +453,9 @@ def _fallback_task_plan(context: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _split_assets(root: Path, attachments: List[str], report_path: str) -> tuple[List[str], List[str]]:
-    target_files: List[str] = []
-    reference_logs: List[str] = []
+def _split_assets(root: Path, attachments: list[str], report_path: str) -> tuple[list[str], list[str]]:
+    target_files: list[str] = []
+    reference_logs: list[str] = []
     for raw in attachments:
         path = Path(raw)
         try:
@@ -430,12 +475,134 @@ def _split_assets(root: Path, attachments: List[str], report_path: str) -> tuple
     return _unique(target_files), _unique(reference_logs)
 
 
-def _detect_conflicts(text: str, quant: bool) -> List[Dict[str, Any]]:
+def _resolve_project_root(project_root: str | Path | None, attachments: Iterable[str]) -> Path:
+    supplied_root = Path(project_root or Path.cwd()).resolve()
+    attachment_paths: list[Path] = []
+    for raw in attachments:
+        try:
+            path = Path(str(raw)).resolve()
+        except OSError:
+            continue
+        if path.exists():
+            attachment_paths.append(path)
+
+    editable_paths = [item for item in attachment_paths if _is_editable_asset(item)]
+    if not editable_paths:
+        return supplied_root
+
+    inside_supplied = [item for item in editable_paths if _is_inside(item, supplied_root)]
+    if inside_supplied:
+        return supplied_root
+
+    inferred_roots = [_asset_project_root(item) for item in editable_paths]
+    unique_roots = _unique([str(item) for item in inferred_roots])
+    if len(unique_roots) == 1:
+        return Path(unique_roots[0]).resolve()
+    return supplied_root
+
+
+def _is_editable_asset(path: Path) -> bool:
+    return path.is_dir() or path.suffix.lower() in EDITABLE_SUFFIXES
+
+
+def _asset_project_root(path: Path) -> Path:
+    start = path if path.is_dir() else path.parent
+    git_root = _find_git_root(start)
+    return git_root or start
+
+
+def _find_git_root(path: Path) -> Path | None:
+    current = path.resolve()
+    candidates = [current, *current.parents]
+    for candidate in candidates:
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
+def _build_code_scope(root: Path, target_files: list[str], query: str) -> dict[str, Any]:
+    abs_files = [root / item for item in target_files if str(item).lower().endswith(".py")]
+    if not abs_files:
+        notes = ["No Python target files were available for code index scope."]
+        return {
+            "code_index": {
+                "enabled": False,
+                "query_terms": [],
+                "related_symbols": [],
+                "notes": notes,
+            },
+            "stage_scope": {
+                "editable_files": list(target_files),
+                "related_symbols": [],
+                "must_review_symbols": [],
+                "notes": notes,
+            },
+        }
+    try:
+        pack = build_code_context_pack(abs_files, query=query, max_snippets=12, context_radius=8)
+    except Exception as exc:
+        notes = [f"Code index scope generation failed: {exc}"]
+        return {
+            "code_index": {
+                "enabled": False,
+                "query_terms": [],
+                "related_symbols": [],
+                "notes": notes,
+            },
+            "stage_scope": {
+                "editable_files": list(target_files),
+                "related_symbols": [],
+                "must_review_symbols": [],
+                "notes": notes,
+            },
+        }
+    related: list[dict[str, Any]] = []
+    for symbol in pack.symbols[:24]:
+        file_path = Path(symbol.file_path)
+        try:
+            rel_file = _relative_to_root(file_path.resolve(), root)
+        except Exception:
+            rel_file = str(file_path)
+        related.append(
+            {
+                "symbol": symbol.qualified_name,
+                "name": symbol.name,
+                "kind": symbol.kind,
+                "file": rel_file,
+                "start_line": symbol.start_line,
+                "end_line": symbol.end_line,
+                "calls": list(symbol.calls[:12]),
+            }
+        )
+    notes = list(pack.notes)
+    if not related:
+        notes.append("No query-specific symbols were matched; Patch Lab should inspect target files directly.")
+    return {
+        "code_index": {
+            "enabled": True,
+            "query_terms": list(pack.query_terms),
+            "related_symbols": related,
+            "notes": notes,
+        },
+        "stage_scope": {
+            "editable_files": list(target_files),
+            "related_symbols": related,
+            "must_review_symbols": [
+                f"{item['file']}:{item['start_line']}-{item['end_line']} {item['symbol']}" for item in related[:12]
+            ],
+            "notes": notes,
+        },
+    }
+
+
+def _detect_conflicts(text: str, quant: bool) -> list[dict[str, Any]]:
     clean = text.lower()
-    conflicts: List[Dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
     has_indbank_all = "indbank(tr_x_all" in clean or "indbank (tr_x_all" in clean
     has_indbank_window = "indbank(tr_x)" in clean or "indbank (tr_x)" in clean
-    has_shared_cache = any(term in clean for term in ("shared cache", "shared-history", "full-window", "全窗口", "共享缓存"))
+    has_shared_cache = any(
+        term in clean for term in ("shared cache", "shared-history", "full-window", "全窗口", "共享缓存")
+    )
     if quant and ((has_indbank_all and has_indbank_window) or (has_indbank_all and has_shared_cache)):
         conflicts.append(
             {
@@ -462,7 +629,7 @@ def _detect_conflicts(text: str, quant: bool) -> List[Dict[str, Any]]:
     return conflicts
 
 
-def _semantic_invariants(quant: bool) -> List[Dict[str, str]]:
+def _semantic_invariants(quant: bool) -> list[dict[str, str]]:
     invariants = [
         {
             "name": "execution_must_follow_task_plan",
@@ -493,14 +660,16 @@ def _semantic_invariants(quant: bool) -> List[Dict[str, str]]:
     return invariants
 
 
-def _allowed_changes(quant: bool) -> List[str]:
+def _allowed_changes(quant: bool) -> list[str]:
     changes = ["code structure within the confirmed stage", "logging and evidence output", "validation command wiring"]
     if quant:
-        changes.extend(["runtime performance", "memory usage", "local cache implementation that preserves accepted semantics"])
+        changes.extend(
+            ["runtime performance", "memory usage", "local cache implementation that preserves accepted semantics"]
+        )
     return changes
 
 
-def _forbidden_changes(quant: bool) -> List[str]:
+def _forbidden_changes(quant: bool) -> list[str]:
     changes = ["executing outside the active stage_id", "editing files outside source_assets.target_files"]
     if quant:
         changes.extend(
@@ -513,9 +682,9 @@ def _forbidden_changes(quant: bool) -> List[str]:
     return changes
 
 
-def _validation_commands(target_files: List[str], quant: bool) -> List[str]:
+def _validation_commands(target_files: list[str], quant: bool) -> list[str]:
     py_targets = [item for item in target_files if item.lower().endswith(".py")]
-    commands: List[str] = []
+    commands: list[str] = []
     if py_targets:
         commands.append("python -m py_compile " + " ".join(_shell_quote(item) for item in py_targets[:12]))
     if quant:
@@ -525,7 +694,7 @@ def _validation_commands(target_files: List[str], quant: bool) -> List[str]:
     return commands
 
 
-def _success_criteria(quant: bool) -> List[str]:
+def _success_criteria(quant: bool) -> list[str]:
     criteria = [
         "All validation commands exit successfully.",
         "Patch evidence is appended to task_plan.json.",
@@ -540,7 +709,7 @@ def _success_criteria(quant: bool) -> List[str]:
     return criteria
 
 
-def _extract_embedded_task_plan(text: str) -> Dict[str, Any]:
+def _extract_embedded_task_plan(text: str) -> dict[str, Any]:
     for block in re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text or "", flags=re.DOTALL | re.IGNORECASE):
         try:
             payload = json.loads(block)
@@ -555,7 +724,7 @@ def _looks_like_task_plan(payload: Mapping[str, Any]) -> bool:
     return bool(payload.get("task_id") or payload.get("task_title") or payload.get("workflow"))
 
 
-def _merge_plan_defaults(defaults: Mapping[str, Any], embedded: Mapping[str, Any]) -> Dict[str, Any]:
+def _merge_plan_defaults(defaults: Mapping[str, Any], embedded: Mapping[str, Any]) -> dict[str, Any]:
     merged = copy.deepcopy(dict(defaults))
     for key, value in embedded.items():
         if value in (None, "", []):
@@ -569,10 +738,10 @@ def _merge_plan_defaults(defaults: Mapping[str, Any], embedded: Mapping[str, Any
     return merged
 
 
-def _decision_options(value: Any) -> List[Dict[str, Any]]:
+def _decision_options(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
-    options: List[Dict[str, Any]] = []
+    options: list[dict[str, Any]] = []
     for item in value[:3]:
         if not isinstance(item, Mapping):
             continue
@@ -591,14 +760,14 @@ def _decision_options(value: Any) -> List[Dict[str, Any]]:
     return options
 
 
-def _find_option(value: Any, selected: str) -> Dict[str, Any]:
+def _find_option(value: Any, selected: str) -> dict[str, Any]:
     for option in _decision_options(value):
         if option.get("option") == selected:
             return option
     return {}
 
 
-def _stage_by_id(plan: Mapping[str, Any], stage_id: str) -> Optional[Mapping[str, Any]]:
+def _stage_by_id(plan: Mapping[str, Any], stage_id: str) -> Mapping[str, Any] | None:
     workflow = plan.get("workflow") if isinstance(plan, Mapping) else []
     if not isinstance(workflow, list):
         return None
@@ -628,7 +797,7 @@ def _shell_quote(value: str) -> str:
     return f'"{value}"' if any(ch.isspace() for ch in value) else value
 
 
-def _string_items(value: Any) -> List[str]:
+def _string_items(value: Any) -> list[str]:
     return [str(item) for item in value] if isinstance(value, list) else []
 
 
@@ -644,9 +813,9 @@ def _relative_to_root(path: Path, root: Path) -> str:
     return str(path.relative_to(root)).replace("\\", "/")
 
 
-def _unique(values: Iterable[str]) -> List[str]:
+def _unique(values: Iterable[str]) -> list[str]:
     seen: set[str] = set()
-    clean: List[str] = []
+    clean: list[str] = []
     for value in values:
         text = str(value).strip()
         if text and text not in seen:

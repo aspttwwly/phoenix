@@ -4,9 +4,10 @@ import ast
 import difflib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 try:
     import yaml
@@ -23,7 +24,6 @@ from model_committee_patch_engine_queue import (
     PatchTaskQueueError,
     PatchTaskQueueMaterializer,
 )
-
 
 FUNCTION_PATCH_SCHEMA = "phoenix_function_patch_v1"
 STRUCTURED_EDIT_SCHEMA = "phoenix_structured_edit_v1"
@@ -50,7 +50,7 @@ def _coerce_text(value: Any, lines: Any = None) -> str:
     return "" if value is None else str(value)
 
 
-def _parse_occurrence(value: Any) -> Optional[int]:
+def _parse_occurrence(value: Any) -> int | None:
     if value in (None, ""):
         return None
     try:
@@ -76,7 +76,7 @@ def _coerce_bool(value: Any, default: bool = False) -> bool:
     return bool(value)
 
 
-def _parse_config_path(value: Any) -> List[Any]:
+def _parse_config_path(value: Any) -> list[Any]:
     if isinstance(value, list):
         return [_coerce_config_path_token(item) for item in value]
     if isinstance(value, tuple):
@@ -103,9 +103,9 @@ def _unescape_json_pointer(value: str) -> str:
     return value.replace("~1", "/").replace("~0", "~")
 
 
-def _parse_dotted_config_path(text: str) -> List[Any]:
-    tokens: List[Any] = []
-    current: List[str] = []
+def _parse_dotted_config_path(text: str) -> list[Any]:
+    tokens: list[Any] = []
+    current: list[str] = []
     index = 0
     while index < len(text):
         char = text[index]
@@ -150,7 +150,7 @@ class FunctionPatchEdit:
     kind: str = "function_replace"
 
     @classmethod
-    def from_dict(cls, payload: Dict[str, Any]) -> "FunctionPatchEdit":
+    def from_dict(cls, payload: dict[str, Any]) -> FunctionPatchEdit:
         replacement = payload.get("replacement", "")
         if not replacement and isinstance(payload.get("replacement_lines"), list):
             replacement = "\n".join(str(line) for line in payload.get("replacement_lines") or [])
@@ -178,11 +178,11 @@ class StructuredTextEdit:
     target: str = ""
     replacement: str = ""
     anchor: str = ""
-    occurrence: Optional[int] = None
+    occurrence: int | None = None
     kind: str = "structured_edit_json"
 
     @classmethod
-    def from_dict(cls, payload: Dict[str, Any]) -> "StructuredTextEdit":
+    def from_dict(cls, payload: dict[str, Any]) -> StructuredTextEdit:
         kind = str(payload.get("kind") or "structured_edit_json").strip() or "structured_edit_json"
         if kind != "structured_edit_json":
             raise PatchEngineError(f"Unsupported structured edit kind: {kind}")
@@ -220,7 +220,9 @@ class StructuredTextEdit:
             if not edit.anchor:
                 raise PatchEngineError(f"Structured insert edit for {edit.file} requires `anchor` text.")
             if not edit.replacement:
-                raise PatchEngineError(f"Structured insert edit for {edit.file} requires `insert` or `replacement` text.")
+                raise PatchEngineError(
+                    f"Structured insert edit for {edit.file} requires `insert` or `replacement` text."
+                )
         return edit
 
 
@@ -228,7 +230,7 @@ class StructuredTextEdit:
 class ConfigParserEdit:
     file: str
     operation: str
-    path: List[Any]
+    path: list[Any]
     value: Any = None
     expected: Any = None
     expected_present: bool = False
@@ -236,7 +238,7 @@ class ConfigParserEdit:
     kind: str = "config_parser_edit"
 
     @classmethod
-    def from_dict(cls, payload: Dict[str, Any]) -> "ConfigParserEdit":
+    def from_dict(cls, payload: dict[str, Any]) -> ConfigParserEdit:
         kind = str(payload.get("kind") or "config_parser_edit").strip() or "config_parser_edit"
         if kind not in {"config_parser_edit", "config_edit_json"}:
             raise PatchEngineError(f"Unsupported config edit kind: {kind}")
@@ -281,15 +283,15 @@ class TextBlockEdit:
     operation: str
     replacement: str
     heading: str = ""
-    level: Optional[int] = None
+    level: int | None = None
     start_marker: str = ""
     end_marker: str = ""
     target: str = ""
-    occurrence: Optional[int] = None
+    occurrence: int | None = None
     kind: str = "text_block_edit"
 
     @classmethod
-    def from_dict(cls, payload: Dict[str, Any]) -> "TextBlockEdit":
+    def from_dict(cls, payload: dict[str, Any]) -> TextBlockEdit:
         kind = str(payload.get("kind") or "text_block_edit").strip() or "text_block_edit"
         if kind not in {"text_block_edit", "section_block_replace"}:
             raise PatchEngineError(f"Unsupported text block edit kind: {kind}")
@@ -335,17 +337,17 @@ class MaterializedPatch:
     ok: bool
     message: str
     diff: str = ""
-    touched_files: Optional[List[str]] = None
-    edits: Optional[List[Any]] = None
-    package: Optional[Dict[str, Any]] = None
-    verification: Optional[List[Dict[str, Any]]] = None
+    touched_files: list[str] | None = None
+    edits: list[Any] | None = None
+    package: dict[str, Any] | None = None
+    verification: list[dict[str, Any]] | None = None
     strategy: str = ""
     source_schema: str = ""
     source_index: int = -1
     candidate_count: int = 0
-    attempts: Optional[List[Dict[str, Any]]] = None
+    attempts: list[dict[str, Any]] | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "message": self.message,
@@ -361,7 +363,7 @@ class MaterializedPatch:
             "attempts": list(self.attempts or []),
         }
 
-    def _edit_summary(self, edit: Any) -> Dict[str, Any]:
+    def _edit_summary(self, edit: Any) -> dict[str, Any]:
         summary = {
             "file": str(getattr(edit, "file", "")),
             "kind": str(getattr(edit, "kind", "")),
@@ -396,17 +398,17 @@ class PatchMaterializer:
             raise PatchEngineError(f"Target is outside allowed root: {item}") from exc
         return rel.as_posix()
 
-    def normalize_allowed_paths(self, allowed_paths: Optional[Iterable[str | Path]]) -> List[str]:
+    def normalize_allowed_paths(self, allowed_paths: Iterable[str | Path] | None) -> list[str]:
         if not allowed_paths:
             return []
-        clean: List[str] = []
+        clean: list[str] = []
         for path in allowed_paths:
             rel = self.relative_path(path)
             if rel not in clean:
                 clean.append(rel)
         return clean
 
-    def parse_function_patch(self, payload: Dict[str, Any]) -> Tuple[List[FunctionPatchEdit], Dict[str, Any]]:
+    def parse_function_patch(self, payload: dict[str, Any]) -> tuple[list[FunctionPatchEdit], dict[str, Any]]:
         if not isinstance(payload, dict):
             raise PatchEngineError("Function patch payload must be a JSON object.")
         if str(payload.get("schema") or "") != FUNCTION_PATCH_SCHEMA:
@@ -419,7 +421,7 @@ class PatchMaterializer:
             raise PatchEngineError("Function patch payload did not include any valid edits.")
         return edits, payload
 
-    def parse_structured_edit_patch(self, payload: Dict[str, Any]) -> Tuple[List[StructuredTextEdit], Dict[str, Any]]:
+    def parse_structured_edit_patch(self, payload: dict[str, Any]) -> tuple[list[StructuredTextEdit], dict[str, Any]]:
         if not isinstance(payload, dict):
             raise PatchEngineError("Structured edit payload must be a JSON object.")
         if str(payload.get("schema") or "") != STRUCTURED_EDIT_SCHEMA:
@@ -432,7 +434,7 @@ class PatchMaterializer:
             raise PatchEngineError("Structured edit payload did not include any valid edits.")
         return edits, payload
 
-    def parse_config_edit_patch(self, payload: Dict[str, Any]) -> Tuple[List[ConfigParserEdit], Dict[str, Any]]:
+    def parse_config_edit_patch(self, payload: dict[str, Any]) -> tuple[list[ConfigParserEdit], dict[str, Any]]:
         if not isinstance(payload, dict):
             raise PatchEngineError("Config edit payload must be a JSON object.")
         if str(payload.get("schema") or "") != CONFIG_EDIT_SCHEMA:
@@ -445,7 +447,7 @@ class PatchMaterializer:
             raise PatchEngineError("Config edit payload did not include any valid edits.")
         return edits, payload
 
-    def parse_text_block_edit_patch(self, payload: Dict[str, Any]) -> Tuple[List[TextBlockEdit], Dict[str, Any]]:
+    def parse_text_block_edit_patch(self, payload: dict[str, Any]) -> tuple[list[TextBlockEdit], dict[str, Any]]:
         if not isinstance(payload, dict):
             raise PatchEngineError("Text block edit payload must be a JSON object.")
         if str(payload.get("schema") or "") != TEXT_BLOCK_EDIT_SCHEMA:
@@ -460,16 +462,16 @@ class PatchMaterializer:
 
     def materialize_function_patch(
         self,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         *,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> MaterializedPatch:
         try:
             edits, package = self.parse_function_patch(payload)
             allowed = set(self.normalize_allowed_paths(allowed_paths))
-            originals: Dict[str, str] = {}
-            edited: Dict[str, str] = {}
-            touched: List[str] = []
+            originals: dict[str, str] = {}
+            edited: dict[str, str] = {}
+            touched: list[str] = []
             for edit in edits:
                 rel = self.relative_path(edit.file)
                 if allowed and rel not in allowed:
@@ -485,7 +487,7 @@ class PatchMaterializer:
                     touched.append(rel)
                 edited[rel] = self.replace_python_symbol(edited[rel], edit.symbol, edit.replacement)
 
-            verification: List[Dict[str, Any]] = []
+            verification: list[dict[str, Any]] = []
             for rel in touched:
                 verification.append(self._validate_python(rel, edited[rel]))
             failed = [item for item in verification if not item.get("ok")]
@@ -534,16 +536,16 @@ class PatchMaterializer:
 
     def materialize_structured_edit_patch(
         self,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         *,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> MaterializedPatch:
         try:
             edits, package = self.parse_structured_edit_patch(payload)
             allowed = set(self.normalize_allowed_paths(allowed_paths))
-            originals: Dict[str, str] = {}
-            edited: Dict[str, str] = {}
-            touched: List[str] = []
+            originals: dict[str, str] = {}
+            edited: dict[str, str] = {}
+            touched: list[str] = []
             for edit in edits:
                 rel = self.relative_path(edit.file)
                 if allowed and rel not in allowed:
@@ -557,7 +559,7 @@ class PatchMaterializer:
                     touched.append(rel)
                 edited[rel] = self.apply_structured_text_edit(edited[rel], edit)
 
-            verification: List[Dict[str, Any]] = []
+            verification: list[dict[str, Any]] = []
             for rel in touched:
                 if rel.lower().endswith(".py"):
                     verification.append(self._validate_python(rel, edited[rel]))
@@ -607,18 +609,18 @@ class PatchMaterializer:
 
     def materialize_config_edit_patch(
         self,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         *,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> MaterializedPatch:
         try:
             edits, package = self.parse_config_edit_patch(payload)
             allowed = set(self.normalize_allowed_paths(allowed_paths))
-            originals: Dict[str, str] = {}
-            edited: Dict[str, str] = {}
-            documents: Dict[str, Any] = {}
-            document_kinds: Dict[str, str] = {}
-            touched: List[str] = []
+            originals: dict[str, str] = {}
+            edited: dict[str, str] = {}
+            documents: dict[str, Any] = {}
+            document_kinds: dict[str, str] = {}
+            touched: list[str] = []
             for edit in edits:
                 rel = self.relative_path(edit.file)
                 if allowed and rel not in allowed:
@@ -634,7 +636,7 @@ class PatchMaterializer:
                     touched.append(rel)
                 documents[rel] = self.apply_config_parser_edit(documents[rel], edit)
 
-            verification: List[Dict[str, Any]] = []
+            verification: list[dict[str, Any]] = []
             for rel in touched:
                 edited[rel] = self._serialize_config_document(rel, documents[rel], document_kinds[rel], originals[rel])
                 verification.append(self._validate_config_document(rel, edited[rel], document_kinds[rel]))
@@ -684,16 +686,16 @@ class PatchMaterializer:
 
     def materialize_text_block_edit_patch(
         self,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         *,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> MaterializedPatch:
         try:
             edits, package = self.parse_text_block_edit_patch(payload)
             allowed = set(self.normalize_allowed_paths(allowed_paths))
-            originals: Dict[str, str] = {}
-            edited: Dict[str, str] = {}
-            touched: List[str] = []
+            originals: dict[str, str] = {}
+            edited: dict[str, str] = {}
+            touched: list[str] = []
             for edit in edits:
                 rel = self.relative_path(edit.file)
                 if allowed and rel not in allowed:
@@ -709,8 +711,7 @@ class PatchMaterializer:
                 edited[rel] = self.apply_text_block_edit(edited[rel], edit)
 
             verification = [
-                {"ok": True, "file": rel, "message": "Text block materialization check passed."}
-                for rel in touched
+                {"ok": True, "file": rel, "message": "Text block materialization check passed."} for rel in touched
             ]
             diff = self.generate_diff(originals, edited)
             if not diff.strip():
@@ -746,9 +747,9 @@ class PatchMaterializer:
 
     def materialize_whole_file_replace_patch(
         self,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         *,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> MaterializedPatch:
         try:
             result = WholeFileReplaceMaterializer(self.workspace_root).materialize(payload, allowed_paths=allowed_paths)
@@ -774,9 +775,9 @@ class PatchMaterializer:
 
     def materialize_patch_task_queue(
         self,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         *,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> MaterializedPatch:
         try:
             result = PatchTaskQueueMaterializer(self.workspace_root).materialize(payload, allowed_paths=allowed_paths)
@@ -873,7 +874,7 @@ class PatchMaterializer:
         end_index = sum(len(line) for line in lines[:end_line])
         return source[:start_index] + replacement_text + source[end_index:]
 
-    def locate_python_symbol(self, source: str, symbol: str) -> Tuple[int, int]:
+    def locate_python_symbol(self, source: str, symbol: str) -> tuple[int, int]:
         try:
             tree = ast.parse(source)
         except SyntaxError as exc:
@@ -889,8 +890,8 @@ class PatchMaterializer:
                 return int(start), int(end)
         raise PatchEngineError(f"Python symbol not found: {symbol}")
 
-    def generate_diff(self, originals: Dict[str, str], edited: Dict[str, str]) -> str:
-        chunks: List[str] = []
+    def generate_diff(self, originals: dict[str, str], edited: dict[str, str]) -> str:
+        chunks: list[str] = []
         for rel in sorted(edited):
             before = originals.get(rel, "")
             after = edited[rel]
@@ -911,8 +912,8 @@ class PatchMaterializer:
                     chunks[-1] += "\n"
         return "".join(chunks)
 
-    def _iter_named_python_nodes(self, tree: ast.AST) -> Iterable[Tuple[str, ast.AST]]:
-        def walk(body: Iterable[ast.stmt], parents: List[str]) -> Iterable[Tuple[str, ast.AST]]:
+    def _iter_named_python_nodes(self, tree: ast.AST) -> Iterable[tuple[str, ast.AST]]:
+        def walk(body: Iterable[ast.stmt], parents: list[str]) -> Iterable[tuple[str, ast.AST]]:
             for node in body:
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     dotted = ".".join([*parents, node.name])
@@ -942,7 +943,7 @@ class PatchMaterializer:
             end_line = index + 1
         return end_line
 
-    def _validate_python(self, rel: str, source: str) -> Dict[str, Any]:
+    def _validate_python(self, rel: str, source: str) -> dict[str, Any]:
         try:
             ast.parse(source, filename=rel)
             return {"ok": True, "file": rel, "message": "Python syntax check passed."}
@@ -994,7 +995,7 @@ class PatchMaterializer:
         text = text.rstrip("\n") + "\n"
         return self._normalize_fragment(text, line_ending)
 
-    def _validate_config_document(self, rel: str, source: str, document_kind: str) -> Dict[str, Any]:
+    def _validate_config_document(self, rel: str, source: str, document_kind: str) -> dict[str, Any]:
         try:
             self._parse_config_document(rel, source, document_kind)
             return {"ok": True, "file": rel, "format": document_kind, "message": "Config parser check passed."}
@@ -1008,7 +1009,7 @@ class PatchMaterializer:
             raise PatchEngineError(f"Text block edit v1 only supports plain document files: {rel}")
         return suffix.lstrip(".")
 
-    def _get_config_value(self, document: Any, path: List[Any], rel: str) -> Any:
+    def _get_config_value(self, document: Any, path: list[Any], rel: str) -> Any:
         current = document
         for token in path:
             current = self._config_child(current, token, rel)
@@ -1029,14 +1030,12 @@ class PatchMaterializer:
             if token < 0 or token >= len(current):
                 raise PatchEngineError(f"Config list index out of range in {rel}: {token}")
             return current[token]
-        raise PatchEngineError(
-            f"Config path cannot descend into {type(current).__name__} in {rel} at token {token!r}."
-        )
+        raise PatchEngineError(f"Config path cannot descend into {type(current).__name__} in {rel} at token {token!r}.")
 
     def _set_config_value(
         self,
         document: Any,
-        path: List[Any],
+        path: list[Any],
         value: Any,
         create_missing: bool,
         rel: str,
@@ -1063,7 +1062,7 @@ class PatchMaterializer:
             raise PatchEngineError(f"Config list index out of range in {rel}: {token}")
         raise PatchEngineError(f"Config set parent is not an object or list in {rel}.")
 
-    def _delete_config_value(self, document: Any, path: List[Any], rel: str) -> None:
+    def _delete_config_value(self, document: Any, path: list[Any], rel: str) -> None:
         if not path:
             raise PatchEngineError(f"Config delete requires a non-root path in {rel}.")
         parent, token = self._resolve_config_parent(document, path, False, rel)
@@ -1086,10 +1085,10 @@ class PatchMaterializer:
     def _resolve_config_parent(
         self,
         document: Any,
-        path: List[Any],
+        path: list[Any],
         create_missing: bool,
         rel: str,
-    ) -> Tuple[Any, Any]:
+    ) -> tuple[Any, Any]:
         if not path:
             raise PatchEngineError(f"Config path cannot resolve a parent for document root in {rel}.")
         current = document
@@ -1112,11 +1111,11 @@ class PatchMaterializer:
                 current = current[token]
                 continue
             raise PatchEngineError(
-                f"Config path cannot descend into {type(current).__name__} in {rel} at {self._format_config_path(path[:position + 1])}."
+                f"Config path cannot descend into {type(current).__name__} in {rel} at {self._format_config_path(path[: position + 1])}."
             )
         return current, path[-1]
 
-    def _format_config_path(self, path: List[Any]) -> str:
+    def _format_config_path(self, path: list[Any]) -> str:
         if not path:
             return "$"
         parts = ["$"]
@@ -1138,18 +1137,18 @@ class PatchMaterializer:
         self,
         source: str,
         heading: str,
-        level: Optional[int],
-    ) -> List[Tuple[int, int]]:
+        level: int | None,
+    ) -> list[tuple[int, int]]:
         target_text, heading_level = self._normalize_markdown_heading_target(heading)
         if level is None:
             level = heading_level
         lines = source.splitlines(keepends=True)
-        offsets: List[int] = []
+        offsets: list[int] = []
         offset = 0
         for line in lines:
             offsets.append(offset)
             offset += len(line)
-        matches: List[Tuple[int, int]] = []
+        matches: list[tuple[int, int]] = []
         for index, line in enumerate(lines):
             parsed = self._parse_markdown_heading_line(line)
             if not parsed:
@@ -1168,13 +1167,13 @@ class PatchMaterializer:
             matches.append((offsets[index], end))
         return matches
 
-    def _normalize_markdown_heading_target(self, heading: str) -> Tuple[str, Optional[int]]:
+    def _normalize_markdown_heading_target(self, heading: str) -> tuple[str, int | None]:
         parsed = self._parse_markdown_heading_line(heading)
         if parsed:
             return parsed[1], parsed[0]
         return heading.strip(), None
 
-    def _parse_markdown_heading_line(self, line: str) -> Optional[Tuple[int, str]]:
+    def _parse_markdown_heading_line(self, line: str) -> tuple[int, str] | None:
         text = line.strip()
         match = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", text)
         if not match:
@@ -1187,14 +1186,14 @@ class PatchMaterializer:
         start, end = self._resolve_text_range(matches, edit.occurrence, edit.file, "marker block")
         return source[:start] + replacement + source[end:]
 
-    def _find_marker_blocks(self, source: str, start_marker: str, end_marker: str, rel: str) -> List[Tuple[int, int]]:
+    def _find_marker_blocks(self, source: str, start_marker: str, end_marker: str, rel: str) -> list[tuple[int, int]]:
         lines = source.splitlines(keepends=True)
-        offsets: List[int] = []
+        offsets: list[int] = []
         offset = 0
         for line in lines:
             offsets.append(offset)
             offset += len(line)
-        matches: List[Tuple[int, int]] = []
+        matches: list[tuple[int, int]] = []
         index = 0
         while index < len(lines):
             if start_marker not in lines[index]:
@@ -1202,7 +1201,9 @@ class PatchMaterializer:
                 continue
             end_index = next((probe for probe in range(index + 1, len(lines)) if end_marker in lines[probe]), -1)
             if end_index < 0:
-                raise PatchEngineError(f"Text marker block in {rel} has start marker without end marker: {start_marker}")
+                raise PatchEngineError(
+                    f"Text marker block in {rel} has start marker without end marker: {start_marker}"
+                )
             matches.append((offsets[index] + len(lines[index]), offsets[end_index]))
             index = end_index + 1
         if not matches:
@@ -1211,17 +1212,19 @@ class PatchMaterializer:
 
     def _resolve_text_range(
         self,
-        matches: List[Tuple[int, int]],
-        occurrence: Optional[int],
+        matches: list[tuple[int, int]],
+        occurrence: int | None,
         rel: str,
         label: str,
-    ) -> Tuple[int, int]:
+    ) -> tuple[int, int]:
         if occurrence is None:
             if len(matches) != 1:
                 raise PatchEngineError(f"Text {label} is ambiguous in {rel}: {len(matches)} matches; set `occurrence`.")
             return matches[0]
         if occurrence < 1 or occurrence > len(matches):
-            raise PatchEngineError(f"Text {label} occurrence {occurrence} is outside match count {len(matches)} for {rel}.")
+            raise PatchEngineError(
+                f"Text {label} occurrence {occurrence} is outside match count {len(matches)} for {rel}."
+            )
         return matches[occurrence - 1]
 
     def _normalize_block_replacement(self, text: str, line_ending: str) -> str:
@@ -1257,7 +1260,7 @@ class PatchMaterializer:
         except UnicodeDecodeError as exc:
             raise PatchEngineError(f"Patch Engine target is not UTF-8 text: {path}") from exc
 
-    def _diff_lines(self, text: str) -> List[str]:
+    def _diff_lines(self, text: str) -> list[str]:
         return [line + "\n" for line in text.splitlines()]
 
     def _normalize_fragment(self, text: str, line_ending: str) -> str:
@@ -1268,7 +1271,7 @@ class PatchMaterializer:
         source: str,
         target: str,
         replacement: str,
-        occurrence: Optional[int],
+        occurrence: int | None,
         rel: str,
     ) -> str:
         index = self._resolve_occurrence_index(source, target, occurrence, rel)
@@ -1278,7 +1281,7 @@ class PatchMaterializer:
         self,
         source: str,
         target: str,
-        occurrence: Optional[int],
+        occurrence: int | None,
         rel: str,
     ) -> int:
         if not target:
@@ -1299,8 +1302,8 @@ class PatchMaterializer:
             )
         return matches[occurrence - 1]
 
-    def _find_occurrences(self, source: str, target: str) -> List[int]:
-        matches: List[int] = []
+    def _find_occurrences(self, source: str, target: str) -> list[int]:
+        matches: list[int] = []
         start = 0
         while True:
             index = source.find(target, start)
@@ -1317,9 +1320,9 @@ class PatchEngineRouter:
 
     def materialize_payload(
         self,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         *,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> MaterializedPatch:
         schema = str(payload.get("schema") or "")
         if schema == FUNCTION_PATCH_SCHEMA:
@@ -1345,10 +1348,10 @@ class PatchEngineRouter:
         self,
         text: str,
         *,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> MaterializedPatch:
         candidates = extract_structured_patch_candidates(text)
-        attempts: List[Dict[str, Any]] = []
+        attempts: list[dict[str, Any]] = []
         for index, payload in enumerate(candidates):
             result = self.materialize_payload(payload, allowed_paths=allowed_paths)
             result.source_index = index
@@ -1370,9 +1373,10 @@ class PatchEngineRouter:
         return MaterializedPatch(False, "No structured patch payload found.", candidate_count=0, attempts=[])
 
 
-def extract_structured_patch_candidates(text: str) -> List[Dict[str, Any]]:
-    candidates: List[Dict[str, Any]] = []
+def extract_structured_patch_candidates(text: str) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
+    search_regions = _structured_patch_candidate_regions(text)
 
     def add_candidate(raw: str) -> None:
         try:
@@ -1385,30 +1389,39 @@ def extract_structured_patch_candidates(text: str) -> List[Dict[str, Any]]:
                 seen.add(key)
                 candidates.append(payload)
 
-    for match in re.finditer(r"```(?:json)?\s*\n(.*?)```", text, flags=re.IGNORECASE | re.DOTALL):
-        add_candidate(match.group(1).strip())
+    for region in search_regions:
+        for match in re.finditer(r"```(?:json)?\s*\n(.*?)```", region, flags=re.IGNORECASE | re.DOTALL):
+            add_candidate(match.group(1).strip())
 
-    if "\"schema\"" not in text and "'schema'" not in text:
+    if not any('"schema"' in region or "'schema'" in region for region in search_regions):
         return candidates
 
     decoder = json.JSONDecoder()
-    for match in re.finditer(r"\{", text):
-        start = match.start()
-        if "schema" not in text[start : start + 4000]:
-            continue
-        try:
-            payload, _end = decoder.raw_decode(text[start:])
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict) and payload.get("schema"):
-            key = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-            if key not in seen:
-                seen.add(key)
-                candidates.append(payload)
+    for region in search_regions:
+        for match in re.finditer(r"\{", region):
+            start = match.start()
+            if "schema" not in region[start : start + 4000]:
+                continue
+            try:
+                payload, _end = decoder.raw_decode(region[start:])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(payload, dict) and payload.get("schema"):
+                key = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+                if key not in seen:
+                    seen.add(key)
+                    candidates.append(payload)
     return candidates
 
 
-def extract_function_patch_candidates(text: str) -> List[Dict[str, Any]]:
+def _structured_patch_candidate_regions(text: str) -> list[str]:
+    marker = "## Committee Outputs"
+    if marker in text:
+        return [text.rsplit(marker, 1)[1]]
+    return [text]
+
+
+def extract_function_patch_candidates(text: str) -> list[dict[str, Any]]:
     return [
         payload
         for payload in extract_structured_patch_candidates(text)

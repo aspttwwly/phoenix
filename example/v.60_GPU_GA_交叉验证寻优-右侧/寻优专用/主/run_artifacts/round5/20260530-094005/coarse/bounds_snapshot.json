@@ -1,0 +1,78 @@
+{
+  "original_bounds": {
+    "short_ma": [
+      7,
+      29
+    ],
+    "long_ma": [
+      29,
+      91
+    ],
+    "short_vwap": [
+      5,
+      10
+    ],
+    "long_vwap": [
+      11,
+      45
+    ],
+    "threshold": [
+      0.002,
+      0.01
+    ],
+    "stop_loss_N1": [
+      1.0,
+      3.0
+    ],
+    "stop_loss_N2": [
+      1.0,
+      3.0
+    ],
+    "take_profit_N1": [
+      3.0,
+      7.0
+    ],
+    "cooldown_days": [
+      2,
+      4
+    ]
+  },
+  "coarse_bounds": {
+    "short_ma": [
+      8,
+      29
+    ],
+    "long_ma": [
+      85,
+      91
+    ],
+    "short_vwap": [
+      5,
+      10
+    ],
+    "long_vwap": [
+      17,
+      45
+    ],
+    "threshold": [
+      0.002,
+      0.01
+    ],
+    "stop_loss_N1": [
+      1.01,
+      3.0
+    ],
+    "stop_loss_N2": [
+      1.0,
+      3.0
+    ],
+    "take_profit_N1": [
+      3.0,
+      6.990499999999993
+    ],
+    "cooldown_days": [
+      2.01,
+      4
+    ]
+  }
+}

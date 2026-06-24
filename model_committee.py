@@ -7,20 +7,22 @@ import datetime as _dt
 import io
 import json
 import mimetypes
-import os
 import re
 import sys
 import time
-import urllib.error
-import urllib.request
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 try:
+    from .code_context_index import build_code_context_pack
     from .phoenix_routing import explain_model_selection, format_routing_markdown
+    from .providers.registry import create_provider_client
 except ImportError:  # pragma: no cover - supports running this file directly.
+    from code_context_index import build_code_context_pack
     from phoenix_routing import explain_model_selection, format_routing_markdown
+    from providers.registry import create_provider_client
 
 
 MODES = ("review", "plan", "debug")
@@ -67,7 +69,7 @@ IGNORED_CONTEXT_DIRS = {
 }
 
 
-DEFAULT_CONFIG: Dict[str, Any] = {
+DEFAULT_CONFIG: dict[str, Any] = {
     "settings": {
         "timeout_seconds": 120,
         "max_workers": 4,
@@ -75,6 +77,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "max_total_context_chars": 300000,
         "max_context_files": 80,
         "max_image_attachments": 4,
+        "code_index_enabled": True,
+        "code_index_max_snippets": 12,
+        "code_index_context_radius": 8,
         "orchestrator_model": "",
         "synthesizer_model": "",
         "language": "Chinese",
@@ -173,7 +178,7 @@ def default_config_path() -> Path:
     return Path(__file__).resolve().with_name("committee_config.json")
 
 
-def load_config(path: Path) -> Dict[str, Any]:
+def load_config(path: Path) -> dict[str, Any]:
     if not path.exists():
         return json.loads(json.dumps(DEFAULT_CONFIG))
     with path.open("r", encoding="utf-8") as fh:
@@ -181,8 +186,8 @@ def load_config(path: Path) -> Dict[str, Any]:
     return merge_defaults(config)
 
 
-def merge_defaults(config: Dict[str, Any]) -> Dict[str, Any]:
-    merged: Dict[str, Any] = {
+def merge_defaults(config: dict[str, Any]) -> dict[str, Any]:
+    merged: dict[str, Any] = {
         "settings": json.loads(json.dumps(DEFAULT_CONFIG["settings"])),
         "providers": {},
         "roles": {},
@@ -201,16 +206,16 @@ def merge_defaults(config: Dict[str, Any]) -> Dict[str, Any]:
     return merged
 
 
-def save_config(config: Dict[str, Any], path: Path) -> None:
+def save_config(config: dict[str, Any], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as fh:
         json.dump(config, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
 
 
-def collect_context_paths(raw_inputs: Iterable[str], max_files: int = 80) -> Tuple[List[str], List[str]]:
-    selected: List[str] = []
-    notes: List[str] = []
+def collect_context_paths(raw_inputs: Iterable[str], max_files: int = 80) -> tuple[list[str], list[str]]:
+    selected: list[str] = []
+    notes: list[str] = []
     seen: set[str] = set()
 
     def add_path(path: Path) -> None:
@@ -258,7 +263,7 @@ def collect_context_paths(raw_inputs: Iterable[str], max_files: int = 80) -> Tup
     return selected, notes
 
 
-def split_csv(value: str) -> List[str]:
+def split_csv(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
@@ -275,7 +280,7 @@ class ContextAttachment:
     note: str = ""
     transcript: str = ""
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "path": self.path,
             "kind": self.kind,
@@ -297,9 +302,9 @@ class ModelCallResult:
     ok: bool
     error: str = ""
     elapsed_seconds: float = 0.0
-    image_paths: Optional[List[str]] = None
+    image_paths: list[str] | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "alias": self.alias,
             "provider": self.provider,
@@ -391,7 +396,9 @@ def explain_provider_error(error: str) -> str:
     if not text:
         return "No error detail was returned by the provider."
     if "http 401" in lower or "authentication" in lower or "invalid api key" in lower:
-        return "Authentication failed. Check the API key, key environment variable, account status, and provider endpoint."
+        return (
+            "Authentication failed. Check the API key, key environment variable, account status, and provider endpoint."
+        )
     if "http 403" in lower or "permission" in lower or "forbidden" in lower:
         return "Permission denied. The key may not have access to this model or endpoint."
     if "http 404" in lower or "model" in lower and "not found" in lower:
@@ -419,204 +426,54 @@ def explain_provider_error(error: str) -> str:
     return "Unclassified provider error. Inspect the raw error and provider logs."
 
 
-class OpenAICompatibleClient:
-    def __init__(self, provider_name: str, provider: Dict[str, Any]) -> None:
-        self.provider_name = provider_name
-        self.provider = provider
-        self.base_url = str(provider.get("base_url", "")).rstrip("/")
-        self.timeout = int(provider.get("timeout_seconds") or 120)
-
-    def _api_key(self) -> str:
-        explicit_value = str(self.provider.get("api_key") or "").strip()
-        if explicit_value:
-            return explicit_value
-        key_file = str(self.provider.get("api_key_file") or "").strip()
-        if key_file:
-            path = Path(key_file).expanduser()
-            if path.exists():
-                file_value = path.read_text(encoding="utf-8", errors="replace").strip()
-                if file_value:
-                    return file_value
-        env_name = str(self.provider.get("api_key_env") or "").strip()
-        if env_name:
-            env_value = os.environ.get(env_name, "")
-            if env_value:
-                return env_value.strip()
-        return ""
-
-    def _request_json_url(self, url: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        body = None if payload is None else json.dumps(payload).encode("utf-8")
-        headers = {"Content-Type": "application/json"}
-        api_key = self._api_key()
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        req = urllib.request.Request(url, data=body, headers=headers, method="GET" if payload is None else "POST")
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                data = resp.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"HTTP {exc.code} from {url}: {detail}") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
-        except OSError as exc:
-            raise RuntimeError(f"Connection failed while calling {url}: {exc}") from exc
-        if not data:
-            return {}
-        return json.loads(data)
-
-    def _request_json(self, path: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        if not self.base_url:
-            raise ValueError(f"Provider {self.provider_name} has no base_url.")
-        url = f"{self.base_url}/{path.lstrip('/')}"
-        return self._request_json_url(url, payload)
-
-    def _ollama_chat_url(self) -> str:
-        if not self.base_url:
-            raise ValueError(f"Provider {self.provider_name} has no base_url.")
-        base_url = self.base_url
-        if base_url.endswith("/v1"):
-            base_url = base_url[:-3]
-        return f"{base_url.rstrip('/')}/api/chat"
-
-    def list_models(self) -> List[str]:
-        data = self._request_json("/models")
-        models = data.get("data", [])
-        if isinstance(models, list):
-            return sorted(str(item.get("id", item)) for item in models)
-        return []
-
-    def chat(
-        self,
-        model: str,
-        messages: List[Dict[str, Any]],
-        temperature: float = 0.2,
-        max_tokens: int = 2048,
-        extra_body: Optional[Dict[str, Any]] = None,
-    ) -> str:
-        payload = {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
-        if extra_body:
-            payload.update(extra_body)
-        data = self._request_json("/chat/completions", payload)
-        choices = data.get("choices") or []
-        if not choices:
-            return json.dumps(data, ensure_ascii=False, indent=2)
-        message = choices[0].get("message") or {}
-        content = message.get("content")
-        if isinstance(content, str) and content.strip():
-            return content
-        reasoning = message.get("reasoning")
-        if isinstance(reasoning, str) and reasoning.strip():
-            return reasoning
-        reasoning_content = message.get("reasoning_content")
-        if isinstance(reasoning_content, str) and reasoning_content.strip():
-            return reasoning_content
-        return json.dumps(message, ensure_ascii=False, indent=2)
-
-    def chat_ollama_images(
-        self,
-        model: str,
-        prompt: str,
-        image_paths: List[str],
-        temperature: float = 0.2,
-        max_tokens: int = 2048,
-        extra_body: Optional[Dict[str, Any]] = None,
-    ) -> str:
-        options: Dict[str, Any] = {"temperature": temperature, "num_predict": max_tokens}
-        payload_extra: Dict[str, Any] = {}
-        if extra_body:
-            option_keys = {
-                "mirostat",
-                "mirostat_eta",
-                "mirostat_tau",
-                "num_ctx",
-                "num_keep",
-                "repeat_last_n",
-                "repeat_penalty",
-                "seed",
-                "stop",
-                "tfs_z",
-                "top_k",
-                "top_p",
-            }
-            for key, value in extra_body.items():
-                if key == "options" and isinstance(value, dict):
-                    options.update(value)
-                elif key in option_keys:
-                    options[key] = value
-                else:
-                    payload_extra[key] = value
-        payload = {
-            "model": model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are one member of a multi-model committee. "
-                        "Stay within your assigned role and be explicit about uncertainty."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": prompt,
-                    "images": [image_payload_base64(path) for path in image_paths],
-                },
-            ],
-            "stream": False,
-            "options": options,
-        }
-        payload.update(payload_extra)
-        data = self._request_json_url(self._ollama_chat_url(), payload)
-        message = data.get("message") or {}
-        content = message.get("content")
-        if isinstance(content, str) and content.strip():
-            return content
-        thinking = message.get("thinking")
-        if isinstance(thinking, str) and thinking.strip():
-            return thinking
-        response = data.get("response")
-        if isinstance(response, str) and response.strip():
-            return response
-        return json.dumps(data, ensure_ascii=False, indent=2)
+# Provider client is now in the providers/ package.
+# This import preserves backward compatibility for any code that imports
+# ``OpenAICompatibleClient`` from ``model_committee``.
+try:
+    from .providers.ollama_native import OllamaNativeClient  # noqa: F401
+    from .providers.openai_compatible import OpenAICompatibleClient  # noqa: F401
+except ImportError:  # pragma: no cover
+    from providers.ollama_native import OllamaNativeClient  # noqa: F401
+    from providers.openai_compatible import OpenAICompatibleClient  # noqa: F401
 
 
 class CommitteeRunner:
-    def __init__(self, config: Dict[str, Any], config_path: Optional[Path] = None) -> None:
+    def __init__(self, config: dict[str, Any], config_path: Path | None = None) -> None:
         self.config = merge_defaults(config)
         self.config_path = config_path
 
     @property
-    def providers(self) -> Dict[str, Any]:
+    def providers(self) -> dict[str, Any]:
         return self.config.setdefault("providers", {})
 
     @property
-    def models(self) -> Dict[str, Any]:
+    def models(self) -> dict[str, Any]:
         return self.config.setdefault("models", {})
 
     @property
-    def roles(self) -> Dict[str, Any]:
+    def roles(self) -> dict[str, Any]:
         return self.config.setdefault("roles", {})
 
     @property
-    def settings(self) -> Dict[str, Any]:
+    def settings(self) -> dict[str, Any]:
         return self.config.setdefault("settings", {})
 
-    def client_for_provider(self, provider_name: str) -> OpenAICompatibleClient:
+    def client_for_provider(self, provider_name: str) -> Any:
         provider = self.providers.get(provider_name)
         if not provider:
             raise KeyError(f"Unknown provider: {provider_name}")
-        provider_type = provider.get("type", "openai_compatible")
-        if provider_type != "openai_compatible":
-            raise ValueError(f"Unsupported provider type for {provider_name}: {provider_type}")
-        return OpenAICompatibleClient(provider_name, provider)
+        return create_provider_client(provider_name, provider)
 
-    def list_provider_models(self, provider_name: str) -> List[str]:
+    def list_provider_models(self, provider_name: str) -> list[str]:
         return self.client_for_provider(provider_name).list_models()
+
+    def list_provider_model_details(self, provider_name: str) -> list[dict[str, Any]]:
+        client = self.client_for_provider(provider_name)
+        if hasattr(client, "list_model_details"):
+            return client.list_model_details()
+        if hasattr(client, "list_ollama_model_details"):
+            return client.list_ollama_model_details()
+        return []
 
     def test_model(self, alias: str) -> str:
         model_cfg = self._model_config(alias)
@@ -638,13 +495,13 @@ class CommitteeRunner:
         self,
         task: str,
         mode: str,
-        model_aliases: Optional[Iterable[str]] = None,
-        files: Optional[Iterable[str]] = None,
-        out_dir: Optional[Path] = None,
+        model_aliases: Iterable[str] | None = None,
+        files: Iterable[str] | None = None,
+        out_dir: Path | None = None,
         dry_run: bool = False,
-        max_workers: Optional[int] = None,
-        progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
-    ) -> Dict[str, Any]:
+        max_workers: int | None = None,
+        progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
         aliases = list(model_aliases or self.models.keys())
@@ -674,7 +531,7 @@ class CommitteeRunner:
         attachments = [classify_attachment(path) for path in expanded_files]
         text_files = [item.path for item in attachments if item.kind == "text"]
         media_attachments = [item for item in attachments if item.kind != "text"]
-        context = self._build_context(text_files, context_notes, media_attachments)
+        context = self._build_context(text_files, context_notes, media_attachments, query=task)
         routing_explanations = explain_model_selection(self.config, aliases, task, mode, attachments)
         routing_markdown = format_routing_markdown(routing_explanations)
         self._emit_progress(
@@ -709,7 +566,7 @@ class CommitteeRunner:
         )
 
         started = time.time()
-        results: List[ModelCallResult] = []
+        results: list[ModelCallResult] = []
         if planner_result:
             results.append(planner_result)
         worker_count = max_workers or int(self.settings.get("max_workers") or 4)
@@ -736,11 +593,13 @@ class CommitteeRunner:
                     message="Prompt generated.",
                 )
         elif max(1, worker_count) == 1:
-            blocked_providers: Dict[str, str] = {}
+            blocked_providers: dict[str, str] = {}
             for index, item in enumerate(invocations, start=1):
                 if item.provider in blocked_providers:
                     item.ok = False
-                    item.error = f"Skipped after previous provider authentication failure: {blocked_providers[item.provider]}"
+                    item.error = (
+                        f"Skipped after previous provider authentication failure: {blocked_providers[item.provider]}"
+                    )
                     item.output = ""
                     results.append(item)
                     self._emit_progress(
@@ -754,6 +613,16 @@ class CommitteeRunner:
                         message=item.error,
                     )
                     continue
+                self._emit_progress(
+                    progress_callback,
+                    stage="model_calls",
+                    status="running",
+                    alias=item.alias,
+                    role=item.role_id,
+                    completed=index - 1,
+                    total=total_invocations,
+                    message=f"Calling {item.alias} / {item.role_id}.",
+                )
                 result = self._execute_invocation(item)
                 results.append(result)
                 self._emit_progress(
@@ -769,8 +638,22 @@ class CommitteeRunner:
                 if self._is_auth_failure(result.error):
                     blocked_providers[result.provider] = result.error
         else:
+
+            def execute_with_progress(item: ModelCallResult) -> ModelCallResult:
+                self._emit_progress(
+                    progress_callback,
+                    stage="model_calls",
+                    status="running",
+                    alias=item.alias,
+                    role=item.role_id,
+                    completed=0,
+                    total=total_invocations,
+                    message=f"Calling {item.alias} / {item.role_id}.",
+                )
+                return self._execute_invocation(item)
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, worker_count)) as pool:
-                future_map = {pool.submit(self._execute_invocation, item): item for item in invocations}
+                future_map = {pool.submit(execute_with_progress, item): item for item in invocations}
                 completed = 0
                 for future in concurrent.futures.as_completed(future_map):
                     completed += 1
@@ -830,7 +713,7 @@ class CommitteeRunner:
 
     def _emit_progress(
         self,
-        callback: Optional[Callable[[Dict[str, Any]], None]],
+        callback: Callable[[dict[str, Any]], None] | None,
         **event: Any,
     ) -> None:
         if callback is None:
@@ -840,7 +723,7 @@ class CommitteeRunner:
         except Exception:
             return
 
-    def _model_config(self, alias: str) -> Dict[str, Any]:
+    def _model_config(self, alias: str) -> dict[str, Any]:
         model_cfg = self.models.get(alias)
         if not model_cfg:
             raise KeyError(f"Unknown model alias: {alias}")
@@ -852,7 +735,7 @@ class CommitteeRunner:
             raise KeyError(f"Model {alias} points to unknown provider {model_cfg['provider']}.")
         return model_cfg
 
-    def _role_config(self, role_id: str) -> Dict[str, str]:
+    def _role_config(self, role_id: str) -> dict[str, str]:
         role = self.roles.get(role_id) or {}
         return {
             "name": str(role.get("name") or role_id),
@@ -862,13 +745,17 @@ class CommitteeRunner:
     def _build_context(
         self,
         files: Iterable[str],
-        notes: Optional[Iterable[str]] = None,
-        media: Optional[Iterable[ContextAttachment]] = None,
+        notes: Iterable[str] | None = None,
+        media: Iterable[ContextAttachment] | None = None,
+        query: str = "",
     ) -> str:
-        chunks: List[str] = []
+        chunks: list[str] = []
         note_text = "\n".join(str(item) for item in notes or [] if str(item).strip())
         if note_text:
             chunks.append(f"## Context input notes\n{note_text}\n")
+        code_index_context = self._build_code_index_context(files, query=query)
+        if code_index_context:
+            chunks.append(code_index_context + "\n")
         media_items = list(media or [])
         if media_items:
             lines = ["## Media attachments"]
@@ -892,7 +779,9 @@ class CommitteeRunner:
                 continue
             if max_total_chars > 0 and used_chars >= max_total_chars:
                 omitted_count += 1
-                chunks.append(f"## File: {path}\n[OMITTED: total context budget exhausted at {max_total_chars} characters]\n")
+                chunks.append(
+                    f"## File: {path}\n[OMITTED: total context budget exhausted at {max_total_chars} characters]\n"
+                )
                 continue
             file_budget = max_chars
             if max_total_chars > 0:
@@ -907,19 +796,38 @@ class CommitteeRunner:
             suffix = "" if not suffix_parts else "\n\n" + "\n".join(suffix_parts)
             chunks.append(f"## File: {path}\n```text\n{clipped}{suffix}\n```\n")
         if omitted_count:
-            chunks.append(f"## Context budget note\nOmitted {omitted_count} file(s) after total context budget was exhausted.\n")
+            chunks.append(
+                f"## Context budget note\nOmitted {omitted_count} file(s) after total context budget was exhausted.\n"
+            )
         return "\n".join(chunks).strip()
+
+    def _build_code_index_context(self, files: Iterable[str], query: str = "") -> str:
+        if not bool(self.settings.get("code_index_enabled", True)):
+            return ""
+        file_list = list(files)
+        if not file_list:
+            return ""
+        try:
+            pack = build_code_context_pack(
+                file_list,
+                query=query,
+                max_snippets=int(self.settings.get("code_index_max_snippets") or 12),
+                context_radius=int(self.settings.get("code_index_context_radius") or 8),
+            )
+        except Exception as exc:
+            return f"## Code Index Context\n\nNotes:\n- Code index failed: {exc}"
+        return pack.to_markdown()
 
     def _run_planner(
         self,
         task: str,
         mode: str,
-        aliases: List[str],
+        aliases: list[str],
         context: str,
         dry_run: bool,
-        media: Optional[List[ContextAttachment]] = None,
+        media: list[ContextAttachment] | None = None,
         routing_context: str = "",
-    ) -> Optional[ModelCallResult]:
+    ) -> ModelCallResult | None:
         planner_alias = str(self.settings.get("orchestrator_model") or "").strip()
         if planner_alias and planner_alias not in self.models:
             planner_alias = ""
@@ -957,10 +865,7 @@ class CommitteeRunner:
             provider = self.providers.get(provider_name, {})
             local_label = "local" if provider.get("local") else "remote"
             roles = ", ".join(model_cfg.get("roles") or []) or "none"
-            tag_names = [
-                str(tag_defs.get(tag, {}).get("name") or tag)
-                for tag in model_cfg.get("tags", [])
-            ]
+            tag_names = [str(tag_defs.get(tag, {}).get("name") or tag) for tag in model_cfg.get("tags", [])]
             tags = ", ".join(tag_names) or "none"
             lines.append(
                 f"- {alias}: provider={provider_name} ({local_label}), model_id={model_cfg.get('model')}, roles=[{roles}], tags=[{tags}]"
@@ -972,7 +877,7 @@ class CommitteeRunner:
     def _model_guidance(self, alias: str) -> str:
         model_cfg = self._model_config(alias)
         tag_defs = self.config.get("tags", {}) if isinstance(self.config.get("tags"), dict) else {}
-        lines: List[str] = []
+        lines: list[str] = []
         instructions = str(model_cfg.get("instructions") or "").strip()
         if instructions:
             lines.extend(["Model-specific human notes:", instructions])
@@ -991,15 +896,32 @@ class CommitteeRunner:
             lines.extend(tag_lines)
         return "\n".join(lines).strip()
 
-    def _model_extra_body(self, model_cfg: Dict[str, Any]) -> Dict[str, Any]:
-        extra: Dict[str, Any] = {}
+    def _model_extra_body(self, model_cfg: dict[str, Any]) -> dict[str, Any]:
+        extra: dict[str, Any] = {}
+        provider_cfg = self.providers.get(str(model_cfg.get("provider") or ""), {})
+        provider_extra = provider_cfg.get("extra_body")
+        if isinstance(provider_extra, dict):
+            self._merge_extra_body(extra, provider_extra)
         for key in ("thinking", "reasoning_effort", "response_format", "tools", "tool_choice"):
             if key in model_cfg:
                 extra[key] = model_cfg[key]
         model_extra = model_cfg.get("extra_body")
         if isinstance(model_extra, dict):
-            extra.update(model_extra)
+            self._merge_extra_body(extra, model_extra)
+        profile = model_cfg.get("resource_profile") if isinstance(model_cfg.get("resource_profile"), dict) else {}
+        if bool(model_cfg.get("release_after_call") or profile.get("release_after_call")):
+            extra["keep_alive"] = "0s"
         return extra
+
+    @staticmethod
+    def _merge_extra_body(target: dict[str, Any], update: dict[str, Any]) -> None:
+        for key, value in update.items():
+            if key == "options" and isinstance(value, dict) and isinstance(target.get("options"), dict):
+                target["options"].update(value)
+            elif key == "options" and isinstance(value, dict):
+                target["options"] = dict(value)
+            else:
+                target[key] = value
 
     def _is_auth_failure(self, error: str) -> bool:
         text = str(error or "").lower()
@@ -1016,14 +938,14 @@ class CommitteeRunner:
         base_url = str(provider.get("base_url") or "").lower()
         return "ollama" in provider_name.lower() or "127.0.0.1:11434" in base_url or "localhost:11434" in base_url
 
-    def _image_paths_for_invocation(self, invocation: ModelCallResult) -> List[str]:
+    def _image_paths_for_invocation(self, invocation: ModelCallResult) -> list[str]:
         if not self._model_accepts_images(invocation.alias):
             return []
         image_paths = list(invocation.image_paths or [])
         max_images = int(self.settings.get("max_image_attachments") or 4)
         return image_paths[:max_images]
 
-    def _prompt_with_image_note(self, prompt: str, image_paths: List[str]) -> str:
+    def _prompt_with_image_note(self, prompt: str, image_paths: list[str]) -> str:
         if not image_paths:
             return prompt
         return (
@@ -1032,7 +954,7 @@ class CommitteeRunner:
             "Analyze the visual content directly. File paths are audit metadata only."
         )
 
-    def _messages_for_invocation(self, invocation: ModelCallResult) -> List[Dict[str, Any]]:
+    def _messages_for_invocation(self, invocation: ModelCallResult) -> list[dict[str, Any]]:
         system_message = {
             "role": "system",
             "content": (
@@ -1044,7 +966,9 @@ class CommitteeRunner:
         if not image_paths:
             return [system_message, {"role": "user", "content": invocation.prompt}]
 
-        content: List[Dict[str, Any]] = [{"type": "text", "text": self._prompt_with_image_note(invocation.prompt, image_paths)}]
+        content: list[dict[str, Any]] = [
+            {"type": "text", "text": self._prompt_with_image_note(invocation.prompt, image_paths)}
+        ]
         for path in image_paths:
             try:
                 content.append({"type": "image_url", "image_url": {"url": image_data_url(path)}})
@@ -1056,13 +980,13 @@ class CommitteeRunner:
         self,
         task: str,
         mode: str,
-        aliases: List[str],
+        aliases: list[str],
         context: str,
         planner_note: str,
-        media: Optional[List[ContextAttachment]] = None,
+        media: list[ContextAttachment] | None = None,
         routing_context: str = "",
-    ) -> List[ModelCallResult]:
-        items: List[ModelCallResult] = []
+    ) -> list[ModelCallResult]:
+        items: list[ModelCallResult] = []
         committee_context = self._committee_context(aliases, routing_context)
         for alias in aliases:
             model_cfg = self._model_config(alias)
@@ -1070,10 +994,14 @@ class CommitteeRunner:
             for role_id in role_ids:
                 if role_id == "planner":
                     continue
-                items.append(self._make_invocation(alias, role_id, task, mode, context, planner_note, committee_context, media))
+                items.append(
+                    self._make_invocation(alias, role_id, task, mode, context, planner_note, committee_context, media)
+                )
         if not items:
             for alias in aliases:
-                items.append(self._make_invocation(alias, "general", task, mode, context, planner_note, committee_context, media))
+                items.append(
+                    self._make_invocation(alias, "general", task, mode, context, planner_note, committee_context, media)
+                )
         return items
 
     def _make_invocation(
@@ -1085,7 +1013,7 @@ class CommitteeRunner:
         context: str,
         planner_note: str,
         committee_context: str = "",
-        media: Optional[List[ContextAttachment]] = None,
+        media: list[ContextAttachment] | None = None,
     ) -> ModelCallResult:
         model_cfg = self._model_config(alias)
         role = self._role_config(role_id)
@@ -1170,8 +1098,8 @@ class CommitteeRunner:
             temperature = float(model_cfg.get("temperature", 0.2))
             max_tokens = int(model_cfg.get("max_tokens", 2048))
             extra_body = self._model_extra_body(model_cfg)
-            if image_paths and self._provider_uses_ollama_native_images(invocation.provider):
-                output = client.chat_ollama_images(
+            if image_paths and hasattr(client, "chat_with_images"):
+                output = client.chat_with_images(
                     model=invocation.model,
                     prompt=self._prompt_with_image_note(invocation.prompt, image_paths),
                     image_paths=image_paths,
@@ -1201,9 +1129,9 @@ class CommitteeRunner:
         task: str,
         mode: str,
         context: str,
-        results: List[ModelCallResult],
+        results: list[ModelCallResult],
         dry_run: bool,
-        media: Optional[List[ContextAttachment]] = None,
+        media: list[ContextAttachment] | None = None,
         routing_context: str = "",
     ) -> str:
         synth_alias = str(self.settings.get("synthesizer_model") or "").strip()
@@ -1221,8 +1149,8 @@ class CommitteeRunner:
         task: str,
         mode: str,
         context: str,
-        results: List[ModelCallResult],
-        media: Optional[List[ContextAttachment]] = None,
+        results: list[ModelCallResult],
+        media: list[ContextAttachment] | None = None,
         routing_context: str = "",
     ) -> str:
         sections = []
@@ -1248,9 +1176,9 @@ class CommitteeRunner:
         self,
         task: str,
         mode: str,
-        results: List[ModelCallResult],
+        results: list[ModelCallResult],
         dry_run: bool,
-        media: Optional[List[ContextAttachment]] = None,
+        media: list[ContextAttachment] | None = None,
         routing_context: str = "",
     ) -> str:
         ok_count = sum(1 for item in results if item.ok)
@@ -1271,7 +1199,9 @@ class CommitteeRunner:
             "",
             "## Routing Decision",
             "",
-            routing_context.replace("## Routing Decision\n", "", 1) if routing_context else "No routing explanation available.",
+            routing_context.replace("## Routing Decision\n", "", 1)
+            if routing_context
+            else "No routing explanation available.",
             "",
             "## Committee Outputs",
             "",
@@ -1298,11 +1228,11 @@ class CommitteeRunner:
         )
         return "\n".join(lines)
 
-    def _media_report_lines(self, media: Optional[Iterable[ContextAttachment]]) -> List[str]:
+    def _media_report_lines(self, media: Iterable[ContextAttachment] | None) -> list[str]:
         items = list(media or [])
         if not items:
             return ["(none)"]
-        lines: List[str] = []
+        lines: list[str] = []
         for item in items:
             lines.append(f"- `{item.kind}` `{item.path}` ({item.mime or 'unknown mime'})")
             if item.transcript:
@@ -1329,7 +1259,7 @@ class CommitteeRunner:
         )
 
 
-def print_config_summary(config: Dict[str, Any]) -> None:
+def print_config_summary(config: dict[str, Any]) -> None:
     config = merge_defaults(config)
     print("Providers:")
     for name, provider in config.get("providers", {}).items():
@@ -1343,7 +1273,7 @@ def print_config_summary(config: Dict[str, Any]) -> None:
         print(f"  - {name}: {model.get('provider')} / {model.get('model')} [{roles}]")
 
 
-def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run a local multi-model committee.")
     parser.add_argument("--config", default=str(default_config_path()), help="Path to committee_config.json.")
     parser.add_argument("--init-config", action="store_true", help="Create a starter config file and exit.")
@@ -1359,7 +1289,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     config_path = Path(args.config)
 

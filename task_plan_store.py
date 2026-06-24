@@ -5,13 +5,13 @@ import datetime as _dt
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any
 
 from task_plan_generator import resolve_task_plan_decision, task_plan_decision_prompts
 from task_plan_schema import load_task_plan, validate_task_plan
-
 
 HASH_EXCLUDED_FIELDS = {"plan_hash", "confirmed_at", "confirmed_by"}
 
@@ -24,9 +24,9 @@ class TaskPlanWriteResult:
     version_path: str = ""
     plan_hash: str = ""
     message: str = ""
-    task_plan: Dict[str, Any] = field(default_factory=dict)
+    task_plan: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "task_plan_path": self.task_plan_path,
@@ -80,7 +80,7 @@ class TaskPlanStore:
         task_plan_path: str | Path,
         *,
         confirmed_by: str = "user",
-        now: Optional[_dt.datetime] = None,
+        now: _dt.datetime | None = None,
     ) -> TaskPlanWriteResult:
         try:
             plan = load_task_plan(task_plan_path)
@@ -156,7 +156,7 @@ class TaskPlanStore:
         )
         return self.save_plan(updated)
 
-    def load_latest(self) -> Dict[str, Any]:
+    def load_latest(self) -> dict[str, Any]:
         return load_task_plan(self.latest_path)
 
 
@@ -168,11 +168,7 @@ def hash_task_plan(task_plan: Mapping[str, Any]) -> str:
 
 def _strip_hash_fields(value: Any) -> Any:
     if isinstance(value, dict):
-        return {
-            key: _strip_hash_fields(item)
-            for key, item in value.items()
-            if key not in HASH_EXCLUDED_FIELDS
-        }
+        return {key: _strip_hash_fields(item) for key, item in value.items() if key not in HASH_EXCLUDED_FIELDS}
     if isinstance(value, list):
         return [_strip_hash_fields(item) for item in value]
     return value

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional
+from typing import Any
 
 from model_committee_patch_engine import MaterializedPatch
-
 
 PATCH_ENGINE_MATERIALIZATION_SCHEMA = "phoenix_patch_engine_materialization_v1"
 
@@ -20,12 +20,12 @@ class PatchEngineEvidenceStore:
         self,
         result: MaterializedPatch,
         *,
-        allowed_paths: Optional[Iterable[str]] = None,
+        allowed_paths: Iterable[str] | None = None,
         report_path: str = "",
         direct_diff_used: bool = False,
         direct_diff_candidates: int = 0,
-        check_result: Optional[Any] = None,
-    ) -> Dict[str, Any]:
+        check_result: Any | None = None,
+    ) -> dict[str, Any]:
         check = check_result.to_dict() if hasattr(check_result, "to_dict") else (check_result or {})
         summary = result.to_dict()
         if summary.get("diff"):
@@ -45,7 +45,7 @@ class PatchEngineEvidenceStore:
             "check_result": check,
         }
 
-    def write_materialization_record(self, session_id: str, record: Dict[str, Any]) -> Dict[str, str]:
+    def write_materialization_record(self, session_id: str, record: dict[str, Any]) -> dict[str, str]:
         if not session_id:
             raise ValueError("Patch session ID is required.")
         session_dir = (self.session_root / session_id).resolve()
@@ -61,7 +61,7 @@ class PatchEngineEvidenceStore:
         md_path.write_text(self.format_materialization_markdown(record), encoding="utf-8")
         return {"json_path": str(json_path), "summary_path": str(md_path)}
 
-    def format_materialization_markdown(self, record: Dict[str, Any]) -> str:
+    def format_materialization_markdown(self, record: dict[str, Any]) -> str:
         engine = record.get("engine") or {}
         fallback = record.get("direct_diff_fallback") or {}
         lines = [

@@ -1,0 +1,171 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "phoenix"
+version = "2.9.8"
+description = "Local-first, multi-model AI research and engineering command center."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "roywa" }]
+keywords = ["ai", "llm", "multi-model", "committee", "code-review", "autopilot"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+gui = [
+    "Pillow>=10.0",
+    "tkinterdnd2>=0.3",
+]
+examples = [
+    "pandas>=2.0",
+    "numpy>=1.24",
+    "matplotlib>=3.7",
+    "scikit-learn>=1.3",
+    "tqdm>=4.65",
+    "python-dateutil>=2.8",
+]
+mcp = [
+    "mcp>=1.0",
+]
+dev = [
+    "ruff>=0.4",
+    "mypy>=1.10",
+]
+all = ["phoenix[gui,examples,mcp,dev]"]
+
+[project.urls]
+Homepage = "https://github.com/aspttwwly/phoenix"
+Repository = "https://github.com/aspttwwly/phoenix"
+Issues = "https://github.com/aspttwwly/phoenix/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]
+include = ["*.py", "*.json", "*.md", "*.bat"]
+
+# ── Ruff: lint + format ──────────────────────────────────────────────
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+exclude = [
+    "example/",
+    "__pycache__/",
+    ".venv/",
+    "venv/",
+    "build/",
+    "dist/",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "F",      # pyflakes
+    "W",      # pycodestyle warnings
+    "I",      # isort
+    "UP",     # pyupgrade
+    "B",      # flake8-bugbear
+    "SIM",    # flake8-simplify
+]
+ignore = [
+    "E501",    # line too long (handled by formatter)
+    "B904",    # raise from err (good practice but noisy in existing code)
+    "B905",    # zip() without strict= parameter
+    "SIM102",  # collapsible if (nested is sometimes clearer in GUI code)
+    "SIM105",  # Use contextlib.suppress (sometimes try/except is clearer)
+    "SIM108",  # Use ternary (if/else is often more readable for complex expressions)
+    "SIM113",  # Use enumerate (not always appropriate, e.g. concurrent.futures)
+    "SIM117",  # Use a single with statement (nested is sometimes clearer)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"model_committee_gui.py" = [
+    "F401",    # re-exports for backward compatibility
+]
+"gui/app.py" = [
+    "F401",    # imports used by mixins, not by app.py itself
+    "E402",    # module level import not at top (dual import pattern)
+]
+"gui/mixins/" = [
+    "F401",    # dual-import fallback pattern
+    "E402",    # imports may appear after code in try/except blocks
+    "E731",    # lambda stubs in fallback blocks
+]
+"phoenix_autopilot.py" = [
+    "E402",
+]
+"tests/" = [
+    "E402",
+    "B011",    # assert False in tests
+]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "gui",
+    "providers",
+    "model_committee",
+    "model_committee_gui",
+    "model_committee_patch",
+    "model_committee_patch_engine",
+    "model_committee_patch_engine_queue",
+    "model_committee_patch_engine_files",
+    "model_committee_patch_engine_evidence",
+    "model_committee_mcp",
+    "phoenix_autopilot",
+    "phoenix_patch_plan",
+    "phoenix_research",
+    "phoenix_release",
+    "phoenix_routing",
+    "phoenix_stage_plan",
+    "phoenix_reliability",
+    "task_plan_generator",
+    "task_plan_schema",
+    "task_plan_store",
+    "task_handoff_manager",
+    "patch_result_recorder",
+    "execution_gatekeeper",
+    "code_context_index",
+    "ollama_model_profiles",
+    "candidate_commit",
+    "release_gate",
+    "release_v1_1_gate",
+]
+
+# ── mypy: type checking ──────────────────────────────────────────────
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+exclude = [
+    "example/",
+    "__pycache__/",
+    ".venv/",
+    "venv/",
+    "build/",
+    "dist/",
+]
+
+[[tool.mypy.overrides]]
+module = "tkinter.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "PIL.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "tkinterdnd2.*"
+ignore_missing_imports = true

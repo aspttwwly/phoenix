@@ -39,11 +39,7 @@ class PatchMaterializerTests(unittest.TestCase):
     def test_function_patch_materializes_valid_local_diff(self) -> None:
         self.write_file(
             "strategy.py",
-            "def score(value):\n"
-            "    return value + 1\n"
-            "\n"
-            "def untouched():\n"
-            "    return 'same'\n",
+            "def score(value):\n    return value + 1\n\ndef untouched():\n    return 'same'\n",
         )
         payload = {
             "schema": "phoenix_function_patch_v1",
@@ -71,9 +67,7 @@ class PatchMaterializerTests(unittest.TestCase):
     def test_method_replacement_adds_target_class_indentation_when_needed(self) -> None:
         self.write_file(
             "strategy.py",
-            "class Runner:\n"
-            "    def run(self):\n"
-            "        return 'old'\n",
+            "class Runner:\n    def run(self):\n        return 'old'\n",
         )
         payload = {
             "schema": "phoenix_function_patch_v1",
@@ -149,6 +143,115 @@ class PatchMaterializerTests(unittest.TestCase):
 
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["edits"][0]["symbol"], "target")
+
+    def test_extract_candidates_ignore_committee_report_task_examples(self) -> None:
+        prompt_example = {
+            "schema": "phoenix_function_patch_v1",
+            "edits": [
+                {
+                    "file": "relative/path.py",
+                    "symbol": "example",
+                    "replacement": "def example():\n    pass\n",
+                }
+            ],
+        }
+        actual_payload = {
+            "schema": "phoenix_function_patch_v1",
+            "edits": [
+                {
+                    "file": "strategy.py",
+                    "symbol": "target",
+                    "replacement": "def target():\n    return 2\n",
+                }
+            ],
+        }
+        text = (
+            "# Phoenix Committee Report\n\n"
+            "## Task\n\n"
+            "Return this example format, but do not copy it:\n"
+            "```json\n" + json.dumps(prompt_example) + "\n```\n\n"
+            "## Committee Outputs\n\n"
+            "### model / Code Reviewer\n\n"
+            "```json\n" + json.dumps(actual_payload) + "\n```\n"
+        )
+
+        candidates = extract_function_patch_candidates(text)
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["edits"][0]["file"], "strategy.py")
+
+    def test_extract_candidates_do_not_materialize_report_prompt_example_only(self) -> None:
+        prompt_example = {
+            "schema": "phoenix_function_patch_v1",
+            "edits": [
+                {
+                    "file": "relative/path.py",
+                    "symbol": "example",
+                    "replacement": "def example():\n    pass\n",
+                }
+            ],
+        }
+        text = (
+            "# Phoenix Committee Report\n\n"
+            "## Task\n\n"
+            "Prompt example:\n"
+            "```json\n" + json.dumps(prompt_example) + "\n```\n\n"
+            "## Committee Outputs\n\n"
+            "No patch payload was returned.\n"
+        )
+
+        candidates = extract_function_patch_candidates(text)
+
+        self.assertEqual(candidates, [])
+
+    def test_extract_candidates_use_latest_committee_outputs_in_nested_reports(self) -> None:
+        nested_payload = {
+            "schema": "phoenix_function_patch_v1",
+            "edits": [
+                {
+                    "file": "nested_plan.py",
+                    "symbol": "old",
+                    "replacement": "def old():\n    return 1\n",
+                }
+            ],
+        }
+        prompt_example = {
+            "schema": "phoenix_function_patch_v1",
+            "edits": [
+                {
+                    "file": "relative/path.py",
+                    "symbol": "example",
+                    "replacement": "def example():\n    pass\n",
+                }
+            ],
+        }
+        actual_payload = {
+            "schema": "phoenix_function_patch_v1",
+            "edits": [
+                {
+                    "file": "strategy.py",
+                    "symbol": "target",
+                    "replacement": "def target():\n    return 2\n",
+                }
+            ],
+        }
+        text = (
+            "# Phoenix Committee Report\n\n"
+            "## Task\n\n"
+            "Controller plan confirmed by the user:\n"
+            "# Phoenix Committee Report\n\n"
+            "## Committee Outputs\n\n"
+            "```json\n" + json.dumps(nested_payload) + "\n```\n\n"
+            "Patch format example:\n"
+            "```json\n" + json.dumps(prompt_example) + "\n```\n\n"
+            "## Committee Outputs\n\n"
+            "```json\n" + json.dumps(actual_payload) + "\n```\n"
+        )
+
+        candidates = extract_function_patch_candidates(text)
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["edits"][0]["file"], "strategy.py")
 
     def test_router_materializes_first_valid_structured_payload_from_text(self) -> None:
         self.write_file("strategy.py", "def target():\n    return 1\n")
@@ -429,11 +532,7 @@ class PatchMaterializerTests(unittest.TestCase):
     def test_config_edit_yaml_set_and_append_with_parser(self) -> None:
         self.write_file(
             "settings.yaml",
-            "models:\n"
-            "  - name: deepseek\n"
-            "    enabled: false\n"
-            "flags:\n"
-            "  - patch\n",
+            "models:\n  - name: deepseek\n    enabled: false\nflags:\n  - patch\n",
         )
         payload = {
             "schema": "phoenix_config_edit_v1",
@@ -501,17 +600,12 @@ class PatchMaterializerTests(unittest.TestCase):
 
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.strategy, "config_parser_edit")
-        self.assertIn("+  \"timeout\": 45", result.diff)
+        self.assertIn('+  "timeout": 45', result.diff)
 
     def test_text_block_replaces_markdown_section(self) -> None:
         self.write_file(
             "README.md",
-            "# Title\n\n"
-            "Intro.\n\n"
-            "## Usage\n\n"
-            "Old usage.\n\n"
-            "## Notes\n\n"
-            "Keep this.\n",
+            "# Title\n\nIntro.\n\n## Usage\n\nOld usage.\n\n## Notes\n\nKeep this.\n",
         )
         payload = {
             "schema": "phoenix_text_block_edit_v1",
@@ -539,11 +633,7 @@ class PatchMaterializerTests(unittest.TestCase):
     def test_text_block_replaces_marker_body_and_preserves_markers(self) -> None:
         self.write_file(
             "notes.txt",
-            "Alpha\n"
-            "<!-- START phoenix -->\n"
-            "old body\n"
-            "<!-- END phoenix -->\n"
-            "Omega\n",
+            "Alpha\n<!-- START phoenix -->\nold body\n<!-- END phoenix -->\nOmega\n",
         )
         payload = {
             "schema": "phoenix_text_block_edit_v1",
@@ -571,12 +661,7 @@ class PatchMaterializerTests(unittest.TestCase):
     def test_text_block_requires_occurrence_for_repeated_heading(self) -> None:
         self.write_file(
             "README.md",
-            "# One\n\n"
-            "## Item\n"
-            "A\n\n"
-            "# Two\n\n"
-            "## Item\n"
-            "B\n",
+            "# One\n\n## Item\nA\n\n# Two\n\n## Item\nB\n",
         )
         payload = {
             "schema": "phoenix_text_block_edit_v1",
@@ -598,12 +683,7 @@ class PatchMaterializerTests(unittest.TestCase):
     def test_text_block_occurrence_selects_repeated_heading(self) -> None:
         self.write_file(
             "README.md",
-            "# One\n\n"
-            "## Item\n"
-            "A\n\n"
-            "# Two\n\n"
-            "## Item\n"
-            "B\n",
+            "# One\n\n## Item\nA\n\n# Two\n\n## Item\nB\n",
         )
         payload = {
             "schema": "phoenix_text_block_edit_v1",

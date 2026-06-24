@@ -1,14 +1,19 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from execution_gatekeeper import run_execution_gate
+from model_committee import collect_context_paths
 from model_committee_gui import (
     format_semantic_gate_summary,
+    patch_auto_repair_diff_format_allowed,
     patch_diff_check_failure_guidance,
     patch_repair_current_diff_enabled,
+    resolve_patch_target_inputs,
     semantic_gate_summary_from_patch_loop,
     task_plan_patch_lab_inputs,
 )
 from task_plan_generator import generate_task_plan, resolve_task_plan_decision
-from execution_gatekeeper import run_execution_gate
 
 
 class SemanticGateGuiSummaryTests(unittest.TestCase):
@@ -85,8 +90,26 @@ class PatchLabRepairGuiTests(unittest.TestCase):
         self.assertIn("Check Current Diff", guidance)
         self.assertIn("Do not approve or apply", guidance)
 
+    def test_auto_diff_repair_only_runs_for_direct_diff(self) -> None:
+        self.assertTrue(patch_auto_repair_diff_format_allowed("direct_diff"))
+        self.assertFalse(patch_auto_repair_diff_format_allowed("patch_task_queue"))
+        self.assertFalse(patch_auto_repair_diff_format_allowed("function_patch"))
+        self.assertFalse(patch_auto_repair_diff_format_allowed(""))
+
 
 class TaskPlanGuiHelperTests(unittest.TestCase):
+    def test_relative_patch_target_inputs_resolve_under_allowed_root(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "strategy.py"
+            target.write_text("print('ok')\n", encoding="utf-8")
+
+            resolved = resolve_patch_target_inputs(root, ["strategy.py"])
+            context_files, notes = collect_context_paths(resolved)
+
+        self.assertEqual([str(target.resolve())], context_files)
+        self.assertEqual([], notes)
+
     def test_task_plan_patch_lab_inputs_fill_stage_requirement(self) -> None:
         plan = generate_task_plan(
             user_task="Add task handoff checks.",

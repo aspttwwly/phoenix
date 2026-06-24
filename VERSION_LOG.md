@@ -39,6 +39,7 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 | v2.9.6 | Released | 2026-06-21 | `v2.9.6` | Text Block Edit Slice: plain-text document sections and marker blocks materialize locally through Patch Engine before diff fallback. | `docs/verification/v2.9.6.md` | `docs/committee_reviews/v2.9.6-final.md` |
 | v2.9.7 | Released | 2026-06-21 | `v2.9.7` | Whole File Replace Slice: generated large files and complete rewrites materialize locally through Patch Engine before diff fallback. | `docs/verification/v2.9.7.md` | `docs/committee_reviews/v2.9.7-final.md` |
 | v2.9.8 | Released | 2026-06-21 | `v2.9.8` | Patch Task Queue Slice: multi-file refactors materialize through ordered strategy stages before one final local diff. | `docs/verification/v2.9.8.md` | `docs/committee_reviews/v2.9.8-final.md` |
+| v2.9.9 | Candidate | 2026-06-21 | pending | Patch Lab Repair UX Hardening: visible current-diff repair action, scrollable right controls, clearer blocked-check recovery guidance, and safer committee-report payload extraction. | `docs/verification/v2.9.9-draft.md` | `docs/committee_reviews/v2.9.9-draft.md` |
 
 ## Current Working Notes
 
@@ -100,3 +101,4 @@ Phoenix versions are recorded as auditable rollback points. Official milestone t
 - v2.9.7 released after live DeepSeek gate `autopilot_20260621_212038`.
 - v2.9.8 candidate adds `phoenix_patch_task_queue_v1` in `model_committee_patch_engine_queue.py` for staged multi-file refactor materialization.
 - v2.9.8 released after live DeepSeek gate `autopilot_20260621_213425`.
+- v2.9.9 candidate exposes blocked-diff repair directly in Patch Lab, adds right-side control scrolling, ignores report Task prompt JSON examples during structured payload extraction, and keeps repair behind the existing check/review/apply gates.

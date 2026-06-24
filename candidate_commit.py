@@ -4,11 +4,11 @@ import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Dict, Iterable, List
+from typing import Any
 
 from phoenix_release import PhoenixReleasePreflight
-
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_COMPILE_MODULES = [
@@ -46,7 +46,7 @@ DEFAULT_TEST_MODULES = [
 ]
 
 
-def run_command(args: List[str], cwd: Path = ROOT) -> Dict[str, Any]:
+def run_command(args: list[str], cwd: Path = ROOT) -> dict[str, Any]:
     proc = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, check=False)
     return {
         "command": args,
@@ -57,23 +57,21 @@ def run_command(args: List[str], cwd: Path = ROOT) -> Dict[str, Any]:
     }
 
 
-def run_git(args: List[str], check: bool = False) -> subprocess.CompletedProcess[str]:
+def run_git(args: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
     completed = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
     if check and completed.returncode != 0:
         raise RuntimeError((completed.stderr or completed.stdout or f"git {' '.join(args)} failed").strip())
     return completed
 
 
-def validate_candidate(version: str, preflight: Dict[str, Any]) -> List[str]:
-    blockers: List[str] = []
+def validate_candidate(version: str, preflight: dict[str, Any]) -> list[str]:
+    blockers: list[str] = []
     if not version.startswith("v"):
         blockers.append("Target version must look like v1.5.")
     if preflight.get("tag_exists"):
         blockers.append(f"Git tag already exists: {version}")
     missing_drafts = [
-        item.get("path")
-        for item in (preflight.get("draft_paths") or {}).values()
-        if not item.get("exists")
+        item.get("path") for item in (preflight.get("draft_paths") or {}).values() if not item.get("exists")
     ]
     if missing_drafts:
         blockers.append("Missing draft release files: " + ", ".join(str(item) for item in missing_drafts))
@@ -82,7 +80,7 @@ def validate_candidate(version: str, preflight: Dict[str, Any]) -> List[str]:
     return blockers
 
 
-def run_local_verification() -> List[Dict[str, Any]]:
+def run_local_verification() -> list[dict[str, Any]]:
     return [
         run_command([sys.executable, "-m", "py_compile", *DEFAULT_COMPILE_MODULES]),
         run_command([sys.executable, "-m", "unittest", *DEFAULT_TEST_MODULES]),
@@ -96,7 +94,7 @@ def stage_paths(paths: Iterable[str]) -> None:
     run_git(["add", "--", *clean], check=True)
 
 
-def commit_candidate(version: str, message: str = "", verify: bool = True) -> Dict[str, Any]:
+def commit_candidate(version: str, message: str = "", verify: bool = True) -> dict[str, Any]:
     preflight_runner = PhoenixReleasePreflight(ROOT)
     preflight = preflight_runner.evaluate(version)
     candidate_paths = list(preflight.get("dirty", {}).get("release_relevant") or [])
@@ -109,7 +107,7 @@ def commit_candidate(version: str, message: str = "", verify: bool = True) -> Di
             "preflight": preflight,
         }
 
-    verification: List[Dict[str, Any]] = []
+    verification: list[dict[str, Any]] = []
     if verify:
         verification = run_local_verification()
         failed = [item for item in verification if not item.get("ok")]

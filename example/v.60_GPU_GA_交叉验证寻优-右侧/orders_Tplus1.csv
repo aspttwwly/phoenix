@@ -1,0 +1,307 @@
+﻿trade_date,exec_date,stock,action,qty,price_type,comment,executed
+2026-01-14,2026-01-15,sh600113,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_a1141d8d,False
+2026-01-14,2026-01-15,sh600418,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2025-11_v11_63a1f345,False
+2026-01-14,2026-01-15,sh603699,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_c41e1ece,False
+2026-01-14,2026-01-15,sh605318,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_fbf410cc,True
+2026-01-14,2026-01-15,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_fa212979,True
+2026-01-14,2026-01-15,sh688093,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_a74ff4f7,False
+2026-01-14,2026-01-15,sh688110,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_020a335d,False
+2026-01-14,2026-01-15,sh688226,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_ea75e5e7,True
+2026-01-14,2026-01-15,sh688256,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_9d9d3259|skipped,True
+2026-01-14,2026-01-15,sh688382,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_e37b1e70,False
+2026-01-14,2026-01-15,sh688502,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_e18fdd65,False
+2026-01-14,2026-01-15,sz001238,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_412a2bf0,False
+2026-01-14,2026-01-15,sz300100,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_f71e8eb0,False
+2026-01-14,2026-01-15,sz300255,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-01_v11_614fa216,False
+2026-01-14,2026-01-15,sz300378,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_4d5e9a0b,False
+2026-01-14,2026-01-15,sz300395,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_d4eb4390,False
+2026-01-14,2026-01-15,sz300502,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_8aa9c30b,True
+2026-01-14,2026-01-15,sz300756,SELLALL,50,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-01_v11_095d5191,True
+2026-01-14,2026-01-15,sz300984,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_b34be931,False
+2026-01-14,2026-01-15,sz301345,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_788456a8,True
+2026-01-15,2026-01-16,sh600879,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_ace49cae,False
+2026-01-15,2026-01-16,sh603699,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_c41e1ece|skipped,True
+2026-01-15,2026-01-16,sh605318,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_fbf410cc|skipped,True
+2026-01-15,2026-01-16,sh688002,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_fa212979|skipped,True
+2026-01-15,2026-01-16,sh688068,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_c643b1d5,False
+2026-01-15,2026-01-16,sh688347,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_d0f78ae1,False
+2026-01-15,2026-01-16,sz300395,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_d4eb4390,False
+2026-01-15,2026-01-16,sz300502,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_8aa9c30b|skipped,True
+2026-01-15,2026-01-16,sz300563,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_716b77a2,False
+2026-01-15,2026-01-16,sz301232,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-01_v11_f7cf119f,False
+2026-01-16,2026-01-19,sh600879,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_ace49cae,False
+2026-01-16,2026-01-19,sh688002,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_fa212979|skipped,True
+2026-01-16,2026-01-19,sh688068,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_c643b1d5,False
+2026-01-16,2026-01-19,sz301232,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_f7cf119f|skipped,True
+2026-01-19,2026-01-20,sh600879,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_ace49cae,False
+2026-01-19,2026-01-20,sh688382,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_e37b1e70,False
+2026-01-19,2026-01-20,sz300476,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_2392ab58,True
+2026-01-20,2026-01-21,sh688183,SELLALL,50,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-01_v11_0fe3a89a,True
+2026-01-20,2026-01-21,sh688195,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_8daa2601,True
+2026-01-20,2026-01-21,sh688382,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_e37b1e70,False
+2026-01-20,2026-01-21,sz300476,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_2392ab58|skipped,True
+2026-01-20,2026-01-21,sz300669,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_601026ef,True
+2026-01-21,2026-01-22,sh600113,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_a1141d8d|skipped,True
+2026-01-21,2026-01-22,sh603360,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_ceddd7b0,False
+2026-01-21,2026-01-22,sh688382,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_e37b1e70,False
+2026-01-21,2026-01-22,sz300563,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_716b77a2,False
+2026-01-22,2026-01-23,sh688123,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_ad6fe4cf,False
+2026-01-22,2026-01-23,sz300115,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_e388a6b0,False
+2026-01-22,2026-01-23,sz301377,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-01_v11_9717855f,True
+2026-01-28,2026-01-29,sh603119,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_bcba1f06,False
+2026-01-28,2026-01-29,sh603360,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_ceddd7b0,False
+2026-01-28,2026-01-29,sh603893,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_4e297fca,False
+2026-01-28,2026-01-29,sh605318,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_fbf410cc|skipped,True
+2026-01-28,2026-01-29,sh688109,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_bc4d4bf4,False
+2026-01-28,2026-01-29,sh688110,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_020a335d,False
+2026-01-28,2026-01-29,sh688256,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_9d9d3259|skipped,True
+2026-01-28,2026-01-29,sz002595,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_20d4a25c,False
+2026-01-28,2026-01-29,sz002779,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_098736d8,False
+2026-01-28,2026-01-29,sz300115,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_e388a6b0,False
+2026-01-28,2026-01-29,sz300308,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-01_v11_5c59c9b9,False
+2026-01-28,2026-01-29,sz300563,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_716b77a2,False
+2026-01-28,2026-01-29,sz300984,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_b34be931|skipped,True
+2026-01-28,2026-01-29,sz301377,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-01_v11_9717855f|skipped,True
+2026-01-29,2026-01-30,sh600879,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_ace49cae,False
+2026-01-29,2026-01-30,sh603119,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_bcba1f06,False
+2026-01-29,2026-01-30,sh603360,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_ceddd7b0,False
+2026-01-29,2026-01-30,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_fa212979|skipped,True
+2026-01-29,2026-01-30,sh688093,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_a74ff4f7|skipped,True
+2026-01-29,2026-01-30,sh688109,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_bc4d4bf4|skipped,True
+2026-01-29,2026-01-30,sh688110,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_020a335d,False
+2026-01-29,2026-01-30,sh688226,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_ea75e5e7|skipped,True
+2026-01-29,2026-01-30,sh688256,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_9d9d3259,True
+2026-01-29,2026-01-30,sz002779,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_098736d8,False
+2026-01-29,2026-01-30,sz300115,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_e388a6b0,False
+2026-01-29,2026-01-30,sz300308,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_5c59c9b9,False
+2026-01-29,2026-01-30,sz300436,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_fc0f055a,False
+2026-01-29,2026-01-30,sz300502,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_8aa9c30b|skipped,True
+2026-01-29,2026-01-30,sz300552,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_2da74be3,False
+2026-01-29,2026-01-30,sz300984,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_b34be931|skipped,True
+2026-01-29,2026-01-30,sz301377,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-01_v11_9717855f|skipped,True
+2026-01-30,2026-02-02,sh688002,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_fa212979|skipped,True
+2026-01-30,2026-02-02,sh688226,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-01_v11_ea75e5e7|skipped,True
+2026-01-30,2026-02-02,sz002595,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_20d4a25c|skipped,True
+2026-01-30,2026-02-02,sz301209,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-01_v11_ebed2402,False
+2026-02-02,2026-02-03,sh605318,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_69e96794|skipped,True
+2026-02-02,2026-02-03,sh688002,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_22e2843d|skipped,True
+2026-02-02,2026-02-03,sh688093,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_6b096a2b|skipped,True
+2026-02-02,2026-02-03,sh688109,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_c33a111d|skipped,True
+2026-02-02,2026-02-03,sh688257,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-02_v11_e9f41576,True
+2026-02-02,2026-02-03,sz002379,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_423a2e48,False
+2026-02-02,2026-02-03,sz002595,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_b46c3081|skipped,True
+2026-02-02,2026-02-03,sz300139,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_deb8e674,True
+2026-02-02,2026-02-03,sz300984,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_b3749be1|skipped,True
+2026-02-02,2026-02-03,sz301209,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_a1d7469a|skipped,True
+2026-02-02,2026-02-03,sz301550,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_1108eff7,True
+2026-02-03,2026-02-04,sh688093,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_6b096a2b|skipped,True
+2026-02-03,2026-02-04,sh688257,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_e9f41576|skipped,True
+2026-02-03,2026-02-04,sz002595,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_b46c3081|skipped,True
+2026-02-03,2026-02-04,sz301263,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_9149249c,False
+2026-02-03,2026-02-04,sz301550,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_1108eff7|skipped,True
+2026-02-05,2026-02-06,sz300139,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_deb8e674|skipped,True
+2026-02-06,2026-02-09,sz300139,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_deb8e674|skipped,True
+2026-02-06,2026-02-09,sz301232,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_11fe030f|skipped,True
+2026-02-09,2026-02-10,sz300669,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_4e25019d|skipped,True
+2026-02-11,2026-02-12,sh688585,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_4a20dd06,True
+2026-02-11,2026-02-12,sz300308,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_36d5a722,False
+2026-02-12,2026-02-13,sz300308,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_36d5a722,False
+2026-02-12,2026-02-13,sz301232,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_11fe030f|skipped,True
+2026-02-13,2026-02-16,sh603699,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_c24ec323|skipped,True
+2026-02-13,2026-02-16,sz301232,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_11fe030f|skipped,True
+2026-02-24,2026-02-25,sh603699,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_c24ec323|skipped,True
+2026-02-24,2026-02-25,sh688027,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_1a214254,False
+2026-02-24,2026-02-25,sz002969,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_53fad8cf,False
+2026-02-25,2026-02-26,sh688027,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_1a214254|skipped,True
+2026-02-25,2026-02-26,sz002969,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_53fad8cf,False
+2026-02-26,2026-02-27,sz002969,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_53fad8cf,False
+2026-02-27,2026-03-02,sh688226,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_a03e2287|skipped,True
+2026-02-27,2026-03-02,sz301550,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_1108eff7|skipped,True
+2026-03-02,2026-03-03,sh603699,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_67ba1df7|skipped,True
+2026-03-02,2026-03-03,sz300502,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_c6497f2c|skipped,True
+2026-03-02,2026-03-03,sz300972,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_83adac8e,True
+2026-03-02,2026-03-03,sz300984,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_56030b24|skipped,True
+2026-03-02,2026-03-03,sz301263,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_ae0aaae2|skipped,True
+2026-03-03,2026-03-04,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_c58ecfae|skipped,True
+2026-03-03,2026-03-04,sh688093,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_c21c0222|skipped,True
+2026-03-03,2026-03-04,sh688313,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_804f6830,True
+2026-03-03,2026-03-04,sz001238,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_5b6c18a5|skipped,True
+2026-03-03,2026-03-04,sz300984,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_56030b24|skipped,True
+2026-03-03,2026-03-04,sz301263,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_ae0aaae2|skipped,True
+2026-03-03,2026-03-04,sz301550,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_651450ec|skipped,True
+2026-03-04,2026-03-05,sh688109,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_f9a8ad89|skipped,True
+2026-03-04,2026-03-05,sh688386,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_339f74ed,False
+2026-03-04,2026-03-05,sz001238,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_5b6c18a5|skipped,True
+2026-03-04,2026-03-05,sz300502,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_c6497f2c|skipped,True
+2026-03-05,2026-03-06,sh688002,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_c58ecfae|skipped,True
+2026-03-05,2026-03-06,sh688093,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_c21c0222|skipped,True
+2026-03-05,2026-03-06,sh688109,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_f9a8ad89|skipped,True
+2026-03-06,2026-03-09,sh600900,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_34e192d7,True
+2026-03-06,2026-03-09,sh688002,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_c58ecfae|skipped,True
+2026-03-06,2026-03-09,sh688125,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-03_v11_9b6d59db,True
+2026-03-09,2026-03-10,sh688125,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_9b6d59db|skipped,True
+2026-03-09,2026-03-10,sh688386,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_339f74ed|skipped,True
+2026-03-11,2026-03-12,sz002595,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_18704d33|skipped,True
+2026-03-13,2026-03-16,sh688226,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_b103e8cd|skipped,True
+2026-03-13,2026-03-16,sz301232,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_5a856453|skipped,True
+2026-03-16,2026-03-17,sz300139,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_7f6ace9f|skipped,True
+2026-03-16,2026-03-17,sz301345,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_4d3ea16b|skipped,True
+2026-03-17,2026-03-18,sh688611,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_c9290b69,True
+2026-03-17,2026-03-18,sz300139,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_7f6ace9f|skipped,True
+2026-03-17,2026-03-18,sz301232,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_5a856453|skipped,True
+2026-03-18,2026-03-19,sz300139,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_7f6ace9f|skipped,True
+2026-03-19,2026-03-20,sh603699,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_67ba1df7|skipped,True
+2026-03-19,2026-03-20,sh688257,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_d795fa69|skipped,True
+2026-03-19,2026-03-20,sz002379,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_e3e6e311|skipped,True
+2026-03-19,2026-03-20,sz002595,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_18704d33|skipped,True
+2026-03-19,2026-03-20,sz301345,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_4d3ea16b|skipped,True
+2026-03-20,2026-03-23,sh603699,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_67ba1df7|skipped,True
+2026-03-20,2026-03-23,sh688257,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_d795fa69|skipped,True
+2026-03-20,2026-03-23,sh688611,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_c9290b69|skipped,True
+2026-03-20,2026-03-23,sz300669,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_1f0b941a|skipped,True
+2026-03-20,2026-03-23,sz300749,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_19df559c,True
+2026-03-20,2026-03-23,sz301345,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_4d3ea16b|skipped,True
+2026-03-20,2026-03-23,sz301377,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_2a4444af|skipped,True
+2026-03-23,2026-03-24,sh600900,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_34e192d7|skipped,True
+2026-03-23,2026-03-24,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_c58ecfae|skipped,True
+2026-03-23,2026-03-24,sh688027,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_36b092ea|skipped,True
+2026-03-23,2026-03-24,sh688125,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_9b6d59db|skipped,True
+2026-03-23,2026-03-24,sh688257,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_d795fa69|skipped,True
+2026-03-23,2026-03-24,sz300502,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_c6497f2c|skipped,True
+2026-03-23,2026-03-24,sz300669,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_1f0b941a|skipped,True
+2026-03-23,2026-03-24,sz301345,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-02_v11_4d3ea16b|skipped,True
+2026-03-23,2026-03-24,sz301377,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-02_v11_2a4444af|skipped,True
+2026-03-24,2026-03-25,sh688027,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_36b092ea|skipped,True
+2026-03-24,2026-03-25,sh688125,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_9b6d59db|skipped,True
+2026-03-24,2026-03-25,sz301345,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-02_v11_4d3ea16b|skipped,True
+2026-03-24,2026-03-25,sz301377,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-02_v11_2a4444af|skipped,True
+2026-03-25,2026-03-26,sh688125,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_9b6d59db|skipped,True
+2026-03-25,2026-03-26,sz301345,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-02_v11_4d3ea16b,True
+2026-03-26,2026-03-27,sz301345,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-02_v11_4d3ea16b|skipped,True
+2026-03-27,2026-03-30,sh603929,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_fa63ffba,True
+2026-03-27,2026-03-30,sh688411,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_ca868aa1,True
+2026-03-27,2026-03-30,sz301285,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_78669f2d,True
+2026-03-27,2026-03-30,sz301338,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_0529d70e,True
+2026-03-31,2026-04-01,sh688226,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_794f5d60 | cooldown=4,True
+2026-03-31,2026-04-01,sh688411,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_ca868aa1,True
+2026-04-01,2026-04-02,sh688411,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_ca868aa1 | cooldown=4,True
+2026-04-02,2026-04-03,sz301338,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_0529d70e,True
+2026-04-03,2026-04-06,sh600323,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_bf418f2e,True
+2026-04-03,2026-04-06,sh600900,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_91ea7a6d | cooldown=3,True
+2026-04-07,2026-04-08,sh688226,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_794f5d60|skipped_after_recalc_20260408,True
+2026-04-07,2026-04-08,sz301550,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_248825df|skipped,True
+2026-04-08,2026-04-09,sh688226,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_794f5d60,True
+2026-04-09,2026-04-10,sz301338,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_0529d70e | cooldown=4,True
+2026-04-10,2026-04-13,sz300972,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_9070eb9c|skipped,True
+2026-04-10,2026-04-13,sh688226,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_794f5d60,True
+2026-04-13,2026-04-14,sz002001,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_278ee818 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-04-13,2026-04-14,sz300972,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_9070eb9c | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0|skipped,True
+2026-04-13,2026-04-14,sz301550,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_248825df,True
+2026-04-14,2026-04-15,sz301550,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_248825df | cooldown=2,True
+2026-04-20,2026-04-21,sh688183,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_9b7a2d05 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0|skipped,True
+2026-04-21,2026-04-22,sz301338,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_0529d70e | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-04-22,2026-04-23,sh688125,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_1c5c9fcb,True
+2026-04-23,2026-04-24,sh603929,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_fa63ffba,True
+2026-04-23,2026-04-24,sh688125,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_1c5c9fcb | cooldown=2,True
+2026-04-23,2026-04-24,sh688257,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_5d18c71b,True
+2026-04-23,2026-04-24,sz300476,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_4c56824a | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0|skipped,True
+2026-04-24,2026-04-27,sh603929,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_fa63ffba | cooldown=2,True
+2026-04-24,2026-04-27,sh688195,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_f2806f00 | cooldown=3,True
+2026-04-24,2026-04-27,sh688215,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_e345767f | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-04-24,2026-04-27,sh688257,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_5d18c71b | cooldown=3,True
+2026-04-24,2026-04-27,sz300502,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_aed8cdcd | cooldown=4,True
+2026-04-24,2026-04-27,sz301377,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_9f100341,True
+2026-04-27,2026-04-28,sh688195,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_f2806f00 | aux=selective:辅助层偏谨慎 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,True
+2026-04-27,2026-04-28,sz301345,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_f1cb8d89 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-04-28,2026-04-29,sh688226,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_794f5d60 | cooldown=4,True
+2026-04-28,2026-04-29,sz300139,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_b257dc86 | cooldown=2,True
+2026-04-28,2026-04-29,sz300669,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_93f57bc7,True
+2026-04-29,2026-04-30,sh603929,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_fa63ffba | aux=selective:辅助层偏谨慎 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,False
+2026-04-29,2026-04-30,sh688215,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-03_v11_e345767f,True
+2026-04-29,2026-04-30,sz300669,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_93f57bc7 | cooldown=4,False
+2026-04-30,2026-05-06,sh688215,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-03_v11_e345767f | cooldown=3,True
+2026-04-30,2026-05-06,sh688257,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_5d18c71b | aux=normal:辅助层正常 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,True
+2026-04-30,2026-05-06,sz300756,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-03_v11_bc36578e | aux=selective:辅助层偏谨慎 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0|skipped,True
+2026-05-06,2026-05-07,sz301377,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_9ae46729 | aux=normal:辅助层正常 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,True
+2026-05-07,2026-05-08,sh688611,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_f887baa7 | aux=normal:辅助层正常 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0|skipped,True
+2026-05-08,2026-05-11,sh688256,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_c93be8b1,True
+2026-05-11,2026-05-12,sh688215,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_91c59fef | aux=normal:辅助层正常 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,True
+2026-05-11,2026-05-12,sh688256,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_c93be8b1 | cooldown=2,True
+2026-05-11,2026-05-12,sz301338,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_bd4d62b3,True
+2026-05-12,2026-05-13,sh605389,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_24774fe8,True
+2026-05-12,2026-05-13,sz301345,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_b1bf3a0b,True
+2026-05-13,2026-05-14,sz301345,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_b1bf3a0b | cooldown=4,True
+2026-05-14,2026-05-15,sz300756,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_5ee10d41,True
+2026-05-15,2026-05-18,sz300476,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_375f2547 | cooldown=3,True
+2026-05-15,2026-05-18,sz300756,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_5ee10d41 | cooldown=3,True
+2026-05-18,2026-05-19,sz301338,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_bd4d62b3 | cooldown=4,True
+2026-05-19,2026-05-20,sh601288,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_5366fe3b | aux=selective:辅助层偏谨慎 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,True
+2026-05-19,2026-05-20,sz301550,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_f07b8cc4 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-05-21,2026-05-22,sh688585,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_9d4ba5af | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0|skipped,True
+2026-05-21,2026-05-22,sz300476,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_375f2547 | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-05-25,2026-05-26,sh600323,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_d084bf8b,True
+2026-05-25,2026-05-26,sz301338,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_bd4d62b3 | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-05-26,2026-05-27,sh600323,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_d084bf8b | cooldown=3,True
+2026-05-26,2026-05-27,sz300972,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_f55911ba,True
+2026-05-26,2026-05-27,sz301396,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_3b00e59f | cooldown=2,True
+2026-05-27,2026-05-28,sh601288,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_5366fe3b,True
+2026-05-27,2026-05-28,sh603226,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_2ae0d368,True
+2026-05-27,2026-05-28,sh605389,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_24774fe8 | cooldown=3,True
+2026-05-27,2026-05-28,sz300972,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_f55911ba | cooldown=3,True
+2026-05-28,2026-05-29,sh603301,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_5b67dd17,False
+2026-05-28,2026-05-29,sz301550,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_f07b8cc4,True
+2026-05-29,2026-06-01,sh688215,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_91c59fef,True
+2026-05-29,2026-06-01,sh688585,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_9d4ba5af,True
+2026-05-29,2026-06-01,sz301550,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_f07b8cc4 | cooldown=3,True
+2026-06-01,2026-06-02,sh688002,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_0d22bd9a | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0|skipped,True
+2026-06-01,2026-06-02,sh688215,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_c7c1febe | cooldown=3,True
+2026-06-01,2026-06-02,sh688309,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_f7d6eabb | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-06-01,2026-06-02,sh688485,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_fe723099 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-06-01,2026-06-02,sh688585,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_320db89f | cooldown=3,True
+2026-06-01,2026-06-02,sh688679,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_5a2365e1 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-06-01,2026-06-02,sz301362,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-05_v11_28e46e48 | cooldown=3,True
+2026-06-02,2026-06-03,sh600025,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_e1c669a1 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-06-02,2026-06-03,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_0d22bd9a,True
+2026-06-02,2026-06-03,sz300854,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-05_v11_cfabe641 | cooldown=3,True
+2026-06-02,2026-06-03,sz301285,SELLALL,100,OPEN_T+1,超期(僵尸/亏损)→次日全平 | ver=2026-05_v11_a16dfcdc | cooldown=2,True
+2026-06-03,2026-06-04,sh600350,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_f4147dff | cooldown=2,True
+2026-06-03,2026-06-04,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_0d22bd9a,True
+2026-06-04,2026-06-05,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_0d22bd9a,True
+2026-06-04,2026-06-05,sz301550,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_0ac12cb7 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-06-05,2026-06-08,sh600863,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_e2e0ff9c,True
+2026-06-05,2026-06-08,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_0d22bd9a,True
+2026-06-05,2026-06-08,sh688585,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_320db89f | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-06-08,2026-06-09,sh600863,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_e2e0ff9c | cooldown=3,True
+2026-06-08,2026-06-09,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_0d22bd9a,True
+2026-06-08,2026-06-09,sh688485,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_fe723099,True
+2026-06-08,2026-06-09,sh688679,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_5a2365e1,True
+2026-06-09,2026-06-10,sh688002,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_0d22bd9a,False
+2026-06-10,2026-06-11,sh600025,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_e1c669a1,True
+2026-06-10,2026-06-11,sh600900,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_5df9fa96 | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-06-10,2026-06-11,sz300137,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_41ddd486,True
+2026-05-28,2026-05-29,sh601288,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_5366fe3b | cooldown=3,False
+2026-06-11,2026-06-12,sh688257,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_587fa30d,True
+2026-06-11,2026-06-12,sh688679,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_5a2365e1 | cooldown=3,True
+2026-06-11,2026-06-12,sz300137,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_41ddd486 | cooldown=4,True
+2026-06-12,2026-06-15,sh600863,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_e2e0ff9c | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,True
+2026-06-12,2026-06-15,sh688257,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_587fa30d | cooldown=2,True
+2026-06-12,2026-06-15,sh688309,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_f7d6eabb,True
+2026-06-12,2026-06-15,sz301550,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_0ac12cb7,True
+2026-06-15,2026-06-16,sh600025,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_e1c669a1 | cooldown=3,True
+2026-06-15,2026-06-16,sh688309,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_f7d6eabb | cooldown=4,True
+2026-06-15,2026-06-16,sz300854,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_cfabe641 | aux=selective:辅助层偏谨慎 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,True
+2026-06-16,2026-06-17,sh600900,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_5df9fa96,True
+2026-06-16,2026-06-17,sh601088,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_dea86572 | aux=selective:辅助层偏谨慎 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,True
+2026-06-16,2026-06-17,sh601939,SELL50,50,OPEN_T+1,移动止损50%(防阴跌)→次日开盘 | ver=2026-05_v11_eda45b40,True
+2026-06-16,2026-06-17,sz301550,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_0ac12cb7 | cooldown=3,True
+2026-06-17,2026-06-18,sh601939,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_eda45b40 | cooldown=4,True
+2026-06-17,2026-06-18,sh688257,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_587fa30d | aux=normal:辅助层正常 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,False
+2026-06-17,2026-06-18,sz301550,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_0ac12cb7 | cooldown=3,True
+2026-06-18,2026-06-22,sh600900,SELLALL,50,OPEN_T+1,移动止损全平→次日开盘 | ver=2026-05_v11_5df9fa96 | cooldown=3,
+2026-05-28,2026-05-29,sh603226,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_2ae0d368 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,
+2026-05-28,2026-05-29,sh605389,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_24774fe8 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,
+2026-05-28,2026-05-29,sh688611,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_f887baa7 | aux=normal:辅助层正常；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,
+2026-05-28,2026-05-29,sz300476,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_375f2547 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,
+2026-06-18,2026-06-22,sz301285,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_a16dfcdc | aux=selective:辅助层偏谨慎 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=0 | dual_red=0,
+2026-05-28,2026-05-29,sz301338,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_bd4d62b3 | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,
+2026-05-28,2026-05-29,sz301396,BUY,100,OPEN_T+1,买入100→次日开盘 | ver=2026-05_v11_3b00e59f | aux=selective:辅助层偏谨慎；AQI转红但放宽新开仓 | policy=aqi_red_relaxed_dual_red_hard_block_v1 | relaxed=1 | dual_red=0,

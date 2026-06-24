@@ -3,8 +3,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from model_committee import CommitteeRunner
-from phoenix_routing import build_model_profile, explain_model_selection, infer_task_requirements, recommend_model_aliases
+from model_committee import CommitteeRunner, OllamaNativeClient
+from phoenix_routing import (
+    build_model_profile,
+    explain_model_selection,
+    infer_task_requirements,
+    recommend_model_aliases,
+)
 
 
 def sample_config():
@@ -152,6 +157,94 @@ class PhoenixRoutingTests(unittest.TestCase):
         self.assertIn("planner", stages)
         self.assertIn("model_calls", stages)
         self.assertEqual(stages[-1], "complete")
+
+    def test_committee_live_run_emits_current_model_before_call(self):
+        events = []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "run"
+            runner = CommitteeRunner(sample_config())
+
+            def fake_execute(item):
+                item.output = "fake response"
+                item.ok = True
+                return item
+
+            runner._execute_invocation = fake_execute  # type: ignore[method-assign]
+            runner.run(
+                task="请审查脚本 bug 并给出修复建议",
+                mode="debug",
+                model_aliases=["deepseek_code"],
+                out_dir=out_dir,
+                dry_run=False,
+                max_workers=1,
+                progress_callback=events.append,
+            )
+
+        calling = [
+            event
+            for event in events
+            if event.get("stage") == "model_calls"
+            and event.get("status") == "running"
+            and "Calling deepseek_code / code_reviewer." in str(event.get("message") or "")
+        ]
+        self.assertEqual(1, len(calling))
+        self.assertEqual("deepseek_code", calling[0]["alias"])
+        self.assertEqual("code_reviewer", calling[0]["role"])
+
+    def test_provider_extra_body_merges_with_model_override(self):
+        config = sample_config()
+        config["providers"]["ollama_local"]["extra_body"] = {
+            "keep_alive": "30s",
+            "options": {"num_ctx": 8192, "top_p": 0.9},
+        }
+        config["models"]["qwen_text"]["extra_body"] = {"options": {"num_ctx": 16384}}
+        runner = CommitteeRunner(config)
+
+        extra = runner._model_extra_body(config["models"]["qwen_text"])
+
+        self.assertEqual(extra["keep_alive"], "30s")
+        self.assertEqual(extra["options"]["num_ctx"], 16384)
+        self.assertEqual(extra["options"]["top_p"], 0.9)
+
+    def test_release_after_call_overrides_provider_keep_alive(self):
+        config = sample_config()
+        config["providers"]["ollama_local"]["extra_body"] = {"keep_alive": "30s", "options": {"num_ctx": 8192}}
+        config["models"]["qwen_text"]["release_after_call"] = True
+        runner = CommitteeRunner(config)
+
+        extra = runner._model_extra_body(config["models"]["qwen_text"])
+
+        self.assertEqual(extra["keep_alive"], "0s")
+        self.assertEqual(extra["options"]["num_ctx"], 8192)
+
+    def test_native_ollama_chat_uses_api_chat_and_options(self):
+        class CapturingClient(OllamaNativeClient):
+            def __init__(self):
+                super().__init__("ollama_local", {"base_url": "http://127.0.0.1:11434/v1"})
+                self.last_url = ""
+                self.last_payload = {}
+
+            def _request_json_url(self, url, payload=None, extra_headers=None):
+                self.last_url = url
+                self.last_payload = payload or {}
+                return {"message": {"content": "", "thinking": "OK"}}
+
+        client = CapturingClient()
+
+        output = client.chat(
+            "qwen3.5:27b",
+            [{"role": "user", "content": "health check"}],
+            temperature=0,
+            max_tokens=16,
+            extra_body={"keep_alive": "30s", "options": {"num_ctx": 8192}},
+        )
+
+        self.assertEqual(output, "OK")
+        self.assertTrue(client.last_url.endswith("/api/chat"))
+        self.assertEqual(client.last_payload["options"]["num_ctx"], 8192)
+        self.assertEqual(client.last_payload["options"]["num_predict"], 16)
+        self.assertEqual(client.last_payload["keep_alive"], "30s")
 
     def test_recommendation_prefers_required_image_modality(self):
         recommended = recommend_model_aliases(

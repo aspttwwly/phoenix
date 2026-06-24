@@ -56,6 +56,29 @@ class PatchResultRecorderTests(unittest.TestCase):
 
         self.assertEqual(summary["status"], "execution_in_progress")
 
+    def test_patch_check_failure_records_patch_blocked(self) -> None:
+        plan = ready_plan(Path("D:/repo"))
+        patch_result = {
+            "diff_found": True,
+            "diff": "diff --git a/a.py b/a.py\n",
+            "patch_engine": {
+                "ok": True,
+                "candidate_count": 1,
+            },
+            "check": {
+                "ok": False,
+                "message": "Patch check failed: patch does not apply",
+            },
+        }
+
+        result = record_patch_result(plan, patch_result, stage_id="S2")
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "patch_blocked")
+        self.assertEqual(result.task_plan["status"], "patch_blocked")
+        self.assertEqual(result.task_plan["workflow"][0]["status"], "blocked")
+        self.assertIn("patch does not apply", result.task_plan["workflow"][0]["blocked_reason"])
+
     def test_validation_failure_records_validation_failed(self) -> None:
         plan = ready_plan(Path("D:/repo"))
         patch_result = {

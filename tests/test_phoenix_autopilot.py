@@ -1,7 +1,7 @@
 import json
+import subprocess
 import tempfile
 import unittest
-import subprocess
 from pathlib import Path
 
 from phoenix_autopilot import AutopilotRecord, PhoenixAutopilot
@@ -285,7 +285,9 @@ class PhoenixAutopilotTests(unittest.TestCase):
             )
 
             result = autopilot._git_checkpoint("cycle_1", {"status": "PASS"})
-            log = subprocess.run(["git", "log", "-1", "--pretty=%s"], cwd=root, check=True, capture_output=True, text=True)
+            log = subprocess.run(
+                ["git", "log", "-1", "--pretty=%s"], cwd=root, check=True, capture_output=True, text=True
+            )
 
         self.assertEqual(result["status"], "PASS")
         self.assertTrue(result["commit"])
@@ -345,7 +347,14 @@ class PhoenixAutopilotTests(unittest.TestCase):
                 return [{"command": ["python", "-m", "compileall"], "ok": True}]
 
             def _run_committee_review(self, stage, target, cycle_id, models, health, verification):
-                return {"ok": True, "deepseek_ok": False, "dry_run": True, "report_path": "", "models": models, "error": ""}
+                return {
+                    "ok": True,
+                    "deepseek_ok": False,
+                    "dry_run": True,
+                    "report_path": "",
+                    "models": models,
+                    "error": "",
+                }
 
             def _write_records(self, *args, **kwargs):
                 raise OSError("disk is full")
@@ -534,15 +543,18 @@ class PhoenixAutopilotTests(unittest.TestCase):
                     kwargs["manifest"],
                     memory_context=self.semantic_memory,
                 )
-                return self._normalize_patch_semantic_review(
-                    {
-                        "ok": True,
-                        "verdict": "APPROVE",
-                        "reason": "Memory-aware semantic approval.",
-                        "models": ["semantic_memory_model"],
-                        "dry_run": False,
-                    }
-                ) or {}
+                return (
+                    self._normalize_patch_semantic_review(
+                        {
+                            "ok": True,
+                            "verdict": "APPROVE",
+                            "reason": "Memory-aware semantic approval.",
+                            "models": ["semantic_memory_model"],
+                            "dry_run": False,
+                        }
+                    )
+                    or {}
+                )
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -738,15 +750,18 @@ class PhoenixAutopilotTests(unittest.TestCase):
 
             def _run_patch_semantic_review(self, **_kwargs):
                 self.semantic_reviews += 1
-                return self._normalize_patch_semantic_review(
-                    {
-                        "ok": True,
-                        "verdict": "APPROVE",
-                        "reason": "Automated test approval.",
-                        "models": ["semantic_model"],
-                        "dry_run": False,
-                    }
-                ) or {}
+                return (
+                    self._normalize_patch_semantic_review(
+                        {
+                            "ok": True,
+                            "verdict": "APPROVE",
+                            "reason": "Automated test approval.",
+                            "models": ["semantic_model"],
+                            "dry_run": False,
+                        }
+                    )
+                    or {}
+                )
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

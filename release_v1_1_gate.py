@@ -3,19 +3,19 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Dict, Iterable, List
+from typing import Any
 
 from model_committee import load_config
 from phoenix_autopilot import PhoenixAutopilot, load_autopilot_config
-
 
 ROOT = Path(__file__).resolve().parent
 TAG = "v1.1"
 STAGE_PLAN_ID = "v1.1-autonomous-rd-loop"
 
 
-def run_git(args: List[str], check: bool = False) -> subprocess.CompletedProcess[str]:
+def run_git(args: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
     completed = subprocess.run(
         ["git", *args],
         cwd=ROOT,
@@ -34,9 +34,9 @@ def ensure_tag_available() -> None:
         raise RuntimeError(f"Git tag already exists: {TAG}")
 
 
-def find_deepseek_models(config: Dict[str, Any]) -> List[str]:
+def find_deepseek_models(config: dict[str, Any]) -> list[str]:
     providers = config.get("providers", {})
-    aliases: List[str] = []
+    aliases: list[str] = []
     for alias, model in config.get("models", {}).items():
         provider_id = str(model.get("provider") or "")
         marker = f"{alias} {provider_id} {model.get('model', '')} {providers.get(provider_id, {}).get('base_url', '')}".lower()
@@ -45,7 +45,7 @@ def find_deepseek_models(config: Dict[str, Any]) -> List[str]:
     return aliases
 
 
-def release_config(committee_config: Dict[str, Any]) -> Dict[str, Any]:
+def release_config(committee_config: dict[str, Any]) -> dict[str, Any]:
     config = load_autopilot_config(ROOT / "autopilot_config.json")
     deepseek_models = find_deepseek_models(committee_config)
     if not deepseek_models:
@@ -67,7 +67,7 @@ def release_config(committee_config: Dict[str, Any]) -> Dict[str, Any]:
     return config
 
 
-def require_gate_passed(result: Dict[str, Any]) -> None:
+def require_gate_passed(result: dict[str, Any]) -> None:
     decision = result.get("decision") or {}
     records = result.get("records") or {}
     if (
@@ -77,7 +77,13 @@ def require_gate_passed(result: Dict[str, Any]) -> None:
         and decision.get("committee_ok")
     ):
         return
-    print(json.dumps({"decision": decision, "records": records, "runtime_errors": result.get("runtime_errors")}, ensure_ascii=False, indent=2))
+    print(
+        json.dumps(
+            {"decision": decision, "records": records, "runtime_errors": result.get("runtime_errors")},
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
     raise RuntimeError("v1.1 release gate did not pass. No release docs, commit, or tag were created.")
 
 
@@ -90,7 +96,7 @@ def write_text(path: Path, text: str) -> None:
     path.write_text(text.rstrip() + "\n", encoding="utf-8")
 
 
-def promote_release_docs(result: Dict[str, Any]) -> List[Path]:
+def promote_release_docs(result: dict[str, Any]) -> list[Path]:
     cycle_id = str(result.get("cycle_id") or "")
     decision = result.get("decision") or {}
     records = result.get("records") or {}
@@ -182,7 +188,11 @@ def main() -> int:
         require_gate_passed(result)
         changed = promote_release_docs(result)
         commit_and_tag(changed)
-        print(json.dumps({"status": "released", "tag": TAG, "cycle_id": result.get("cycle_id")}, ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                {"status": "released", "tag": TAG, "cycle_id": result.get("cycle_id")}, ensure_ascii=False, indent=2
+            )
+        )
         return 0
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

@@ -70,7 +70,10 @@ class PhoenixPatchPlanStoreTests(unittest.TestCase):
             self.assertTrue(Path(paths["summary_path"]).exists())
             self.assertTrue(Path(paths["latest_json_path"]).exists())
             self.assertIn("Phoenix Patch Work Order", Path(paths["summary_path"]).read_text(encoding="utf-8"))
-            self.assertEqual(json.loads(Path(paths["json_path"]).read_text(encoding="utf-8"))["schema"], "phoenix_patch_work_order_v1")
+            self.assertEqual(
+                json.loads(Path(paths["json_path"]).read_text(encoding="utf-8"))["schema"],
+                "phoenix_patch_work_order_v1",
+            )
 
     def test_read_latest_work_order_returns_schema_checked_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

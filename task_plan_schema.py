@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
-
+from typing import Any
 
 TASK_PLAN_SCHEMA_VERSION = "0.1"
 
@@ -171,16 +171,16 @@ FINAL_REVIEW_REQUIRED_FIELDS = (
 @dataclass
 class TaskPlanValidationResult:
     ok: bool
-    errors: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
-    blockers: List[str] = field(default_factory=list)
-    unresolved_conflicts: List[Dict[str, Any]] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    blockers: list[str] = field(default_factory=list)
+    unresolved_conflicts: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def blocked(self) -> bool:
         return bool(self.blockers)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "blocked": self.blocked,
@@ -191,7 +191,7 @@ class TaskPlanValidationResult:
         }
 
 
-def load_task_plan(path: str | Path) -> Dict[str, Any]:
+def load_task_plan(path: str | Path) -> dict[str, Any]:
     plan_path = Path(path)
     with plan_path.open("r", encoding="utf-8") as handle:
         payload = json.load(handle)
@@ -209,9 +209,9 @@ def validate_task_plan_file(path: str | Path) -> TaskPlanValidationResult:
 
 
 def validate_task_plan(plan: Mapping[str, Any]) -> TaskPlanValidationResult:
-    errors: List[str] = []
-    warnings: List[str] = []
-    blockers: List[str] = []
+    errors: list[str] = []
+    warnings: list[str] = []
+    blockers: list[str] = []
 
     if not isinstance(plan, Mapping):
         return TaskPlanValidationResult(False, errors=["Task plan must be a mapping/object."])
@@ -225,9 +225,7 @@ def validate_task_plan(plan: Mapping[str, Any]) -> TaskPlanValidationResult:
 
     schema_version = plan.get("schema_version")
     if schema_version != TASK_PLAN_SCHEMA_VERSION:
-        warnings.append(
-            f"task_plan.schema_version is {schema_version!r}; expected {TASK_PLAN_SCHEMA_VERSION!r}."
-        )
+        warnings.append(f"task_plan.schema_version is {schema_version!r}; expected {TASK_PLAN_SCHEMA_VERSION!r}.")
 
     status = str(plan.get("status") or "")
     if status not in TASK_STATUSES:
@@ -289,19 +287,19 @@ def is_valid_stage_status_transition(current: str, next_status: str) -> bool:
     return next_status in STAGE_STATUS_TRANSITIONS.get(str(current), set())
 
 
-def unresolved_conflicts(plan: Mapping[str, Any]) -> List[Dict[str, Any]]:
+def unresolved_conflicts(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
     conflicts = plan.get("conflicts") if isinstance(plan, Mapping) else []
     if not isinstance(conflicts, list):
         return []
     return [dict(item) for item in conflicts if isinstance(item, Mapping) and _is_unresolved_conflict(item)]
 
 
-def _validate_conflicts(value: Any, errors: List[str], warnings: List[str]) -> List[Dict[str, Any]]:
+def _validate_conflicts(value: Any, errors: list[str], warnings: list[str]) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         errors.append("conflicts must be a list.")
         return []
 
-    conflicts: List[Dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for index, item in enumerate(value):
         label = f"conflicts[{index}]"
@@ -315,11 +313,7 @@ def _validate_conflicts(value: Any, errors: List[str], warnings: List[str]) -> L
                 errors.append(f"{label}.conflict_id duplicates {conflict_id!r}.")
             seen_ids.add(conflict_id)
         status = str(item.get("status") or "")
-        if (
-            status
-            and status not in RESOLVED_CONFLICT_STATUSES
-            and status not in UNRESOLVED_CONFLICT_STATUSES
-        ):
+        if status and status not in RESOLVED_CONFLICT_STATUSES and status not in UNRESOLVED_CONFLICT_STATUSES:
             warnings.append(f"{label}.status {status!r} is not a recognized conflict status.")
         decision_options = item.get("decision_options")
         if decision_options is not None:
@@ -328,12 +322,12 @@ def _validate_conflicts(value: Any, errors: List[str], warnings: List[str]) -> L
     return conflicts
 
 
-def _validate_decision_points(value: Any, errors: List[str]) -> List[Dict[str, Any]]:
+def _validate_decision_points(value: Any, errors: list[str]) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         errors.append("decision_points must be a list.")
         return []
 
-    decisions: List[Dict[str, Any]] = []
+    decisions: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for index, item in enumerate(value):
         label = f"decision_points[{index}]"
@@ -354,7 +348,7 @@ def _validate_decision_points(value: Any, errors: List[str]) -> List[Dict[str, A
     return decisions
 
 
-def _validate_decision_options(value: Any, label: str, errors: List[str]) -> None:
+def _validate_decision_options(value: Any, label: str, errors: list[str]) -> None:
     if not isinstance(value, list):
         errors.append(f"{label} must be a list.")
         return
@@ -379,7 +373,7 @@ def _validate_decision_options(value: Any, label: str, errors: List[str]) -> Non
             errors.append(f"{option_label}.consequence must be a non-empty string.")
 
 
-def _validate_workflow(value: Any, errors: List[str]) -> List[Dict[str, Any]]:
+def _validate_workflow(value: Any, errors: list[str]) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         errors.append("workflow must be a list.")
         return []
@@ -387,7 +381,7 @@ def _validate_workflow(value: Any, errors: List[str]) -> List[Dict[str, Any]]:
         errors.append("workflow must include at least one stage.")
         return []
 
-    stages: List[Dict[str, Any]] = []
+    stages: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for index, item in enumerate(value):
         label = f"workflow[{index}]"
@@ -407,17 +401,42 @@ def _validate_workflow(value: Any, errors: List[str]) -> List[Dict[str, Any]]:
         _validate_string_list(item.get("outputs"), f"{label}.outputs", errors)
         _validate_string_list(item.get("acceptance_criteria"), f"{label}.acceptance_criteria", errors)
         _validate_list(item.get("evidence"), f"{label}.evidence", errors)
+        if "scope" in item:
+            _validate_stage_scope(item.get("scope"), f"{label}.scope", errors)
         if status == "blocked" and not item.get("blocked_reason"):
             errors.append(f"{label}.blocked_reason is required when stage status is blocked.")
         stages.append(dict(item))
     return stages
 
 
+def _validate_stage_scope(value: Any, label: str, errors: list[str]) -> None:
+    if not isinstance(value, Mapping):
+        errors.append(f"{label} must be an object when present.")
+        return
+    if "editable_files" in value:
+        _validate_string_list(value.get("editable_files"), f"{label}.editable_files", errors)
+    if "must_review_symbols" in value:
+        _validate_string_list(value.get("must_review_symbols"), f"{label}.must_review_symbols", errors)
+    related = value.get("related_symbols")
+    if related is not None:
+        if not isinstance(related, list):
+            errors.append(f"{label}.related_symbols must be a list.")
+            return
+        for index, item in enumerate(related):
+            item_label = f"{label}.related_symbols[{index}]"
+            if not isinstance(item, Mapping):
+                errors.append(f"{item_label} must be an object.")
+                continue
+            for field_name in ("symbol", "file", "start_line", "end_line"):
+                if field_name not in item:
+                    errors.append(f"{item_label}.{field_name} is required.")
+
+
 def _validate_validation_plan(
     value: Any,
-    errors: List[str],
-    blockers: List[str],
-) -> Optional[Dict[str, Any]]:
+    errors: list[str],
+    blockers: list[str],
+) -> dict[str, Any] | None:
     if not isinstance(value, Mapping):
         errors.append("validation_plan must be an object.")
         return None
@@ -437,7 +456,7 @@ def _validate_required_mapping(
     value: Any,
     required_fields: Sequence[str],
     label: str,
-    errors: List[str],
+    errors: list[str],
 ) -> None:
     if not isinstance(value, Mapping):
         errors.append(f"{label} must be an object.")
@@ -449,7 +468,7 @@ def _require_fields(
     mapping: Mapping[str, Any],
     fields: Iterable[str],
     label: str,
-    errors: List[str],
+    errors: list[str],
 ) -> None:
     for field_name in fields:
         if field_name not in mapping:
@@ -460,7 +479,7 @@ def _validate_non_empty_string(
     mapping: Mapping[str, Any],
     field_name: str,
     label: str,
-    errors: List[str],
+    errors: list[str],
 ) -> None:
     if field_name in mapping and not str(mapping.get(field_name) or "").strip():
         errors.append(f"{label}.{field_name} must be a non-empty string.")
@@ -469,7 +488,7 @@ def _validate_non_empty_string(
 def _validate_string_list(
     value: Any,
     label: str,
-    errors: List[str],
+    errors: list[str],
     *,
     allow_dicts: bool = False,
 ) -> None:
@@ -487,7 +506,7 @@ def _validate_string_list(
             errors.append(f"{label}[{index}] must be a string" + (" or object." if allow_dicts else "."))
 
 
-def _validate_list(value: Any, label: str, errors: List[str]) -> None:
+def _validate_list(value: Any, label: str, errors: list[str]) -> None:
     if not isinstance(value, list):
         errors.append(f"{label} must be a list.")
 

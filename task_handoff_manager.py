@@ -3,9 +3,10 @@ from __future__ import annotations
 import copy
 import datetime as _dt
 import json
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any
 
 from task_plan_schema import (
     is_valid_stage_status_transition,
@@ -20,10 +21,10 @@ class HandoffResult:
     status: str
     message: str = ""
     stage_id: str = ""
-    event: Dict[str, Any] = field(default_factory=dict)
-    task_plan: Dict[str, Any] = field(default_factory=dict)
+    event: dict[str, Any] = field(default_factory=dict)
+    task_plan: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "status": self.status,
@@ -63,9 +64,9 @@ def record_stage_result_file(
     result: str,
     model_alias: str = "",
     notes: str = "",
-    files_changed: Optional[Iterable[str]] = None,
-    artifacts: Optional[Iterable[str]] = None,
-    blocked_reason: Optional[str] = None,
+    files_changed: Iterable[str] | None = None,
+    artifacts: Iterable[str] | None = None,
+    blocked_reason: str | None = None,
     write: bool = True,
 ) -> HandoffResult:
     try:
@@ -141,9 +142,9 @@ def record_stage_result(
     result: str,
     model_alias: str = "",
     notes: str = "",
-    files_changed: Optional[Iterable[str]] = None,
-    artifacts: Optional[Iterable[str]] = None,
-    blocked_reason: Optional[str] = None,
+    files_changed: Iterable[str] | None = None,
+    artifacts: Iterable[str] | None = None,
+    blocked_reason: str | None = None,
 ) -> HandoffResult:
     plan = copy.deepcopy(dict(task_plan))
     base_check = _preflight(plan, stage_id=stage_id, role=role)
@@ -198,7 +199,7 @@ def record_stage_result(
     return HandoffResult(True, new_status, "Stage result recorded.", stage_id=stage_id, event=event, task_plan=plan)
 
 
-def _preflight(plan: Dict[str, Any], *, stage_id: str, role: str) -> Optional[HandoffResult]:
+def _preflight(plan: dict[str, Any], *, stage_id: str, role: str) -> HandoffResult | None:
     validation = validate_task_plan(plan)
     if validation.errors:
         return HandoffResult(
@@ -218,10 +219,14 @@ def _preflight(plan: Dict[str, Any], *, stage_id: str, role: str) -> Optional[Ha
         )
     stage = _find_stage(plan, stage_id)
     if stage is None:
-        return HandoffResult(False, "blocked", message=f"Stage {stage_id!r} was not found.", stage_id=stage_id, task_plan=plan)
+        return HandoffResult(
+            False, "blocked", message=f"Stage {stage_id!r} was not found.", stage_id=stage_id, task_plan=plan
+        )
     owner = str(stage.get("owner_role") or "")
     if not owner:
-        return HandoffResult(False, "blocked", message=f"Stage {stage_id} has no owner_role.", stage_id=stage_id, task_plan=plan)
+        return HandoffResult(
+            False, "blocked", message=f"Stage {stage_id} has no owner_role.", stage_id=stage_id, task_plan=plan
+        )
     if owner != role:
         return HandoffResult(
             False,
@@ -233,7 +238,7 @@ def _preflight(plan: Dict[str, Any], *, stage_id: str, role: str) -> Optional[Ha
     return None
 
 
-def _find_stage(plan: Mapping[str, Any], stage_id: str) -> Optional[Dict[str, Any]]:
+def _find_stage(plan: Mapping[str, Any], stage_id: str) -> dict[str, Any] | None:
     workflow = plan.get("workflow") if isinstance(plan, Mapping) else []
     if not isinstance(workflow, list):
         return None
@@ -243,7 +248,7 @@ def _find_stage(plan: Mapping[str, Any], stage_id: str) -> Optional[Dict[str, An
     return None
 
 
-def _stage_status_from_result(result: str) -> Optional[str]:
+def _stage_status_from_result(result: str) -> str | None:
     clean = str(result or "").strip().lower()
     if clean in {"completed", "complete", "success", "succeeded", "done"}:
         return "completed"
@@ -264,9 +269,9 @@ def _build_event(
     result: str,
     model_alias: str = "",
     notes: str = "",
-    files_changed: Optional[Iterable[str]] = None,
-    artifacts: Optional[Iterable[str]] = None,
-) -> Dict[str, Any]:
+    files_changed: Iterable[str] | None = None,
+    artifacts: Iterable[str] | None = None,
+) -> dict[str, Any]:
     return {
         "timestamp": _utc_now(),
         "role": role,
@@ -280,7 +285,7 @@ def _build_event(
     }
 
 
-def _append_event(plan: Dict[str, Any], stage: Dict[str, Any], event: Mapping[str, Any]) -> None:
+def _append_event(plan: dict[str, Any], stage: dict[str, Any], event: Mapping[str, Any]) -> None:
     stage.setdefault("evidence", [])
     if not isinstance(stage["evidence"], list):
         stage["evidence"] = []
@@ -291,8 +296,8 @@ def _append_event(plan: Dict[str, Any], stage: Dict[str, Any], event: Mapping[st
     plan["execution_log"].append(dict(event))
 
 
-def _clean_list(values: Optional[Iterable[str]]) -> List[str]:
-    clean: List[str] = []
+def _clean_list(values: Iterable[str] | None) -> list[str]:
+    clean: list[str] = []
     for value in values or []:
         text = str(value).strip()
         if text and text not in clean:

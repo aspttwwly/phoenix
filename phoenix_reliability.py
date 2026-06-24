@@ -1,7 +1,8 @@
 import datetime as _dt
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any
 
 
 class ProviderReliabilityStore:
@@ -10,7 +11,7 @@ class ProviderReliabilityStore:
         self.folder = self.root / folder_name
         self.history_path = self.folder / "history.jsonl"
 
-    def record_health(self, cycle_id: str, health_entries: Iterable[Dict[str, Any]]) -> int:
+    def record_health(self, cycle_id: str, health_entries: Iterable[dict[str, Any]]) -> int:
         entries = list(health_entries or [])
         if not entries:
             return 0
@@ -34,10 +35,10 @@ class ProviderReliabilityStore:
                 count += 1
         return count
 
-    def read_history(self, provider_id: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+    def read_history(self, provider_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         if not self.history_path.exists():
             return []
-        records: List[Dict[str, Any]] = []
+        records: list[dict[str, Any]] = []
         with self.history_path.open("r", encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
@@ -52,7 +53,7 @@ class ProviderReliabilityStore:
                 records.append(item)
         return records[-max(1, int(limit)) :]
 
-    def summarize_provider(self, provider_id: str, limit: int = 20) -> Dict[str, Any]:
+    def summarize_provider(self, provider_id: str, limit: int = 20) -> dict[str, Any]:
         records = self.read_history(provider_id, limit=limit)
         total = len(records)
         ok_count = sum(1 for item in records if item.get("ok"))
@@ -77,7 +78,7 @@ class ProviderReliabilityStore:
             "label": label,
         }
 
-    def enrich_config(self, config: Dict[str, Any], limit: int = 20) -> Dict[str, Any]:
+    def enrich_config(self, config: dict[str, Any], limit: int = 20) -> dict[str, Any]:
         copied = json.loads(json.dumps(config))
         providers = copied.setdefault("providers", {})
         for provider_id, provider in providers.items():

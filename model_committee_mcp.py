@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 try:
     from mcp.server.fastmcp import FastMCP
@@ -24,11 +24,11 @@ def _runner(path: str = "") -> CommitteeRunner:
     return CommitteeRunner(load_config(config_path), config_path)
 
 
-def _split_items(value: str) -> List[str]:
+def _split_items(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
-def _summary(config: Dict[str, Any]) -> Dict[str, Any]:
+def _summary(config: dict[str, Any]) -> dict[str, Any]:
     return {
         "providers": list(config.get("providers", {}).keys()),
         "roles": list(config.get("roles", {}).keys()),
@@ -85,7 +85,9 @@ if FastMCP is not None:
 
 def main() -> None:
     if FastMCP is None:
-        raise SystemExit("Missing dependency: install the Python MCP SDK first, for example `python -m pip install mcp`.")
+        raise SystemExit(
+            "Missing dependency: install the Python MCP SDK first, for example `python -m pip install mcp`."
+        )
     mcp.run()
 
 

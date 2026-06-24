@@ -28,3 +28,9 @@ venv/
 node_modules/
 dist/
 build/
+
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/

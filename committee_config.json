@@ -6,7 +6,10 @@
     "max_total_context_chars": 600000,
     "max_context_files": 50,
     "max_image_attachments": 4,
-    "orchestrator_model": "qwen36_local_reasoner",
+    "code_index_enabled": true,
+    "code_index_max_snippets": 12,
+    "code_index_context_radius": 8,
+    "orchestrator_model": "gemma4_latest_reviewer",
     "synthesizer_model": "",
     "language": "Chinese",
     "default_chat_models": [
@@ -21,12 +24,20 @@
       "api_key_env": "",
       "api_key": "",
       "local": true,
-      "timeout_seconds": 240
+      "timeout_seconds": 240,
+      "native_chat": true,
+      "extra_body": {
+        "keep_alive": "30s",
+        "options": {
+          "num_ctx": 12288
+        }
+      }
     },
     "deepseek_main": {
       "type": "openai_compatible",
       "base_url": "https://api.deepseek.com",
       "api_key_env": "DEEPSEEK_API_KEY",
+      "api_key_file": "D:\\AI_APP\\model_committee\\deepseek_api_key.txt",
       "api_key": "",
       "local": false,
       "timeout_seconds": 600
@@ -76,7 +87,27 @@
       ],
       "instructions": "轻量日常评审模型。优先给出清晰、可执行、面向用户体验的反馈。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "context_limit": null,
+      "release_after_call": false,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 8.0,
+        "parameter_size": "8.0B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 0,
+        "model_size_bytes": 9608350718,
+        "recommended_num_ctx": 16384,
+        "release_after_call": false,
+        "patch_lab_suitable": false,
+        "cloud_model": false,
+        "vision_model": false
+      },
+      "extra_body": {
+        "options": {
+          "num_ctx": 16384
+        }
+      }
     },
     "qwen36_local_reasoner": {
       "provider": "ollama_local",
@@ -92,7 +123,27 @@
       ],
       "instructions": "主力规划和架构评审模型。优先拆解问题、识别依赖、给出稳妥推进顺序。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "context_limit": 262144,
+      "release_after_call": true,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 36.0,
+        "parameter_size": "36.0B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 262144,
+        "model_size_bytes": 23938333577,
+        "recommended_num_ctx": 8192,
+        "release_after_call": true,
+        "patch_lab_suitable": false,
+        "cloud_model": false,
+        "vision_model": true
+      },
+      "extra_body": {
+        "options": {
+          "num_ctx": 8192
+        }
+      }
     },
     "qwen3_30b_reasoner": {
       "provider": "ollama_local",
@@ -108,7 +159,27 @@
       ],
       "instructions": "大参数推理模型。适合复杂规划、架构权衡和多步骤分析；速度可能较慢。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "context_limit": 262144,
+      "release_after_call": true,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 30.5,
+        "parameter_size": "30.5B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 262144,
+        "model_size_bytes": 18556699314,
+        "recommended_num_ctx": 12288,
+        "release_after_call": true,
+        "patch_lab_suitable": false,
+        "cloud_model": false,
+        "vision_model": false
+      },
+      "extra_body": {
+        "options": {
+          "num_ctx": 12288
+        }
+      }
     },
     "gemma4_26b_cross_reviewer": {
       "provider": "ollama_local",
@@ -123,7 +194,27 @@
       ],
       "instructions": "较强通用评审模型。适合做第二意见、表达优化和跨领域启发。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "context_limit": null,
+      "release_after_call": true,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 25.8,
+        "parameter_size": "25.8B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 0,
+        "model_size_bytes": 17987581215,
+        "recommended_num_ctx": 12288,
+        "release_after_call": true,
+        "patch_lab_suitable": false,
+        "cloud_model": false,
+        "vision_model": false
+      },
+      "extra_body": {
+        "options": {
+          "num_ctx": 12288
+        }
+      }
     },
     "gemma4_31b_cross_reviewer": {
       "provider": "ollama_local",
@@ -138,7 +229,27 @@
       ],
       "instructions": "大参数通用评审模型。适合高质量综合判断，但可能更慢。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "context_limit": null,
+      "release_after_call": true,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 31.3,
+        "parameter_size": "31.3B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 0,
+        "model_size_bytes": 19868981791,
+        "recommended_num_ctx": 12288,
+        "release_after_call": true,
+        "patch_lab_suitable": false,
+        "cloud_model": false,
+        "vision_model": false
+      },
+      "extra_body": {
+        "options": {
+          "num_ctx": 12288
+        }
+      }
     },
     "qwen35_27b_logic": {
       "provider": "ollama_local",
@@ -153,7 +264,27 @@
       ],
       "instructions": "偏逻辑分析和架构判断。适合审查方案、流程、代码逻辑和约束条件。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "context_limit": 262144,
+      "release_after_call": true,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 27.8,
+        "parameter_size": "27.8B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 262144,
+        "model_size_bytes": 17420432728,
+        "recommended_num_ctx": 12288,
+        "release_after_call": true,
+        "patch_lab_suitable": false,
+        "cloud_model": false,
+        "vision_model": true
+      },
+      "extra_body": {
+        "options": {
+          "num_ctx": 12288
+        }
+      }
     },
     "gpt_oss_20b_code_logic": {
       "provider": "ollama_local",
@@ -169,7 +300,27 @@
       ],
       "instructions": "本地代码逻辑/调试候选模型。适合找 bug、看实现风险、提出补丁思路；不直接修改文件。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "extra_body": {
+        "options": {
+          "num_ctx": 24576
+        }
+      },
+      "context_limit": 131072,
+      "release_after_call": true,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 20.9,
+        "parameter_size": "20.9B",
+        "quantization_level": "MXFP4",
+        "context_length": 131072,
+        "model_size_bytes": 13793441244,
+        "recommended_num_ctx": 24576,
+        "release_after_call": true,
+        "patch_lab_suitable": true,
+        "cloud_model": false,
+        "vision_model": false
+      }
     },
     "qwen3_vl_8b_vision": {
       "provider": "ollama_local",
@@ -184,7 +335,27 @@
       ],
       "instructions": "轻量视觉理解模型。适合截图、界面、图像信息解释；纯文本任务可作为辅助意见。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "context_limit": 262144,
+      "release_after_call": false,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 8.8,
+        "parameter_size": "8.8B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 262144,
+        "model_size_bytes": 6140415879,
+        "recommended_num_ctx": 12288,
+        "release_after_call": false,
+        "patch_lab_suitable": false,
+        "cloud_model": false,
+        "vision_model": true
+      },
+      "extra_body": {
+        "options": {
+          "num_ctx": 12288
+        }
+      }
     },
     "qwen3_vl_30b_vision": {
       "provider": "ollama_local",
@@ -199,7 +370,27 @@
       ],
       "instructions": "大参数视觉理解模型。适合复杂截图、图文混合理解和多模态推理；纯文本任务可能较慢。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "context_limit": 262144,
+      "release_after_call": true,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 31.1,
+        "parameter_size": "31.1B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 262144,
+        "model_size_bytes": 19595410062,
+        "recommended_num_ctx": 8192,
+        "release_after_call": true,
+        "patch_lab_suitable": false,
+        "cloud_model": false,
+        "vision_model": true
+      },
+      "extra_body": {
+        "options": {
+          "num_ctx": 8192
+        }
+      }
     },
     "glm51_cloud_general": {
       "provider": "ollama_local",
@@ -214,7 +405,22 @@
       ],
       "instructions": "云端/代理型模型标签。使用前请确认 Ollama 能正常调用；适合作为外部对照意见。",
       "temperature": 0.2,
-      "max_tokens": 4096
+      "max_tokens": 4096,
+      "context_limit": 202752,
+      "release_after_call": false,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 0.0,
+        "parameter_size": "",
+        "quantization_level": "",
+        "context_length": 202752,
+        "model_size_bytes": 327,
+        "recommended_num_ctx": 32768,
+        "release_after_call": false,
+        "patch_lab_suitable": false,
+        "cloud_model": true,
+        "vision_model": false
+      }
     },
     "deepseek_v4_pro_remote": {
       "provider": "deepseek_main",
@@ -240,6 +446,41 @@
       "reasoning_effort": "high",
       "thinking": {
         "type": "enabled"
+      }
+    },
+    "gemma4_12b_reviewer": {
+      "provider": "ollama_local",
+      "model": "gemma4:12b",
+      "roles": [
+        "model_evaluator"
+      ],
+      "tags": [
+        "vision",
+        "communication",
+        "model_eval"
+      ],
+      "instructions": "轻量视觉理解模型。适合截图、界面、图像信息解释；纯文本任务可作为辅助意见。",
+      "temperature": 0.2,
+      "max_tokens": 4096,
+      "context_limit": 262144,
+      "release_after_call": false,
+      "resource_profile": {
+        "source": "ollama_api_tags",
+        "parameter_size_b": 11.9,
+        "parameter_size": "11.9B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 262144,
+        "model_size_bytes": 7556508396,
+        "recommended_num_ctx": 16384,
+        "release_after_call": false,
+        "patch_lab_suitable": false,
+        "cloud_model": false,
+        "vision_model": true
+      },
+      "extra_body": {
+        "options": {
+          "num_ctx": 16384
+        }
       }
     }
   },

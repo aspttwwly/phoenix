@@ -4,9 +4,10 @@ import ast
 import difflib
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any
 
 try:
     import yaml
@@ -21,7 +22,7 @@ class WholeFileReplaceError(ValueError):
     """Raised when a whole-file replacement payload cannot be materialized."""
 
 
-def _coerce_content(payload: Dict[str, Any]) -> str:
+def _coerce_content(payload: dict[str, Any]) -> str:
     if isinstance(payload.get("content_lines"), list):
         return "\n".join(str(line) for line in payload.get("content_lines") or [])
     if "content" in payload:
@@ -55,7 +56,7 @@ class WholeFileReplaceEdit:
     operation: str = "replace_file"
 
     @classmethod
-    def from_dict(cls, payload: Dict[str, Any]) -> "WholeFileReplaceEdit":
+    def from_dict(cls, payload: dict[str, Any]) -> WholeFileReplaceEdit:
         kind = str(payload.get("kind") or "whole_file_replace").strip() or "whole_file_replace"
         if kind not in {"whole_file_replace", "file_replace"}:
             raise WholeFileReplaceError(f"Unsupported whole file replacement kind: {kind}")
@@ -69,17 +70,19 @@ class WholeFileReplaceEdit:
         if not edit.file:
             raise WholeFileReplaceError("Whole file replacement edit is missing `file`.")
         if edit.expected_sha256 and len(edit.expected_sha256) != 64:
-            raise WholeFileReplaceError(f"Whole file replacement expected_sha256 is not a SHA-256 hex digest: {edit.file}")
+            raise WholeFileReplaceError(
+                f"Whole file replacement expected_sha256 is not a SHA-256 hex digest: {edit.file}"
+            )
         return edit
 
 
 @dataclass
 class WholeFileReplaceResult:
     diff: str
-    touched_files: List[str]
-    edits: List[WholeFileReplaceEdit]
-    package: Dict[str, Any]
-    verification: List[Dict[str, Any]]
+    touched_files: list[str]
+    edits: list[WholeFileReplaceEdit]
+    package: dict[str, Any]
+    verification: list[dict[str, Any]]
 
 
 class WholeFileReplaceMaterializer:
@@ -88,15 +91,15 @@ class WholeFileReplaceMaterializer:
 
     def materialize(
         self,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         *,
-        allowed_paths: Optional[Iterable[str | Path]] = None,
+        allowed_paths: Iterable[str | Path] | None = None,
     ) -> WholeFileReplaceResult:
         edits, package = self.parse(payload)
         allowed = set(self.normalize_allowed_paths(allowed_paths))
-        originals: Dict[str, str] = {}
-        edited: Dict[str, str] = {}
-        touched: List[str] = []
+        originals: dict[str, str] = {}
+        edited: dict[str, str] = {}
+        touched: list[str] = []
         for edit in edits:
             rel = self.relative_path(edit.file)
             if allowed and rel not in allowed:
@@ -131,7 +134,7 @@ class WholeFileReplaceMaterializer:
             verification=verification,
         )
 
-    def parse(self, payload: Dict[str, Any]) -> tuple[List[WholeFileReplaceEdit], Dict[str, Any]]:
+    def parse(self, payload: dict[str, Any]) -> tuple[list[WholeFileReplaceEdit], dict[str, Any]]:
         if not isinstance(payload, dict):
             raise WholeFileReplaceError("Whole file replacement payload must be a JSON object.")
         if str(payload.get("schema") or "") != WHOLE_FILE_REPLACE_SCHEMA:
@@ -155,18 +158,18 @@ class WholeFileReplaceMaterializer:
             raise WholeFileReplaceError(f"Target is outside allowed root: {item}") from exc
         return rel.as_posix()
 
-    def normalize_allowed_paths(self, allowed_paths: Optional[Iterable[str | Path]]) -> List[str]:
+    def normalize_allowed_paths(self, allowed_paths: Iterable[str | Path] | None) -> list[str]:
         if not allowed_paths:
             return []
-        clean: List[str] = []
+        clean: list[str] = []
         for path in allowed_paths:
             rel = self.relative_path(path)
             if rel not in clean:
                 clean.append(rel)
         return clean
 
-    def generate_diff(self, originals: Dict[str, str], edited: Dict[str, str]) -> str:
-        chunks: List[str] = []
+    def generate_diff(self, originals: dict[str, str], edited: dict[str, str]) -> str:
+        chunks: list[str] = []
         for rel in sorted(edited):
             before = originals.get(rel, "")
             after = edited[rel]
@@ -174,7 +177,11 @@ class WholeFileReplaceMaterializer:
                 continue
             fromfile = f"a/{rel}" if before else "/dev/null"
             tofile = f"b/{rel}"
-            diff_lines = list(difflib.unified_diff(self._diff_lines(before), self._diff_lines(after), fromfile=fromfile, tofile=tofile))
+            diff_lines = list(
+                difflib.unified_diff(
+                    self._diff_lines(before), self._diff_lines(after), fromfile=fromfile, tofile=tofile
+                )
+            )
             if diff_lines:
                 chunks.append(f"diff --git a/{rel} b/{rel}\n")
                 if not before:
@@ -184,23 +191,42 @@ class WholeFileReplaceMaterializer:
                     chunks[-1] += "\n"
         return "".join(chunks)
 
-    def _validate_generated_text(self, rel: str, source: str) -> Dict[str, Any]:
+    def _validate_generated_text(self, rel: str, source: str) -> dict[str, Any]:
         suffix = Path(rel).suffix.lower()
         if suffix == ".py":
             try:
                 ast.parse(source, filename=rel)
                 return {"ok": True, "file": rel, "format": "python", "message": "Python syntax check passed."}
             except SyntaxError as exc:
-                return {"ok": False, "file": rel, "format": "python", "message": str(exc), "lineno": exc.lineno, "offset": exc.offset}
+                return {
+                    "ok": False,
+                    "file": rel,
+                    "format": "python",
+                    "message": str(exc),
+                    "lineno": exc.lineno,
+                    "offset": exc.offset,
+                }
         if suffix == ".json":
             try:
                 json.loads(source)
                 return {"ok": True, "file": rel, "format": "json", "message": "JSON parser check passed."}
             except json.JSONDecodeError as exc:
-                return {"ok": False, "file": rel, "format": "json", "message": str(exc), "lineno": exc.lineno, "offset": exc.colno}
+                return {
+                    "ok": False,
+                    "file": rel,
+                    "format": "json",
+                    "message": str(exc),
+                    "lineno": exc.lineno,
+                    "offset": exc.colno,
+                }
         if suffix in {".yaml", ".yml"}:
             if yaml is None:
-                return {"ok": False, "file": rel, "format": "yaml", "message": "YAML validation requires PyYAML to be installed."}
+                return {
+                    "ok": False,
+                    "file": rel,
+                    "format": "yaml",
+                    "message": "YAML validation requires PyYAML to be installed.",
+                }
             try:
                 yaml.safe_load(source)
                 return {"ok": True, "file": rel, "format": "yaml", "message": "YAML parser check passed."}
@@ -217,7 +243,7 @@ class WholeFileReplaceMaterializer:
         except UnicodeDecodeError as exc:
             raise WholeFileReplaceError(f"Whole file replacement target is not UTF-8 text: {path}") from exc
 
-    def _diff_lines(self, text: str) -> List[str]:
+    def _diff_lines(self, text: str) -> list[str]:
         return [line + "\n" for line in text.splitlines()]
 
     def _sha256(self, text: str) -> str:

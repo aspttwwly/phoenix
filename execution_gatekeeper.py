@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any
 
 from task_plan_schema import load_task_plan, unresolved_conflicts, validate_task_plan
 
@@ -16,7 +17,7 @@ class DecisionOption:
     recommended: bool = False
     description: str = ""
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "option": self.option,
             "label": self.label,
@@ -31,10 +32,10 @@ class DecisionPrompt:
     prompt_id: str
     question: str
     summary: str
-    options: List[DecisionOption]
-    details: Dict[str, Any] = field(default_factory=dict)
+    options: list[DecisionOption]
+    details: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "prompt_id": self.prompt_id,
             "question": self.question,
@@ -48,12 +49,12 @@ class DecisionPrompt:
 class ExecutionGateResult:
     ok: bool
     status: str
-    blockers: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
-    decision_prompts: List[DecisionPrompt] = field(default_factory=list)
+    blockers: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    decision_prompts: list[DecisionPrompt] = field(default_factory=list)
     checked_stage_id: str = ""
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "status": self.status,
@@ -68,7 +69,7 @@ def run_execution_gate_file(
     task_plan_path: str | Path,
     *,
     stage_id: str = "",
-    provider_health: Optional[Mapping[str, Any]] = None,
+    provider_health: Mapping[str, Any] | None = None,
     require_clean_repo: bool = True,
     require_tracked_targets: bool = True,
 ) -> ExecutionGateResult:
@@ -89,13 +90,13 @@ def run_execution_gate(
     plan: Mapping[str, Any],
     *,
     stage_id: str = "",
-    provider_health: Optional[Mapping[str, Any]] = None,
+    provider_health: Mapping[str, Any] | None = None,
     require_clean_repo: bool = True,
     require_tracked_targets: bool = True,
 ) -> ExecutionGateResult:
-    blockers: List[str] = []
-    warnings: List[str] = []
-    decision_prompts: List[DecisionPrompt] = []
+    blockers: list[str] = []
+    warnings: list[str] = []
+    decision_prompts: list[DecisionPrompt] = []
 
     validation = validate_task_plan(plan)
     blockers.extend(validation.blockers)
@@ -219,10 +220,10 @@ def _prompt_from_decision_point(decision: Mapping[str, Any]) -> DecisionPrompt:
     )
 
 
-def _options_from_raw(value: Any) -> List[DecisionOption]:
+def _options_from_raw(value: Any) -> list[DecisionOption]:
     if not isinstance(value, list):
         return []
-    options: List[DecisionOption] = []
+    options: list[DecisionOption] = []
     for item in value[:3]:
         if not isinstance(item, Mapping):
             continue
@@ -243,18 +244,16 @@ def _options_from_raw(value: Any) -> List[DecisionOption]:
     return options
 
 
-def _decision_points_requiring_user(plan: Mapping[str, Any]) -> List[Dict[str, Any]]:
+def _decision_points_requiring_user(plan: Mapping[str, Any]) -> list[dict[str, Any]]:
     decisions = plan.get("decision_points") if isinstance(plan, Mapping) else []
     if not isinstance(decisions, list):
         return []
     return [
-        dict(item)
-        for item in decisions
-        if isinstance(item, Mapping) and bool(item.get("requires_user_confirmation"))
+        dict(item) for item in decisions if isinstance(item, Mapping) and bool(item.get("requires_user_confirmation"))
     ]
 
 
-def _find_stage(plan: Mapping[str, Any], stage_id: str) -> Optional[Mapping[str, Any]]:
+def _find_stage(plan: Mapping[str, Any], stage_id: str) -> Mapping[str, Any] | None:
     workflow = plan.get("workflow") if isinstance(plan, Mapping) else []
     if not isinstance(workflow, list) or not stage_id:
         return None
@@ -264,13 +263,13 @@ def _find_stage(plan: Mapping[str, Any], stage_id: str) -> Optional[Mapping[str,
     return None
 
 
-def _repo_root_from_plan(plan: Mapping[str, Any]) -> Optional[Path]:
+def _repo_root_from_plan(plan: Mapping[str, Any]) -> Path | None:
     assets = plan.get("source_assets") if isinstance(plan, Mapping) else {}
     root = assets.get("project_root") if isinstance(assets, Mapping) else ""
     return Path(str(root)).resolve() if root else None
 
 
-def _target_files_from_plan(plan: Mapping[str, Any]) -> List[str]:
+def _target_files_from_plan(plan: Mapping[str, Any]) -> list[str]:
     assets = plan.get("source_assets") if isinstance(plan, Mapping) else {}
     targets = assets.get("target_files") if isinstance(assets, Mapping) else []
     if not isinstance(targets, list):
@@ -278,8 +277,8 @@ def _target_files_from_plan(plan: Mapping[str, Any]) -> List[str]:
     return [str(item) for item in targets if str(item).strip()]
 
 
-def _git_repo_blockers(repo_root: Path, *, require_clean_repo: bool) -> List[str]:
-    blockers: List[str] = []
+def _git_repo_blockers(repo_root: Path, *, require_clean_repo: bool) -> list[str]:
+    blockers: list[str] = []
     if not repo_root.exists():
         return [f"Project root does not exist: {repo_root}"]
     if not _run_git(repo_root, ["rev-parse", "--is-inside-work-tree"]).ok:
@@ -293,8 +292,8 @@ def _git_repo_blockers(repo_root: Path, *, require_clean_repo: bool) -> List[str
     return blockers
 
 
-def _target_tracking_blockers(repo_root: Path, target_files: Iterable[str]) -> List[str]:
-    blockers: List[str] = []
+def _target_tracking_blockers(repo_root: Path, target_files: Iterable[str]) -> list[str]:
+    blockers: list[str] = []
     for rel in target_files:
         result = _run_git(repo_root, ["ls-files", "--error-unmatch", rel])
         if not result.ok:
@@ -302,10 +301,10 @@ def _target_tracking_blockers(repo_root: Path, target_files: Iterable[str]) -> L
     return blockers
 
 
-def _provider_health_blockers(provider_health: Optional[Mapping[str, Any]]) -> List[str]:
+def _provider_health_blockers(provider_health: Mapping[str, Any] | None) -> list[str]:
     if provider_health is None:
         return []
-    blockers: List[str] = []
+    blockers: list[str] = []
     for provider, health in provider_health.items():
         ok = bool(health.get("ok")) if isinstance(health, Mapping) else bool(health)
         required = bool(health.get("required", True)) if isinstance(health, Mapping) else True
@@ -321,7 +320,7 @@ class _GitResult:
     stderr: str = ""
 
 
-def _run_git(repo_root: Path, args: List[str]) -> _GitResult:
+def _run_git(repo_root: Path, args: list[str]) -> _GitResult:
     try:
         result = subprocess.run(
             ["git", *args],
@@ -335,9 +334,9 @@ def _run_git(repo_root: Path, args: List[str]) -> _GitResult:
     return _GitResult(result.returncode == 0, result.stdout, result.stderr)
 
 
-def _unique(items: Iterable[str]) -> List[str]:
+def _unique(items: Iterable[str]) -> list[str]:
     seen: set[str] = set()
-    clean: List[str] = []
+    clean: list[str] = []
     for item in items:
         text = str(item)
         if text and text not in seen:
