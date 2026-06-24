@@ -28,6 +28,7 @@ venv/
 node_modules/
 dist/
 build/
+web/frontend/dist/
 
 # Tool caches
 .mypy_cache/

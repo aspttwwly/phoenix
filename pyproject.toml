@@ -39,11 +39,16 @@ examples = [
 mcp = [
     "mcp>=1.0",
 ]
+web = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "python-multipart>=0.0.9",
+]
 dev = [
     "ruff>=0.4",
     "mypy>=1.10",
 ]
-all = ["phoenix[gui,examples,mcp,dev]"]
+all = ["phoenix[gui,examples,mcp,web,dev]"]
 
 [project.urls]
 Homepage = "https://github.com/aspttwwly/phoenix"
@@ -96,6 +101,21 @@ ignore = [
 "gui/app.py" = [
     "F401",    # imports used by mixins, not by app.py itself
     "E402",    # module level import not at top (dual import pattern)
+]
+"web/" = [
+    "F401",    # dual-import fallback pattern
+    "E402",    # imports may appear after code in try/except blocks
+    "B008",    # Security()/Depends() in default args (standard FastAPI pattern)
+]
+"web/**" = [
+    "F401",
+    "E402",
+    "B008",
+]
+"web/api/**" = [
+    "F401",
+    "E402",
+    "B008",
 ]
 "gui/mixins/" = [
     "F401",    # dual-import fallback pattern

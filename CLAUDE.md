@@ -5,7 +5,8 @@ Phoenix is a local-first, multi-model AI research and engineering platform. It o
 ## Tech Stack
 
 - **Language**: Python 3.10+
-- **GUI**: Tkinter (desktop application)
+- **Desktop GUI**: Tkinter (mixin-based architecture)
+- **Web Platform**: FastAPI + Vue 3 + Vite + Tailwind CSS
 - **AI Providers**: Ollama, DeepSeek, Anthropic, Gemini (via provider abstraction)
 - **Config Format**: JSON
 - **Data Storage**: JSON/JSONL on local filesystem
@@ -36,24 +37,44 @@ ruff format .
 
 # Type check
 mypy .
+
+# --- Web Platform ---
+
+# Install web dependencies
+pip install -e ".[web]"
+cd web/frontend && npm install && npm run build && cd ../..
+
+# Start web server
+python phoenix_server.py
+# Then open http://localhost:8000 (API docs at /docs)
 ```
 
 ## Project Structure
 
 ```
-├── gui/                              # GUI package (Tkinter app)
+├── gui/                              # Desktop GUI package (Tkinter app)
 │   ├── app.py                        # CommitteeApp core class
 │   └── mixins/                       # Panel mixins (one per tab)
-│       ├── shared.py                 # Shared utilities + module-level helpers
-│       ├── home.py                   # Home tab
-│       ├── chat.py                   # Command Chat tab
-│       ├── research.py               # Research tab
-│       ├── patch_lab.py              # Patch Lab tab
-│       ├── autopilot.py              # Autopilot tab
-│       ├── dashboard.py              # Actions + Trace + Log tabs
-│       ├── insights.py               # Optimize/Lab tab
-│       ├── config_panels.py          # Providers + Models + Roles + Settings
-│       └── task_run.py               # Run Task tab
+├── web/                              # Web platform (FastAPI + Vue)
+│   ├── api/                          # FastAPI backend
+│   │   ├── app.py                    # FastAPI app + router registration
+│   │   ├── auth.py                   # API key authentication
+│   │   ├── deps.py                   # Dependency injection
+│   │   ├── models.py                 # Pydantic request/response models
+│   │   └── routers/                  # API route modules
+│   │       ├── runs.py               # /api/runs
+│   │       ├── reports.py            # /api/reports
+│   │       ├── metrics.py            # /api/metrics
+│   │       ├── config.py             # /api/config
+│   │       ├── patch.py              # /api/patch
+│   │       ├── autopilot.py          # /api/autopilot
+│   │       ├── research.py           # /api/research
+│   │       ├── task_plans.py         # /api/task-plans
+│   │       └── ws.py                 # WebSocket /ws
+│   └── frontend/                     # Vue 3 + Vite SPA
+│       ├── src/views/                # 8 page components
+│       ├── src/stores/               # Pinia state management
+│       └── dist/                     # Build output (gitignored)
 ├── providers/                        # Provider abstraction layer
 │   ├── base.py                       # ProviderClient Protocol
 │   ├── openai_compatible.py          # OpenAI/DeepSeek compatible client
@@ -61,11 +82,15 @@ mypy .
 │   ├── anthropic_client.py           # Anthropic Claude Messages API
 │   ├── gemini_client.py              # Google Gemini generateContent API
 │   └── registry.py                   # Provider factory + type registry
-├── model_committee_gui.py            # Entry point shim (imports from gui/)
+├── phoenix_server.py                 # Web server entry point
+├── model_committee_gui.py            # Desktop GUI entry shim
 ├── phoenix_autopilot.py              # Autonomous iteration controller
 ├── model_committee.py                # Core committee runner
 ├── model_committee_patch_engine.py   # Structured patch materializer router
 ├── model_committee_patch.py          # Controlled patch workflow
+├── phoenix_cost.py                   # Token cost calculation
+├── phoenix_report_index.py           # Structured report index
+├── phoenix_metrics.py                # Metrics aggregation
 ├── phoenix_patch_plan.py             # Work order store & queue
 ├── phoenix_research.py               # Research memory
 ├── phoenix_release.py                # Release preflight
@@ -80,7 +105,7 @@ mypy .
 ├── candidate_commit.py               # Automated candidate commit
 ├── release_gate.py                   # DeepSeek release gate runner
 ├── model_committee_mcp.py            # MCP server (optional)
-├── tests/                            # Unit tests (21 test files, 224 tests)
+├── tests/                            # Unit tests (24 test files, 267 tests)
 ├── docs/                             # Documentation, reviews, releases
 ├── example/                          # Trading strategy examples (separate)
 ├── pyproject.toml                    # Project config, dependencies, lint
