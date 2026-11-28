@@ -382,7 +382,7 @@ class StudioServiceTests(unittest.TestCase):
             r_boot = client.get("/api/collaboration/studio/bootstrap")
             self.assertEqual(r_boot.status_code, 200, r_boot.text)
             body = r_boot.json()
-            self.assertEqual(len(body["templates"]), 4)
+            self.assertGreaterEqual(len(body["templates"]), 5)
             self.assertGreaterEqual(len(body["quests"]), 1)
 
             # POST without CSRF must be rejected (403/422)
@@ -827,6 +827,36 @@ class StudioServiceTests(unittest.TestCase):
         self.assertTrue(res["checks"][0]["passed"])
         self.assertTrue(res["checks"][2]["passed"])
         self.assertIn(res["verdict"], {"GO", "RE_ESTIMATE", "NO_EFFECT"})
+
+    def test_walk_forward_verifier_enforces_monthly_t1_causality_and_wfo_tiers(self):
+        contract = {
+            "verifier_config": {"dataset_path": "nonexistent_triggers_synthetic.json"},
+            "gates": {"min_closed_trades": 1, "max_drawdown": 0.5, "min_positive_years": 0, "max_top1_profit_share": 1.0},
+        }
+        wfo0 = run_verifier(
+            "walk_forward_v1",
+            {"pool_mode": "static_all", "opt_mode": "static", "pool_size": 6, "idle_etf_511260": False},
+            contract,
+        )
+        self.assertEqual(wfo0["verifier_id"], "walk_forward_v1")
+        self.assertTrue(wfo0["checks"][0]["passed"])  # T-1 monthly pool + signal truncation witness
+
+        wfo3 = run_verifier(
+            "walk_forward_v1",
+            {
+                "pool_mode": "monthly_balanced",
+                "opt_mode": "per_stock_shrunk",
+                "shrinkage": 0.45,
+                "pool_size": 6,
+                "train_window_candidates": [90, 120],
+                "idle_etf_511260": True,
+            },
+            contract,
+        )
+        self.assertTrue(wfo3["checks"][0]["passed"])
+        self.assertIn("excess_vs_511260", wfo3["metrics"])
+        self.assertIn("yearly_returns", wfo3["metrics"])
+        self.assertIn(wfo3["verdict"], {"GO", "RE_ESTIMATE", "NO_EFFECT"})
 
     def test_lineage_graph_builds_multilayer_dag_and_http_endpoint(self):
         import os

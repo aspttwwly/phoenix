@@ -1762,6 +1762,12 @@ VERIFIER_CATALOG: tuple[dict[str, str], ...] = (
         "description": "针对独立大股池的严格 T-1 因果右侧趋势引擎：支持 N 日新高突破与风险调整动量轮动、波动率反比定仓、移动止盈与市场广度撤退护栏，执行因果截断、1.5x 成本、多子窗与远期窗复核。",
     },
     {
+        "verifier_id": "walk_forward_v1",
+        "label": "月度滚动前向寻优验证器（Walk-Forward 72月 + 511260休眠）",
+        "domain": "strategy",
+        "description": "1:1 对齐月度实操：每月末严格 T-1 滚动重选板块均衡股池、在滑动时间窗内按密集区多目标评分寻优全局或逐股参数与系数，并在下月纯样本外盲跑，支持 WFO-0..WFO-4 自由度对照与真实 511260.SH 国债休眠。",
+    },
+    {
         "verifier_id": "network_topology_v1",
         "label": "网络拓扑连通、N-1 容错与延迟成本验证器",
         "domain": "network",
@@ -2467,6 +2473,10 @@ def run_verifier(
         return verify_osc_e2a2b1c(candidate_spec, contract)
     if verifier_id == "right_trend_v1":
         return verify_right_trend(candidate_spec, contract)
+    if verifier_id == "walk_forward_v1":
+        from .walk_forward_verifier import verify_walk_forward
+
+        return verify_walk_forward(candidate_spec, contract)
     if verifier_id == "network_topology_v1":
         return verify_network_topology(candidate_spec, contract)
     if verifier_id == "math_counterexample_v1":

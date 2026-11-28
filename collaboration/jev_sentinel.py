@@ -52,6 +52,12 @@ PLATFORM_DEFAULTS_BY_VERIFIER: dict[str, list[str]] = {
         "pool_ma_entry_win / pool_ma_exit_win (causal equal-weight pool index MA regime), max_ext_from_fast_ma (anti-chase ceiling above fast MA), "
         "time_stop_days (failed-breakout time exit), and dd_throttle_pct (halve new slot size when portfolio drawdown exceeds threshold).",
     ],
+    "walk_forward_v1": [
+        "Strictly T-1 causal monthly rolling Walk-Forward Optimization across 72 consecutive OOS months (2020-09..2026-08) on a 120-stock universe (0 overlap with sealed Pool 3).",
+        "At each month-end close, using ONLY trailing bars <= month-end: selects monthly pool (static_all / monthly_balanced / monthly_top) and optimizes cycle_window / entry_threshold / trail_stop_pct via Weighted Multi-Objective Dense-Region scoring.",
+        "opt_mode controls degrees of freedom: static (WFO-0/1), pool_level (WFO-2), per_stock_shrunk with Empirical Bayes shrinkage toward pool consensus (WFO-3), or per_stock_free (WFO-4).",
+        "Composite index blends normalized momentum (w_mom), MA trend (w_ma), VWAP deviation (w_vwap) and quietness (w_quiet). Optional idle_etf_511260 parks confirmed flat-cash days in real 511260.SH with 1.5x ETF cost and checks excess alpha vs passive 511260.SH.",
+    ],
 }
 PLATFORM_DEFAULTS = PLATFORM_DEFAULTS_BY_VERIFIER["osc_e2a2b1c_lab"]
 

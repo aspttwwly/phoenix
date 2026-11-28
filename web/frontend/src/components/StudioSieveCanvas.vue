@@ -721,6 +721,10 @@ const compactMetricHint = (cand) => {
   }
   const inc = ev.increment || {}
   const m = ev.metrics || {}
+  if (ev.verifier_id === 'walk_forward_v1') {
+    const ddPct = `${((m.max_drawdown || 0) * 100).toFixed(1)}%`
+    return `72月 ${fmtShortMoney(m.stress_1_5x_net_pnl)} · DD ${ddPct} · ${m.positive_years || 0}/${m.total_years || 0}正年`
+  }
   if (typeof inc.net_pnl === 'number') {
     const sign = inc.net_pnl >= 0 ? '+' : ''
     return `Δ净利 ${sign}${inc.net_pnl} · 胜率 ${Math.round((m.win_rate || 0) * 100)}%`
@@ -793,7 +797,14 @@ const tracks = computed(() => {
       advancementTier = 'active_go'
       advancementBadge = ' ✦主力'
     } else if (cand.verdict === 'RE_ESTIMATE') {
-      if (hoOk && Number(ho.stress_1_5x_net_pnl || 0) > 0 && main15 > 0 && (Number(ho.net_pnl_ex_top1 || 0) > 0 || Number(ho.max_drawdown || 1) <= 0.12)) {
+      const vid = cand.evaluation?.verifier_id || ''
+      const m = cand.evaluation?.metrics || {}
+      if (vid === 'walk_forward_v1') {
+        if (main15 > 0 && Number(m.max_drawdown || 1) <= 0.22 && (Number(m.excess_vs_511260 || 0) > 0 || Number(m.positive_years || 0) >= 4)) {
+          advancementTier = 'priority_refine'
+          advancementBadge = ' ✦值得攻关'
+        }
+      } else if (hoOk && Number(ho.stress_1_5x_net_pnl || 0) > 0 && main15 > 0 && (Number(ho.net_pnl_ex_top1 || 0) > 0 || Number(ho.max_drawdown || 1) <= 0.12)) {
         advancementTier = 'priority_refine'
         advancementBadge = ' ✦值得攻关'
       } else if (!hoOk && oosChecked && oosPassed && cand.robustness_audit?.label === 'ROBUST') {

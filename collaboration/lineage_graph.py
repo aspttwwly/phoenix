@@ -121,6 +121,15 @@ def _classify_advancement(cand: dict[str, Any], quest: dict[str, Any], quad_id: 
             return "priority_refine", f"止血突破 · 盲测6年 {ho_net:+.0f} / DD {ho_dd * 100:.1f}%"
         return None, ""
 
+    if vid == "walk_forward_v1":
+        net15 = float(m.get("stress_1_5x_net_pnl") or 0.0)
+        dd_w = float(m.get("max_drawdown") or 1.0)
+        ex_bond = float(m.get("excess_vs_511260") or 0.0)
+        pos_y = int(m.get("positive_years") or 0)
+        if net15 > 0.0 and dd_w <= 0.22 and (ex_bond > 0.0 or pos_y >= 4):
+            return "priority_refine", f"WFO 推进 · 72月 {net15:+.0f} / DD {dd_w * 100:.1f}% / 正年 {pos_y}"
+        return None, ""
+
     if vid in {"osc_e2a2b1c_lab", "right_trend_v1"}:
         if quad_id == "Q1" and oos.get("status") == "ok" and oos.get("passed") and rob == "ROBUST":
             return "priority_refine", f"Q1 稳健候选 · 窗外 {float(oos.get('stress_1_5x_net_pnl') or 0):+.0f}"
@@ -148,18 +157,18 @@ def _compute_plan_b_candidate(cand: dict[str, Any], quest: dict[str, Any]) -> tu
     ho = ev.get("holdout_validation") or {}
     rob_label = (cand.get("robustness_audit") or {}).get("label")
 
-    if vid in {"osc_e2a2b1c_lab", "right_trend_v1"}:
+    if vid in {"osc_e2a2b1c_lab", "right_trend_v1", "walk_forward_v1"}:
         raw_gain = m.get("stress_1_5x_net_pnl")
         if raw_gain is None:
             raw_gain = m.get("net_pnl")
         if raw_gain is None:
             raw_gain = inc.get("net_pnl", 0.0)
         gain_val = float(raw_gain or 0.0)
-        is_large_pool = vid == "right_trend_v1" or "60" in str(quest.get("title") or "") or bool(ho)
-        gain_scale = 55000.0 if vid == "right_trend_v1" else (25000.0 if is_large_pool else 12000.0)
+        is_large_pool = vid in {"right_trend_v1", "walk_forward_v1"} or "60" in str(quest.get("title") or "") or bool(ho)
+        gain_scale = 55000.0 if vid in {"right_trend_v1", "walk_forward_v1"} else (25000.0 if is_large_pool else 12000.0)
         q_z = math.tanh(gain_val / gain_scale) * 0.90
 
-        max_dd_lim = float(gates_cfg.get("max_drawdown") or (0.20 if vid == "right_trend_v1" else 0.12))
+        max_dd_lim = float(gates_cfg.get("max_drawdown") or (0.18 if vid == "walk_forward_v1" else (0.20 if vid == "right_trend_v1" else 0.12)))
         dd_candidates = [float(m.get("max_drawdown") or 0.0)]
         if oos.get("status") == "ok" and oos.get("max_drawdown") is not None:
             dd_candidates.append(float(oos["max_drawdown"]))
