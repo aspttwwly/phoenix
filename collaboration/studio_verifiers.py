@@ -175,11 +175,22 @@ def _synthetic_osc_dataset() -> dict[str, Any]:
     }
 
 
+_OSC_DATASET_CACHE: dict[tuple[str, float, int], dict[str, Any]] = {}
+
+
 def _load_osc_dataset(dataset_path: str | Path | None) -> tuple[dict[str, Any], str]:
     target = Path(dataset_path) if dataset_path else INVERSE_DEFAULT_OSC_DATA
     if target.is_file():
+        st = target.stat()
+        key = (str(target.resolve()), float(st.st_mtime), int(st.st_size))
+        cached = _OSC_DATASET_CACHE.get(key)
+        if cached is not None:
+            return cached, str(target)
         raw = json.loads(target.read_text(encoding="utf-8-sig"))
         if isinstance(raw, dict) and isinstance(raw.get("symbols"), dict) and raw.get("calendar"):
+            if len(_OSC_DATASET_CACHE) >= 8:
+                _OSC_DATASET_CACHE.clear()
+            _OSC_DATASET_CACHE[key] = raw
             return raw, str(target)
     return _synthetic_osc_dataset(), "synthetic_osc_fixture"
 
@@ -287,6 +298,22 @@ def _compute_osc_signals(bars: list[dict[str, Any]], base_params: dict[str, Any]
     rank_w_quiet = float(spec.get("rank_w_quiet", 0.3))
     rank_w_repair = float(spec.get("rank_w_repair", 0.2))
 
+    # P1-5: Strictly causal rolling oscillation screener parameters (all default None -> 0 overhead for legacy specs)
+    screen_win = max(20, min(180, int(spec.get("screen_window") or 60)))
+    er_max = spec.get("er_max")
+    vr_max = spec.get("vr_max")
+    hurst_max = spec.get("hurst_max")
+    cross_rate_min = spec.get("cross_rate_min")
+    drift_abs_max = spec.get("drift_abs_max")
+    ma_long_win = int(spec.get("ma_long_floor_win") or 0)
+    ma_long_slope_min = spec.get("ma_long_slope_min")
+    price_above_ma_long_min = spec.get("price_above_ma_long_min")
+    need_screen_metrics = any(
+        x is not None
+        for x in (er_max, vr_max, hurst_max, cross_rate_min, drift_abs_max, spec.get("screen_top_k"))
+    ) or rank_mode == "osc_screen_composite"
+    need_hurst = hurst_max is not None
+
     # Compute factor-adjusted VWAP center & MAD scale strictly causally up to index t
     centers: list[float | None] = [None] * n_len
     sum_adj_amt = 0.0
@@ -302,11 +329,81 @@ def _compute_osc_signals(bars: list[dict[str, Any]], base_params: dict[str, Any]
 
     scales = _rolling_mad(adj_closes, m)
     ma_trend = _rolling_mean(adj_closes, ma_trend_win) if ma_trend_win > 0 else [None] * n_len
+    ma_long = _rolling_mean(adj_closes, ma_long_win) if ma_long_win > 0 else [None] * n_len
     ma20 = _rolling_mean(adj_closes, 20)
     vol_ma10 = _rolling_mean(vols, 10)
     rets = [0.0] + [(adj_closes[i] / adj_closes[i - 1] - 1.0) if adj_closes[i - 1] > 0 else 0.0 for i in range(1, n_len)]
     std_short = _rolling_std(rets, 10)
     std_long = _rolling_std(rets, 40)
+
+    # Strictly causal rolling oscillation regime metrics (Kaufman ER, Lo-MacKinlay VR(5), Hurst, MA20 crossing rate)
+    er_arr: list[float | None] = [None] * n_len
+    vr5_arr: list[float | None] = [None] * n_len
+    hurst_arr: list[float | None] = [None] * n_len
+    cross_rate_arr: list[float | None] = [None] * n_len
+    drift_abs_arr: list[float | None] = [None] * n_len
+    osc_score_arr: list[float | None] = [None] * n_len
+    if need_screen_metrics:
+        abs_step = [0.0] + [abs(adj_closes[i] - adj_closes[i - 1]) for i in range(1, n_len)]
+        prefix_abs = [0.0] * (n_len + 1)
+        for i in range(n_len):
+            prefix_abs[i + 1] = prefix_abs[i] + abs_step[i]
+        log_p = [math.log(p) if p > 1e-12 else 0.0 for p in adj_closes]
+        log_r1 = [0.0] + [log_p[i] - log_p[i - 1] for i in range(1, n_len)]
+        # MA20 sign flips prefix sum
+        cross_flag = [0] * n_len
+        for i in range(21, n_len):
+            if ma20[i] is not None and ma20[i - 1] is not None:
+                s0 = adj_closes[i - 1] - ma20[i - 1]
+                s1 = adj_closes[i] - ma20[i]
+                if (s0 <= 0.0 < s1) or (s0 >= 0.0 > s1):
+                    cross_flag[i] = 1
+        prefix_cross = [0] * (n_len + 1)
+        for i in range(n_len):
+            prefix_cross[i + 1] = prefix_cross[i] + cross_flag[i]
+
+        def _seg_var(arr: list[float]) -> float:
+            cnt = len(arr)
+            if cnt < 4:
+                return 0.0
+            mu = sum(arr) / cnt
+            return sum((x - mu) ** 2 for x in arr) / (cnt - 1)
+
+        log_q = [math.log(1.0), math.log(2.0), math.log(4.0), math.log(8.0)]
+        lq_mean = sum(log_q) / 4.0
+        lq_den = sum((x - lq_mean) ** 2 for x in log_q)
+
+        for i in range(screen_win, n_len):
+            path_len = prefix_abs[i + 1] - prefix_abs[i - screen_win + 1]
+            net_move = abs(adj_closes[i] - adj_closes[i - screen_win])
+            er_val = (net_move / path_len) if path_len > 1e-12 else 1.0
+            er_arr[i] = er_val
+            drift_abs_arr[i] = abs(adj_closes[i] / adj_closes[i - screen_win] - 1.0) if adj_closes[i - screen_win] > 1e-12 else 1.0
+            cr_val = (prefix_cross[i + 1] - prefix_cross[i - screen_win + 1]) / max(1, screen_win - 1)
+            cross_rate_arr[i] = cr_val
+
+            r1_seg = log_r1[i - screen_win + 1 : i + 1]
+            v1 = _seg_var(r1_seg)
+            if v1 > 1e-12 and i >= screen_win + 4:
+                r5_seg = [log_p[k] - log_p[k - 5] for k in range(i - screen_win + 5, i + 1)]
+                v5 = _seg_var(r5_seg)
+                vr5_val = v5 / (5.0 * v1)
+            else:
+                vr5_val = 1.0
+            vr5_arr[i] = vr5_val
+
+            if need_hurst and v1 > 1e-12 and i >= screen_win + 8:
+                vq = [v1]
+                for q in (2, 4, 8):
+                    rq_seg = [log_p[k] - log_p[k - q] for k in range(i - screen_win + q, i + 1)]
+                    vq.append(max(1e-12, _seg_var(rq_seg)))
+                lv = [math.log(x) for x in vq]
+                lv_mean = sum(lv) / 4.0
+                slope = sum((x - lq_mean) * (y - lv_mean) for x, y in zip(log_q, lv)) / lq_den
+                hurst_arr[i] = max(0.05, min(0.95, slope * 0.5))
+
+            # Composite causal oscillation score (higher = stronger mean-reverting range behavior)
+            osc_score_arr[i] = (1.0 - er_val) * 1.2 + max(-1.0, min(1.0, 1.0 - vr5_val)) * 0.8 + min(1.0, cr_val * 4.0) * 0.6
 
     devs: list[float | None] = [None] * n_len
     neg_vrs: list[float | None] = [None] * n_len
@@ -332,8 +429,8 @@ def _compute_osc_signals(bars: list[dict[str, Any]], base_params: dict[str, Any]
         if i >= 5 and adj_closes[i - 5] > 0:
             mom5s[i] = adj_closes[i] / adj_closes[i - 5] - 1.0
 
-    # Causal CORR overlay z-scores (only computed when rank_mode == corr_composite)
-    if rank_mode == "corr_composite":
+    # Causal CORR overlay z-scores (computed when rank_mode uses CORR composite)
+    if rank_mode in {"corr_composite", "osc_screen_composite"}:
         z_dev = _rolling_zscore(devs, 126)
         z_quiet = _rolling_zscore(neg_vrs, 126)
         z_mom = _rolling_zscore(mom5s, 126)
@@ -401,10 +498,44 @@ def _compute_osc_signals(bars: list[dict[str, Any]], base_params: dict[str, Any]
         if min_drawdown_from_ma is not None and ma_trend[i] is not None and ma_trend[i] > 0:
             if (ma_trend[i] - adj_closes[i]) / ma_trend[i] < float(min_drawdown_from_ma):
                 continue
+        # P1-5: Strictly causal oscillation regime gates (computed strictly on <= i)
+        if er_max is not None:
+            if er_arr[i] is None or er_arr[i] > float(er_max):
+                continue
+        if vr_max is not None:
+            if vr5_arr[i] is None or vr5_arr[i] > float(vr_max):
+                continue
+        if hurst_max is not None:
+            if hurst_arr[i] is None or hurst_arr[i] > float(hurst_max):
+                continue
+        if cross_rate_min is not None:
+            if cross_rate_arr[i] is None or cross_rate_arr[i] < float(cross_rate_min):
+                continue
+        if drift_abs_max is not None:
+            if drift_abs_arr[i] is None or drift_abs_arr[i] > float(drift_abs_max):
+                continue
+        if ma_long_win > 0:
+            if ma_long[i] is None or ma_long[i] <= 1e-9:
+                continue
+            if ma_long_slope_min is not None:
+                if i < ma_long_win + 10 or ma_long[i - 10] is None or ma_long[i - 10] <= 1e-9:
+                    continue
+                if (ma_long[i] / ma_long[i - 10] - 1.0) < float(ma_long_slope_min):
+                    continue
+            if price_above_ma_long_min is not None:
+                if (adj_closes[i] / ma_long[i] - 1.0) < float(price_above_ma_long_min):
+                    continue
         entries[i] = True
 
         # Ranking score (higher = higher priority for free portfolio slots)
-        if rank_mode == "corr_composite" and z_dev[i] is not None and z_quiet[i] is not None and z_mom[i] is not None:
+        if rank_mode == "osc_screen_composite" and osc_score_arr[i] is not None:
+            base_s = (
+                -(rank_w_dev * z_dev[i] + rank_w_quiet * z_quiet[i] + rank_w_repair * z_mom[i])
+                if (z_dev[i] is not None and z_quiet[i] is not None and z_mom[i] is not None)
+                else -dev
+            )
+            scores[i] = base_s + 0.65 * osc_score_arr[i]
+        elif rank_mode == "corr_composite" and z_dev[i] is not None and z_quiet[i] is not None and z_mom[i] is not None:
             # Mirrors osc_overlay_native CORR composite S (lower S = preferred -> negate for higher-is-better)
             corr_s = rank_w_dev * z_dev[i] + rank_w_quiet * z_quiet[i] + rank_w_repair * z_mom[i]
             scores[i] = -corr_s
@@ -430,6 +561,7 @@ def _compute_osc_signals(bars: list[dict[str, Any]], base_params: dict[str, Any]
         "down_limit": down_limits,
         "entry": entries,
         "score": scores,
+        "osc_score": osc_score_arr,
         "a": tp1_a,
         "b": tp2_b,
         "stop": stop_mult,
@@ -537,6 +669,7 @@ def _simulate_osc_portfolio(
     slippage = float(dataset.get("slippage") or 0.001) * cost_multiplier
     cooldown_days = max(0, min(60, int(spec.get("cooldown_days", 0) or 0)))
     market_breadth_min = spec.get("market_breadth_min")
+    screen_top_k = int(spec["screen_top_k"]) if spec.get("screen_top_k") is not None else None
 
     sig_by_sym: dict[str, dict[str, Any]] = {}
     idx_by_sym: dict[str, dict[str, int]] = {}
@@ -694,10 +827,25 @@ def _simulate_osc_portfolio(
             breadth = (above_syms / active_syms) if active_syms else 0.0
             breadth_ok = breadth >= float(market_breadth_min)
 
+        # Optional strictly causal cross-sectional dynamic oscillation top-K pool screen (T-1)
+        allowed_syms: set[str] | None = None
+        if screen_top_k is not None and screen_top_k > 0:
+            ranked_osc: list[tuple[float, str]] = []
+            for sym, sig in sig_by_sym.items():
+                i = idx_by_sym[sym].get(day)
+                if i is not None:
+                    osc_v = sig["osc_score"][i]
+                    if osc_v is not None:
+                        ranked_osc.append((osc_v, sym))
+            ranked_osc.sort(key=lambda item: (-item[0], item[1]))
+            allowed_syms = {sym for _, sym in ranked_osc[:screen_top_k]}
+
         cands = []
         if breadth_ok:
             for sym, sig in sig_by_sym.items():
                 if sym in holdings:
+                    continue
+                if allowed_syms is not None and sym not in allowed_syms:
                     continue
                 if cooldown_until_idx.get(sym, -1) > day_idx:
                     continue
@@ -1037,12 +1185,67 @@ def verify_osc_e2a2b1c(candidate_spec: dict[str, Any], contract: dict[str, Any])
             }
         )
 
+    # Optional Three-Pool Protocol Holdout Validation (for multi-pool quests such as B2 causal screener)
+    holdout_cfg = verifier_cfg.get("holdout_validation") or {}
+    holdout_block: dict[str, Any] | None = None
+    if is_full_research and holdout_cfg.get("dataset_path"):
+        ho_ds, ho_src = _load_osc_dataset(holdout_cfg.get("dataset_path"))
+        if ho_ds.get("_source") != "synthetic_fixture":
+            ho_s = str(holdout_cfg.get("eval_start") or "2020-09-01")
+            ho_e = str(holdout_cfg.get("eval_end") or "2026-08-31")
+            ho_base = _simulate_osc_portfolio(ho_ds, baseline_spec, cost_multiplier=1.5, eval_start=ho_s, eval_end=ho_e)
+            ho_full = _simulate_osc_portfolio(ho_ds, cand_spec, cost_multiplier=1.5, eval_start=ho_s, eval_end=ho_e)
+            ho_oos = _simulate_osc_portfolio(ho_ds, cand_spec, cost_multiplier=1.5, eval_start="2020-09-01", eval_end="2024-07-31")
+            ho_main = _simulate_osc_portfolio(ho_ds, cand_spec, cost_multiplier=1.5, eval_start="2024-08-01", eval_end="2026-08-31")
+            ho_max_dd = float(holdout_cfg.get("max_drawdown", max_dd_limit))
+            ho_min_trades = int(holdout_cfg.get("min_closed_trades", min_trades))
+            ho_passed = (
+                (ho_full["net_pnl"] or 0.0) > 0.0
+                and (ho_full["closed_trades"] or 0) >= ho_min_trades
+                and (ho_full["max_drawdown"] or 0.0) <= ho_max_dd
+                and (ho_full["net_pnl_ex_top1"] or 0.0) > 0.0
+                and (ho_main["net_pnl"] or 0.0) > 0.0
+                and (ho_oos["net_pnl"] or 0.0) > 0.0
+            )
+            holdout_block = {
+                "status": "ok",
+                "pool_role": "validation_holdout",
+                "label": str(holdout_cfg.get("label") or "独立验证池盲测（三池协议 · 0重叠60股）"),
+                "data_source": ho_src,
+                "window": f"{ho_full['eval_start']}..{ho_full['eval_end']}",
+                "passed": bool(ho_passed),
+                "stress_1_5x_net_pnl": ho_full["net_pnl"],
+                "max_drawdown": ho_full["max_drawdown"],
+                "closed_trades": ho_full["closed_trades"],
+                "win_rate": ho_full["win_rate"],
+                "realized_payoff": ho_full["realized_payoff"],
+                "closed_expectancy": ho_full["closed_expectancy"],
+                "top1_profit_share": ho_full["top1_profit_share"],
+                "net_pnl_ex_top1": ho_full["net_pnl_ex_top1"],
+                "baseline_1_5x_net_pnl": ho_base["net_pnl"],
+                "oos_20_24_1_5x": ho_oos["net_pnl"],
+                "oos_20_24_dd": ho_oos["max_drawdown"],
+                "main_24_26_1_5x": ho_main["net_pnl"],
+                "main_24_26_dd": ho_main["max_drawdown"],
+            }
+            gates.append(
+                {
+                    "name": "独立验证池盲测 (三池协议 · 0重叠60股)",
+                    "passed": bool(ho_passed),
+                    "actual": (
+                        f"6年1.5x {ho_full['net_pnl']:+.0f} · DD {ho_full['max_drawdown']*100:.1f}% · "
+                        f"20-24 {ho_oos['net_pnl']:+.0f} · 24-26 {ho_main['net_pnl']:+.0f} · 剔Top1 {ho_full['net_pnl_ex_top1']:+.0f}"
+                    ),
+                    "threshold": f"6年>0, 20-24>0, 24-26>0, 笔数>={ho_min_trades}, DD<={ho_max_dd*100:.0f}%, 剔Top1>0",
+                }
+            )
+
     gates_passed = all(g["passed"] for g in gates) and stress_ok
     if not witness_ok:
         verdict = "FAIL_CLOSED"
     elif gates_passed:
         verdict = "GO"
-    elif (net_delta or 0.0) > 0 or (exp_delta or 0.0) > 0:
+    elif (net_delta or 0.0) > 0 or (exp_delta or 0.0) > 0 or (holdout_block and (holdout_block["stress_1_5x_net_pnl"] or 0.0) > 0.0):
         verdict = "RE_ESTIMATE"
     else:
         verdict = "NO_EFFECT"
@@ -1060,6 +1263,8 @@ def verify_osc_e2a2b1c(candidate_spec: dict[str, Any], contract: dict[str, Any])
     )
     if oos_block and oos_block.get("status") == "ok":
         score = round(score + max(-20.0, min(20.0, (oos_block["stress_1_5x_net_pnl"] or 0.0) / 1000.0)), 3)
+    if holdout_block and holdout_block.get("status") == "ok":
+        score = round(score + max(-25.0, min(25.0, (holdout_block["stress_1_5x_net_pnl"] or 0.0) / 1500.0)), 3)
     failure_reasons = [c["detail"] for c in checks if not c["passed"]] + [
         f"{g['name']}未达标（实测 {g['actual']}，要求 {g['threshold']}）" for g in gates if not g["passed"]
     ]
@@ -1082,10 +1287,15 @@ def verify_osc_e2a2b1c(candidate_spec: dict[str, Any], contract: dict[str, Any])
     oos_note = (
         f"拟合窗外复核{'通过' if oos_block['passed'] else '未通过'}。" if oos_ok else ""
     )
+    ho_note = (
+        f" 独立验证池6年 {holdout_block['stress_1_5x_net_pnl']:+.0f}（{'通过' if holdout_block['passed'] else '未达标'}）。"
+        if (holdout_block and holdout_block.get("status") == "ok")
+        else ""
+    )
     return {
         "schema": SCHEMA,
         "verifier_id": "osc_e2a2b1c_lab",
-        "yardstick_version": ("v3_fit_aware" if oos_ok else "v2_multi_regime_25m") if is_full_research else "v1_compact",
+        "yardstick_version": ("v4_three_pool" if holdout_block else ("v3_fit_aware" if oos_ok else "v2_multi_regime_25m")) if is_full_research else "v1_compact",
         "data_source": source_label,
         "eval_window": f"{cand_res['eval_start']}..{cand_res['eval_end']} ({cand_res['eval_days']} 交易日)",
         "passed": verdict == "GO",
@@ -1096,9 +1306,10 @@ def verify_osc_e2a2b1c(candidate_spec: dict[str, Any], contract: dict[str, Any])
             f"判定 {verdict}：胜率 {cand_res['win_rate'] * 100:.1f}%、盈亏比 {cand_res['realized_payoff']:.2f}、"
             f"期望 {cand_res['closed_expectancy']}、Δ净利 {net_delta:+.2f}、"
             f"子窗盈利 {pos_subs}/{sub_count}（胜基线 {beat_subs}/{sub_count}）、"
-            f"Top1集中度 {cand_res['top1_profit_share'] * 100:.1f}%。{oos_note}"
+            f"Top1集中度 {cand_res['top1_profit_share'] * 100:.1f}%。{oos_note}{ho_note}"
         ),
         "oos_validation": oos_block,
+        "holdout_validation": holdout_block,
         "checks": checks,
         "gates": gates,
         "metrics": cand_metrics,

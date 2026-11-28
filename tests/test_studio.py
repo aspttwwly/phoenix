@@ -758,6 +758,45 @@ class StudioServiceTests(unittest.TestCase):
             any(n["id"] == "peval_test_holdout" and n["metrics"]["sample_tag"] == "HOLDOUT" for n in syn_nodes)
         )
         self.assertTrue(any(e["source"] == cid and e["target"] == "peval_test_holdout" for e in graph["edges"]))
+        # Plan B Four-Quadrant metadata & stats must be populated for L1..L4
+        self.assertEqual(graph["quadrant_meta"]["scheme"], "plan_b")
+        self.assertEqual(len(graph["quadrant_meta"]["quadrants"]), 4)
+        self.assertIn("overall", graph["quadrant_stats"])
+        self.assertIn("by_stage", graph["quadrant_stats"])
+        self.assertIn("by_family", graph["quadrant_stats"])
+        self.assertIn("transitions", graph["quadrant_stats"])
+        for n in graph["nodes"]:
+            if n["stage"] >= 1:
+                self.assertIn(n.get("quadrant"), {"Q1", "Q2", "Q3", "Q4"})
+                self.assertIsNotNone(n.get("q_z"))
+                self.assertIsNotNone(n.get("q_y"))
+
+    def test_osc_causal_screener_metrics_pass_truncation_causality(self):
+        contract = {
+            "verifier_config": {"dataset_path": "nonexistent_triggers_synthetic.json", "require_two_stage_tp": True},
+            "gates": {"min_closed_trades": 1, "min_closed_expectancy": -5000.0, "min_win_rate": 0.0, "max_drawdown": 0.8},
+        }
+        res = run_verifier(
+            "osc_e2a2b1c_lab",
+            {
+                "entry_scale": 0.9,
+                "screen_window": 40,
+                "er_max": 0.45,
+                "vr_max": 1.15,
+                "hurst_max": 0.60,
+                "cross_rate_min": 0.02,
+                "ma_long_floor_win": 40,
+                "price_above_ma_long_min": -0.20,
+                "screen_top_k": 3,
+                "rank_mode": "osc_screen_composite",
+                "two_stage_tp": True,
+            },
+            contract,
+        )
+        # Witness 1 (T-1 causality truncation) MUST pass with all rolling screener metrics + cross-sectional Top-K active
+        self.assertTrue(res["checks"][0]["passed"])
+        self.assertTrue(res["checks"][2]["passed"])
+        self.assertIn(res["verdict"], {"GO", "RE_ESTIMATE", "NO_EFFECT"})
 
     def test_lineage_graph_builds_multilayer_dag_and_http_endpoint(self):
         import os

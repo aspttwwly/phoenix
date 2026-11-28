@@ -4,10 +4,34 @@ import {
   computeLineageSpotlight,
   distToSegment2D,
   hitTestProjected,
+  matchesQuadrantFilter,
   project3DPoint,
   sampleCubic3D,
   worldPosForNode,
 } from '../src/studioLineage3d.js'
+
+test('worldPosForNode supports topology and Plan B quadrant layouts', () => {
+  const n = { stage: 2, y_norm: 0.2, z_norm: -0.5, q_y: 0.75, q_z: 0.6, quadrant: 'Q1' }
+  const topo = worldPosForNode(n, 'topology')
+  const quad = worldPosForNode(n, 'quadrant')
+  assert.equal(topo.x, 0)
+  assert.ok(Math.abs(topo.y - 0.2 * 1.18) < 1e-6)
+  assert.ok(Math.abs(quad.y - 0.75 * 1.18) < 1e-6)
+  assert.ok(Math.abs(quad.z - 0.6 * 1.65) < 1e-6)
+  // L0 origin stays topological even in quadrant mode
+  const origin = { stage: 0, y_norm: 0, z_norm: -0.8, q_y: null, q_z: null }
+  assert.ok(Math.abs(worldPosForNode(origin, 'quadrant').z - -0.8 * 1.65) < 1e-6)
+})
+
+test('matchesQuadrantFilter filters by stage and quadrant cleanly', () => {
+  const n1 = { stage: 2, quadrant: 'Q1' }
+  const n2 = { stage: 3, quadrant: 'Q4' }
+  assert.equal(matchesQuadrantFilter(n1, { stageFilter: null, quadrantFilter: '' }), true)
+  assert.equal(matchesQuadrantFilter(n1, { stageFilter: 2, quadrantFilter: 'Q1' }), true)
+  assert.equal(matchesQuadrantFilter(n1, { stageFilter: 3, quadrantFilter: 'Q1' }), false)
+  assert.equal(matchesQuadrantFilter(n2, { stageFilter: null, quadrantFilter: 'Q4' }), true)
+  assert.equal(matchesQuadrantFilter(n2, { stageFilter: null, quadrantFilter: 'Q1' }), false)
+})
 
 test('project3DPoint preserves center alignment and perspective foreshortening', () => {
   const cam = { yaw: 0, pitch: 0, zoom: 1.0 }

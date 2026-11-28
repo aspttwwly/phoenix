@@ -17,6 +17,15 @@
           </button>
         </div>
 
+        <div class="l3d-seg" role="group" aria-label="布局模式">
+          <button type="button" class="l3d-seg-btn" :class="{ 'is-active': layoutMode === 'topology' }" @click="setLayoutMode('topology')">
+            血缘拓扑
+          </button>
+          <button type="button" class="l3d-seg-btn" :class="{ 'is-active': layoutMode === 'quadrant' }" @click="setLayoutMode('quadrant')">
+            四象限截面 (B)
+          </button>
+        </div>
+
         <div class="l3d-seg" role="group" aria-label="视图模式">
           <button type="button" class="l3d-seg-btn" :class="{ 'is-active': viewMode === '3d' }" @click="viewMode = '3d'">
             3D 舱
@@ -33,9 +42,74 @@
           <button type="button" class="l3d-seg-btn" :class="{ 'is-active': cameraPreset === 'side' }" @click="setPreset('side')">侧视 Y-Z</button>
         </div>
 
-        <button v-if="focusedNodeId" type="button" class="l3d-clear-btn" @click="clearFocus">
-          ✕ 清除聚焦
+        <button v-if="focusedNodeId || quadrantFilter || stageFilter !== null" type="button" class="l3d-clear-btn" @click="clearAllFilters">
+          ✕ 清除聚焦/筛选
         </button>
+      </div>
+    </div>
+
+    <!-- Plan B Four-Quadrant Telemetry, Stage Slicer & Split-Action Strip -->
+    <div v-if="layoutMode === 'quadrant' && graph?.quadrant_stats" class="l3d-quad-bar">
+      <div class="l3d-quad-row">
+        <span class="l3d-quad-kicker">方案 B：Z=目标增量 × Y=安全/稳健裕度</span>
+        <div class="l3d-seg" role="group" aria-label="L层截面切片">
+          <button type="button" class="l3d-seg-btn" :class="{ 'is-active': stageFilter === null }" @click="selectStageSlice(null)">
+            全部 L1-L4
+          </button>
+          <button
+            v-for="stNum in [1, 2, 3, 4]"
+            :key="`slice-${stNum}`"
+            type="button"
+            class="l3d-seg-btn"
+            :class="{ 'is-active': stageFilter === stNum }"
+            @click="selectStageSlice(stNum)"
+          >
+            L{{ stNum }} ({{ graph.quadrant_stats.by_stage?.[String(stNum)]?.total || 0 }})
+          </button>
+        </div>
+
+        <div class="l3d-quad-chips">
+          <button
+            v-for="qd in quadrantDefs"
+            :key="qd.id"
+            type="button"
+            class="l3d-qchip"
+            :class="[`is-${qd.id.toLowerCase()}`, { 'is-active': quadrantFilter === qd.id }]"
+            :title="`${qd.desc}｜建议动作：${qd.action}`"
+            @click="toggleQuadrantFilter(qd.id)"
+          >
+            <i class="l3d-dot" :style="{ background: qd.color }"></i>
+            <span>{{ qd.id }} {{ qd.short }}</span>
+            <b>{{ activeQuadrantCounts[qd.id] || 0 }}</b>
+          </button>
+        </div>
+      </div>
+
+      <div class="l3d-quad-meta-row">
+        <span v-if="activeQuadrantDef" class="l3d-quad-action">
+          <strong>{{ activeQuadrantDef.label }} 拆分建议：</strong>{{ activeQuadrantDef.action }}
+        </span>
+        <span v-else class="l3d-quad-hint">
+          点击任一象限可隔离粒子并查看拆分动作；点击单层 L1–L4 自动切至正交 Y-Z 四象限散点截面。
+        </span>
+
+        <div v-if="topTransitions.length" class="l3d-quad-trans">
+          <span v-for="tr in topTransitions" :key="tr.key" class="l3d-tchip" :class="{ 'is-rescue': tr.key === 'Q4->Q1' || tr.key === 'Q3->Q1' }">
+            {{ tr.key }} ×{{ tr.count }}
+          </span>
+        </div>
+
+        <div v-if="(graph.quadrant_stats.by_family || []).length" class="l3d-quad-fam">
+          <span
+            v-for="fam in graph.quadrant_stats.by_family.slice(0, 5)"
+            :key="fam.family"
+            class="l3d-fchip"
+            :title="`${fam.label}：Q1=${fam.Q1} · Q2=${fam.Q2} · Q4=${fam.Q4} · Q3=${fam.Q3}`"
+          >
+            <i class="l3d-dot" :style="{ background: fam.color }"></i>
+            {{ fam.label.split(' ')[0] }} Q1:{{ fam.Q1 }}/Q4:{{ fam.Q4 }}
+          </span>
+        </div>
       </div>
     </div>
 
@@ -47,7 +121,7 @@
           <h4 class="l3d-list-stage-head">{{ st.label }}（{{ st.count }}）</h4>
           <div class="l3d-list-items">
             <button
-              v-for="n in nodesByStage[st.stage] || []"
+              v-for="n in filteredListNodes(st.stage)"
               :key="n.id"
               type="button"
               class="l3d-list-item"
@@ -56,6 +130,7 @@
             >
               <span class="l3d-dot" :style="{ background: nodeFill(n) }"></span>
               <strong>{{ n.name }}</strong>
+              <span v-if="n.quadrant" class="l3d-qbadge" :class="`is-${n.quadrant.toLowerCase()}`">{{ n.quadrant }}</span>
               <span class="l3d-verdict-tag" :class="verdictClass(n)">{{ verdictText(n) }}</span>
               <span v-if="n.robustness && n.kind === 'candidate'" class="l3d-rob-tag" :class="`is-${String(n.robustness).toLowerCase()}`">
                 {{ n.robustness }}
@@ -115,7 +190,9 @@
           <span class="l3d-leg"><i style="background:#6d7d90"></i>无增量 / 证伪</span>
           <span class="l3d-leg"><i style="background:#0e7490"></i>前向影子</span>
           <span class="l3d-leg"><i style="background:#7c3aed"></i>证伪转向 / 盲测组合</span>
-          <span class="l3d-leg-axis">实线=实录 · 短虚线=回填血缘 · X:阶层 Y:证据 Z:分支</span>
+          <span class="l3d-leg-axis">
+            {{ layoutMode === 'quadrant' ? '方案B · X:阶层 Z:目标增量 Y:安全裕度 · 十字虚线=(0,0)红线' : '实线=实录 · 短虚线=回填血缘 · X:阶层 Y:证据 Z:分支' }}
+          </span>
         </div>
       </div>
 
@@ -150,6 +227,7 @@
           >
             <div class="l3d-step-top">
               <span class="l3d-stage-tag">{{ stageShort(step.stage) }}</span>
+              <span v-if="step.quadrant" class="l3d-qbadge" :class="`is-${step.quadrant.toLowerCase()}`">{{ step.quadrant }}</span>
               <span class="l3d-verdict-tag" :class="verdictClass(step)">{{ verdictText(step) }}</span>
               <span v-if="step.robustness && step.kind === 'candidate'" class="l3d-rob-tag" :class="`is-${String(step.robustness).toLowerCase()}`">
                 {{ step.robustness }}
@@ -165,6 +243,8 @@
               <span>{{ step.name }}</span>
             </div>
             <div class="l3d-step-meta">{{ step.model_snapshot || step.model_label }} · {{ step.quest_title }}</div>
+
+            <p v-if="step.q_detail" class="l3d-step-meta">方案 B 象限坐标：{{ step.q_detail }}</p>
 
             <p v-if="step.branch_reason || step.hypothesis" class="l3d-step-reason">
               {{ step.branch_reason || step.hypothesis }}
@@ -199,8 +279,10 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
+  QUADRANT_META,
   computeLineageSpotlight,
   hitTestProjected,
+  matchesQuadrantFilter,
   project3DPoint,
   sampleCubic3D,
   worldPosForNode,
@@ -216,6 +298,9 @@ const emit = defineEmits(['change-scope', 'locate-candidate', 'select-node'])
 
 const canvasRef = ref(null)
 const viewMode = ref('3d')
+const layoutMode = ref('topology')
+const stageFilter = ref(null)
+const quadrantFilter = ref('')
 
 // Camera orbital angles & smooth interpolation target
 const cameraPreset = ref('iso')
@@ -242,6 +327,41 @@ const IDLE_PAUSE_MS = 6000
 const nodes = computed(() => props.graph?.nodes || [])
 const edges = computed(() => props.graph?.edges || [])
 const stages = computed(() => props.graph?.stages || [])
+
+const quadrantDefs = computed(() => {
+  const fromGraph = props.graph?.quadrant_meta?.quadrants
+  if (Array.isArray(fromGraph) && fromGraph.length) return fromGraph
+  return [QUADRANT_META.Q1, QUADRANT_META.Q2, QUADRANT_META.Q4, QUADRANT_META.Q3]
+})
+
+const activeQuadrantDef = computed(() =>
+  quadrantFilter.value ? quadrantDefs.value.find((q) => q.id === quadrantFilter.value) || null : null,
+)
+
+const activeQuadrantCounts = computed(() => {
+  const stats = props.graph?.quadrant_stats
+  if (!stats) return { Q1: 0, Q2: 0, Q4: 0, Q3: 0, total: 0 }
+  if (stageFilter.value !== null) {
+    return stats.by_stage?.[String(stageFilter.value)] || { Q1: 0, Q2: 0, Q4: 0, Q3: 0, total: 0 }
+  }
+  return stats.overall || { Q1: 0, Q2: 0, Q4: 0, Q3: 0, total: 0 }
+})
+
+const topTransitions = computed(() => {
+  const tr = props.graph?.quadrant_stats?.transitions || {}
+  return Object.entries(tr)
+    .map(([key, count]) => ({ key, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 4)
+})
+
+const hasQuadrantFilter = computed(() => layoutMode.value === 'quadrant' && (stageFilter.value !== null || !!quadrantFilter.value))
+
+const filteredListNodes = (stageNum) => {
+  const list = nodesByStage.value[stageNum] || []
+  if (!hasQuadrantFilter.value) return list
+  return list.filter((n) => matchesQuadrantFilter(n, { stageFilter: stageFilter.value, quadrantFilter: quadrantFilter.value }))
+}
 
 const nodeById = computed(() => {
   const m = {}
@@ -343,6 +463,39 @@ const clearFocus = () => {
   wakeRender()
 }
 
+const clearAllFilters = () => {
+  focusedNodeId.value = ''
+  focusedEdgeId.value = ''
+  quadrantFilter.value = ''
+  stageFilter.value = null
+  wakeRender()
+}
+
+const setLayoutMode = (mode) => {
+  layoutMode.value = mode
+  if (mode === 'topology') {
+    stageFilter.value = null
+    quadrantFilter.value = ''
+    setPreset('iso')
+  }
+  wakeRender()
+}
+
+const selectStageSlice = (stNum) => {
+  stageFilter.value = stNum
+  if (stNum !== null) {
+    setPreset('side')
+  } else {
+    setPreset('iso')
+  }
+  wakeRender()
+}
+
+const toggleQuadrantFilter = (qid) => {
+  quadrantFilter.value = quadrantFilter.value === qid ? '' : qid
+  wakeRender()
+}
+
 const edgeStyleColor = (edge, srcNode, tgtNode) => {
   if (edge.kind === 'model_emit') return srcNode?.color || '#9aa395'
   if (edge.kind === 'falsify_pivot') return '#7c3aed'
@@ -432,12 +585,15 @@ const renderFrame = () => {
     ctx.stroke()
   }
 
-  // 3. 5 Translucent Glass Gate Planes
-  const planeItems = stages.value.map((st) => {
-    const x = (st.stage - 2.0) * 1.38
-    const center = project3DPoint({ x, y: 0, z: 0 }, cam, w, h)
-    return { st, x, depth: center.depth }
-  })
+  // 3. 5 Translucent Glass Gate Planes (with Plan B Four-Quadrant Crosshairs in quadrant mode)
+  const isQuadMode = layoutMode.value === 'quadrant'
+  const planeItems = stages.value
+    .filter((st) => !(isQuadMode && stageFilter.value !== null && st.stage !== stageFilter.value))
+    .map((st) => {
+      const x = (st.stage - 2.0) * 1.38
+      const center = project3DPoint({ x, y: 0, z: 0 }, cam, w, h)
+      return { st, x, depth: center.depth }
+    })
   planeItems.sort((a, b) => b.depth - a.depth)
 
   for (const pl of planeItems) {
@@ -461,6 +617,63 @@ const renderFrame = () => {
     ctx.strokeStyle = isShadowLayer ? 'rgba(14, 116, 144, 0.34)' : isGenLayer ? 'rgba(124, 58, 237, 0.28)' : 'rgba(130, 140, 122, 0.28)'
     ctx.lineWidth = 1.15
     ctx.stroke()
+
+    // Draw Plan B 4-quadrant tinted cells + origin (0,0) crosshairs on L1..L4 planes
+    if (isQuadMode && pl.st.stage >= 1) {
+      const quadPolys = [
+        { id: 'Q1', z0: 0, z1: 1.82, y0: 0, y1: 1.28, lx: 1.38, ly: 1.06 },
+        { id: 'Q2', z0: -1.82, z1: 0, y0: 0, y1: 1.28, lx: -1.38, ly: 1.06 },
+        { id: 'Q4', z0: 0, z1: 1.82, y0: -1.24, y1: 0, lx: 1.38, ly: -1.04 },
+        { id: 'Q3', z0: -1.82, z1: 0, y0: -1.24, y1: 0, lx: -1.38, ly: -1.04 },
+      ]
+      for (const qp of quadPolys) {
+        const meta = QUADRANT_META[qp.id]
+        const pA = project3DPoint({ x, y: qp.y1, z: qp.z0 }, cam, w, h)
+        const pB = project3DPoint({ x, y: qp.y1, z: qp.z1 }, cam, w, h)
+        const pC = project3DPoint({ x, y: qp.y0, z: qp.z1 }, cam, w, h)
+        const pD = project3DPoint({ x, y: qp.y0, z: qp.z0 }, cam, w, h)
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(pA.sx, pA.sy)
+        ctx.lineTo(pB.sx, pB.sy)
+        ctx.lineTo(pC.sx, pC.sy)
+        ctx.lineTo(pD.sx, pD.sy)
+        ctx.closePath()
+        const isSelQ = quadrantFilter.value === qp.id
+        ctx.fillStyle = meta.tint
+        ctx.globalAlpha = isSelQ ? 2.1 : quadrantFilter.value ? 0.35 : 1.0
+        ctx.fill()
+        ctx.restore()
+
+        if (stageFilter.value === pl.st.stage || pl.st.stage === 2 || pl.st.stage === 3) {
+          const lp = project3DPoint({ x, y: qp.ly, z: qp.lx }, cam, w, h)
+          ctx.save()
+          ctx.font = '700 9.5px "Segoe UI", system-ui, sans-serif'
+          ctx.fillStyle = meta.color
+          ctx.globalAlpha = quadrantFilter.value && !isSelQ ? 0.3 : 0.78
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(qp.id, lp.sx, lp.sy)
+          ctx.restore()
+        }
+      }
+      // Dashed origin crosshairs (Z = 0 vertical & Y = 0 horizontal)
+      const hA = project3DPoint({ x, y: 0, z: -1.82 }, cam, w, h)
+      const hB = project3DPoint({ x, y: 0, z: 1.82 }, cam, w, h)
+      const vA = project3DPoint({ x, y: -1.24, z: 0 }, cam, w, h)
+      const vB = project3DPoint({ x, y: 1.28, z: 0 }, cam, w, h)
+      ctx.save()
+      ctx.strokeStyle = 'rgba(55, 68, 52, 0.42)'
+      ctx.lineWidth = 1.05
+      ctx.setLineDash([4, 4])
+      ctx.beginPath()
+      ctx.moveTo(hA.sx, hA.sy)
+      ctx.lineTo(hB.sx, hB.sy)
+      ctx.moveTo(vA.sx, vA.sy)
+      ctx.lineTo(vB.sx, vB.sy)
+      ctx.stroke()
+      ctx.restore()
+    }
 
     const topMid = project3DPoint({ x, y: 1.40, z: 0 }, cam, w, h)
     const label = `${pl.st.short} (${pl.st.count})`
@@ -487,12 +700,19 @@ const renderFrame = () => {
   const edgeRenderList = []
   projectedEdges = []
 
+  const curLayout = layoutMode.value
+  const qFilterActive = hasQuadrantFilter.value
+  const filterOpts = { stageFilter: stageFilter.value, quadrantFilter: quadrantFilter.value }
+
   for (const e of edges.value) {
     const sn = nodeById.value[e.source]
     const tn = nodeById.value[e.target]
     if (!sn || !tn) continue
-    const p0 = worldPosForNode(sn)
-    const p3 = worldPosForNode(tn)
+    if (isQuadMode && stageFilter.value !== null && sn.stage !== stageFilter.value && tn.stage !== stageFilter.value) {
+      continue
+    }
+    const p0 = worldPosForNode(sn, curLayout)
+    const p3 = worldPosForNode(tn, curLayout)
     const dx = Math.max(0.35, Math.abs(p3.x - p0.x) * 0.45)
     const sameStageLift = sn.stage === tn.stage ? 0.32 : 0.0
     const p1 = { x: p0.x + dx, y: p0.y + sameStageLift, z: p0.z }
@@ -501,7 +721,8 @@ const renderFrame = () => {
     const screenPts = worldPts.map((pt) => project3DPoint(pt, cam, w, h))
     const avgDepth = screenPts.reduce((acc, q) => acc + q.depth, 0) / screenPts.length
     const isModelEmit = e.kind === 'model_emit'
-    const isActive = !hasFocus ? !isModelEmit : activeEdges.has(e.id)
+    const passesQ = !qFilterActive || matchesQuadrantFilter(sn, filterOpts) || matchesQuadrantFilter(tn, filterOpts)
+    const isActive = (!hasFocus ? !isModelEmit : activeEdges.has(e.id)) && passesQ
     const isExactEdge = focusedEdgeId.value === e.id || hoveredId.value === e.id
     edgeRenderList.push({ e, sn, tn, screenPts, avgDepth, isActive, isExactEdge, isModelEmit })
     if (!isModelEmit) {
@@ -559,8 +780,10 @@ const renderFrame = () => {
   // 5. 3D Crystal Nodes
   const nodeRenderList = []
   for (const n of nodes.value) {
-    const pr = project3DPoint(worldPosForNode(n), cam, w, h)
-    const isActive = !hasFocus || activeNodes.has(n.id)
+    if (isQuadMode && stageFilter.value !== null && n.stage !== stageFilter.value) continue
+    const pr = project3DPoint(worldPosForNode(n, curLayout), cam, w, h)
+    const passesQ = !qFilterActive || matchesQuadrantFilter(n, filterOpts)
+    const isActive = (!hasFocus || activeNodes.has(n.id)) && passesQ
     const isFocused = focusedNodeId.value === n.id
     const isHovered = hoveredId.value === n.id
     const baseR = n.verdict === 'GO' || n.kind === 'shadow' || n.kind === 'synergy'
@@ -792,6 +1015,25 @@ onUnmounted(() => {
 .l3d-seg-btn:last-child { border-right: none; }
 .l3d-seg-btn.is-active { background: #233020; color: #ffffff; font-weight: 600; }
 .l3d-clear-btn { border: 1px solid #c89d98; background: #fdf2f0; color: #8f221a; border-radius: 6px; padding: 4px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+
+.l3d-quad-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid #c7cdbf; border-radius: 7px; background: linear-gradient(180deg, #fbfcf8 0%, #f3f5ec 100%); }
+.l3d-quad-row, .l3d-quad-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.l3d-quad-kicker { font: 11px var(--mono); font-weight: 700; color: #2b3f22; }
+.l3d-quad-chips, .l3d-quad-trans, .l3d-quad-fam { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.l3d-qchip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; border: 1px solid #cfd4c7; background: #ffffff; font-size: 11.5px; color: #2a3326; cursor: pointer; transition: all 140ms ease; }
+.l3d-qchip:hover { border-color: #3a4a34; transform: translateY(-1px); }
+.l3d-qchip.is-active { background: #233020; color: #ffffff; border-color: #233020; }
+.l3d-qchip b { font-family: var(--mono); font-size: 11px; }
+.l3d-quad-action { font-size: 11.5px; color: #1f3b16; background: #eaf4de; border: 1px solid #b3cf94; padding: 2px 8px; border-radius: 5px; }
+.l3d-quad-hint { font-size: 11px; color: var(--ink-soft); }
+.l3d-tchip { font: 10.5px var(--mono); padding: 1px 6px; border-radius: 4px; background: #eef0e8; color: #414c3c; border: 1px solid #d5dacd; }
+.l3d-tchip.is-rescue { background: #e6f5dc; color: #245708; border-color: #9dc674; font-weight: 700; }
+.l3d-fchip { display: inline-flex; align-items: center; gap: 4px; font: 10.5px var(--mono); padding: 1px 6px; border-radius: 4px; background: #ffffff; border: 1px solid #d7dcd0; color: #394435; }
+.l3d-qbadge { font: 9.5px var(--mono); padding: 1px 5px; border-radius: 4px; font-weight: 700; }
+.l3d-qbadge.is-q1 { background: #dff1cf; color: #265908; }
+.l3d-qbadge.is-q2 { background: #dcf1f5; color: #0a586b; }
+.l3d-qbadge.is-q4 { background: #faebd4; color: #964e05; }
+.l3d-qbadge.is-q3 { background: #e7ebef; color: #4c5c6e; }
 
 .l3d-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .l3d-body.has-drawer { grid-template-columns: minmax(0, 1fr) 330px; }

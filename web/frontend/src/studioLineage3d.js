@@ -3,12 +3,32 @@
  * for Phoenix Studio's 3D Multi-Layer Progression Chamber.
  */
 
-export function worldPosForNode(node) {
+export const QUADRANT_META = {
+  Q1: { id: 'Q1', label: 'Q1 稳健有效', short: '稳健有效', color: '#2f6f0c', tint: 'rgba(62, 134, 24, 0.085)', action: '晋级下层 / 锁定前向影子' },
+  Q2: { id: 'Q2', label: 'Q2 保守防御', short: '保守防御', color: '#0e7490', tint: 'rgba(14, 116, 144, 0.075)', action: '放宽触发增效 / 低相关组合配对' },
+  Q4: { id: 'Q4', label: 'Q4 激进过拟合', short: '激进过拟合', color: '#c26a0a', tint: 'rgba(202, 115, 16, 0.085)', action: '拆出风控止血 / 去过拟合消融' },
+  Q3: { id: 'Q3', label: 'Q3 证伪沉降', short: '证伪沉降', color: '#6d7d90', tint: 'rgba(109, 125, 144, 0.070)', action: '提炼共性避坑记忆' },
+}
+
+export function worldPosForNode(node, layoutMode = 'topology') {
+  const stage = Number(node?.stage || 0)
+  const useQuadrant = layoutMode === 'quadrant' && stage >= 1 && node?.q_y != null && node?.q_z != null
   return {
-    x: (Number(node?.stage || 0) - 2.0) * 1.38,
-    y: Number(node?.y_norm || 0) * 1.18,
-    z: Number(node?.z_norm || 0) * 1.65,
+    x: (stage - 2.0) * 1.38,
+    y: Number(useQuadrant ? node.q_y : node?.y_norm || 0) * 1.18,
+    z: Number(useQuadrant ? node.q_z : node?.z_norm || 0) * 1.65,
   }
+}
+
+export function matchesQuadrantFilter(node, { stageFilter = null, quadrantFilter = '' } = {}) {
+  if (!node) return false
+  if (stageFilter !== null && stageFilter !== '' && Number(node.stage) !== Number(stageFilter)) {
+    return false
+  }
+  if (quadrantFilter && node.quadrant !== quadrantFilter) {
+    return false
+  }
+  return true
 }
 
 export function project3DPoint(point, cam, width, height) {

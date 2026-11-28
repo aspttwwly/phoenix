@@ -35,7 +35,10 @@ PLATFORM_DEFAULTS_BY_VERIFIER: dict[str, list[str]] = {
         "regime_vol_ratio_max compares 10-day vs 40-day return volatility; market_breadth_min is the share of pool stocks closing above MA20; "
         "corr_composite ranks by rolling 126-day z-scores of deviation, volume quietness and 5-day repair momentum; "
         "cooldown_days counts trading days after a stop-loss exit; hysteresis_down_days_max counts consecutive down closes; "
-        "low_vol_oversold / z_convergence / deviation are the available rank_mode orderings when slots are limited.",
+        "low_vol_oversold / z_convergence / deviation / osc_screen_composite are the available rank_mode orderings when slots are limited; "
+        "optional strictly causal rolling oscillation screener fields (window=screen_window) include er_max (Kaufman Efficiency Ratio ceiling), "
+        "vr_max (Lo-MacKinlay VR(5) ceiling), hurst_max (multi-lag variance-scaling Hurst ceiling), cross_rate_min (MA20 sign-crossing frequency floor), "
+        "drift_abs_max (trailing absolute drift ceiling), ma_long_floor_win / ma_long_slope_min / price_above_ma_long_min (structural decline guard), and screen_top_k (daily cross-sectional Top-K most oscillatory universe).",
     ],
     "right_trend_v1": [
         "Signals use only information up to day T close; orders fill at the next trading day's open (T+1 open).",

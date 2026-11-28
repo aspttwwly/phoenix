@@ -14,6 +14,7 @@ Persisted `studio_portfolio_evaluations` table stores computed multi-engine port
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from typing import Any
 
@@ -35,6 +36,157 @@ STAGE_DEFS: tuple[dict[str, Any], ...] = (
     {"stage": 3, "key": "generalize", "label": "L3 · 跨池泛化与正交破局", "short": "L3 跨池/正交", "desc": "独立未见大池裸考、证伪转向与低相关第二引擎验证"},
     {"stage": 4, "key": "shadow", "label": "L4 · 前向影子与组合评估", "short": "L4 影子/组合", "desc": "SHA-256 锁定前向盲测账本与数据驱动多引擎组合评估"},
 )
+
+# Plan B Universal Four-Quadrant Cross-Section: Z = Objective Gain, Y = Safety / Generalization Margin
+QUADRANT_DEFS: tuple[dict[str, str], ...] = (
+    {
+        "id": "Q1",
+        "label": "Q1 · 稳健有效",
+        "short": "稳健有效",
+        "color": "#2f6f0c",
+        "action": "晋级下层 / 锁定前向影子 / 稳健审计",
+        "desc": "目标增量为正且满足回撤、集中度与样本外安全裕度",
+    },
+    {
+        "id": "Q2",
+        "label": "Q2 · 保守防御",
+        "short": "保守防御",
+        "color": "#0e7490",
+        "action": "拆出增效放宽子任务 / 低相关组合配对",
+        "desc": "安全裕度达标但目标增量偏弱，适合放宽触发或做低相关配对",
+    },
+    {
+        "id": "Q4",
+        "label": "Q4 · 激进过拟合",
+        "short": "激进过拟合",
+        "color": "#c26a0a",
+        "action": "拆出风控止血 / 去过拟合消融任务",
+        "desc": "表面有正增益，但突破回撤、集中度或样本外/盲测安全红线",
+    },
+    {
+        "id": "Q3",
+        "label": "Q3 · 证伪沉降",
+        "short": "证伪沉降",
+        "color": "#6d7d90",
+        "action": "批量提炼共性避坑记忆，防止下轮重踩",
+        "desc": "目标增量与安全裕度双不达标",
+    },
+)
+
+
+def _classify_quadrant(q_z: float, q_y: float) -> str:
+    if q_z >= 0.0 and q_y >= 0.0:
+        return "Q1"
+    if q_z < 0.0 and q_y >= 0.0:
+        return "Q2"
+    if q_z >= 0.0 and q_y < 0.0:
+        return "Q4"
+    return "Q3"
+
+
+def _compute_plan_b_candidate(cand: dict[str, Any], quest: dict[str, Any]) -> tuple[float, float, str, str]:
+    """Compute Plan B normalized (q_z=Gain, q_y=SafetyMargin, quadrant, detail) in [-0.92, +0.92].
+
+    Origin (0, 0) strictly aligns with zero gain (Z=0) and safety/generalization gate boundary (Y=0).
+    Works across strategy, network, math, and learning verifiers.
+    """
+    ev = cand.get("evaluation") or {}
+    m = ev.get("metrics") or {}
+    inc = ev.get("increment") or {}
+    gates = ev.get("gates") or []
+    gates_cfg = quest.get("gates") or {}
+    verdict = str(cand.get("verdict") or "PENDING")
+    vid = str(quest.get("verifier_id") or ev.get("verifier_id") or "")
+    oos = ev.get("oos_validation") or {}
+    ho = ev.get("holdout_validation") or {}
+    rob_label = (cand.get("robustness_audit") or {}).get("label")
+
+    if vid in {"osc_e2a2b1c_lab", "right_trend_v1"}:
+        raw_gain = m.get("stress_1_5x_net_pnl")
+        if raw_gain is None:
+            raw_gain = m.get("net_pnl")
+        if raw_gain is None:
+            raw_gain = inc.get("net_pnl", 0.0)
+        gain_val = float(raw_gain or 0.0)
+        is_large_pool = vid == "right_trend_v1" or "60" in str(quest.get("title") or "") or bool(ho)
+        gain_scale = 55000.0 if vid == "right_trend_v1" else (25000.0 if is_large_pool else 12000.0)
+        q_z = math.tanh(gain_val / gain_scale) * 0.90
+
+        max_dd_lim = float(gates_cfg.get("max_drawdown") or (0.20 if vid == "right_trend_v1" else 0.12))
+        dd_candidates = [float(m.get("max_drawdown") or 0.0)]
+        if oos.get("status") == "ok" and oos.get("max_drawdown") is not None:
+            dd_candidates.append(float(oos["max_drawdown"]))
+        if ho.get("status") == "ok" and ho.get("max_drawdown") is not None:
+            dd_candidates.append(float(ho["max_drawdown"]))
+        worst_dd = max(dd_candidates)
+        dd_margin = (max_dd_lim - worst_dd) / max(0.05, max_dd_lim)
+
+        gen_margin = 0.0
+        gen_failed = False
+        if ho.get("status") == "ok":
+            ho_net = float(ho.get("stress_1_5x_net_pnl") or 0.0)
+            ho_oos = float(ho.get("oos_20_24_1_5x") or 0.0)
+            gen_margin = math.tanh(ho_net / 35000.0) * 0.65 + (0.25 if ho_oos > 0 else -0.35)
+            if not ho.get("passed"):
+                gen_failed = True
+        elif oos.get("status") == "ok":
+            oos_net = float(oos.get("stress_1_5x_net_pnl") or 0.0)
+            gen_margin = math.tanh(oos_net / 14000.0) * 0.7
+            if not oos.get("passed"):
+                gen_failed = True
+        elif vid == "right_trend_v1":
+            gen_margin = -0.35
+            gen_failed = True
+
+        gate_ratio = (sum(1 for g in gates if g.get("passed")) / len(gates)) if gates else 0.5
+        raw_y = 0.45 * math.tanh(dd_margin * 1.1) + 0.45 * gen_margin + 0.25 * (gate_ratio - 0.65)
+        if rob_label == "ROBUST":
+            raw_y += 0.14
+        elif rob_label == "FRAGILE":
+            raw_y -= 0.16
+
+        if verdict == "FAIL_CLOSED":
+            q_y = -0.92
+        elif verdict == "GO":
+            q_y = max(0.18, min(0.92, raw_y))
+        else:
+            if gen_failed or worst_dd > max_dd_lim or verdict == "NO_EFFECT":
+                q_y = min(-0.08, max(-0.92, raw_y))
+            else:
+                q_y = max(-0.92, min(0.85, raw_y))
+
+        quad = _classify_quadrant(q_z, q_y)
+        ho_txt = f" · 盲测6年 {ho['stress_1_5x_net_pnl']:+.0f}" if ho.get("status") == "ok" else ""
+        detail = f"增量 1.5x {gain_val:+.0f} · 最差回撤 {worst_dd * 100:.1f}%/{max_dd_lim * 100:.0f}%{ho_txt}"
+        return round(q_z, 3), round(q_y, 3), quad, detail
+
+    if vid == "network_topology_v1":
+        max_cost = float(gates_cfg.get("max_cost") or 110.0)
+        cost = float(m.get("total_cost") or max_cost)
+        q_z = math.tanh(((max_cost - cost) / max(10.0, max_cost)) * 2.2) * 0.90
+        max_lat = float(gates_cfg.get("max_latency_ms") or 25.0)
+        lat = float(m.get("n1_worst_latency_ms") or m.get("worst_latency_ms") or max_lat)
+        if verdict == "FAIL_CLOSED" or not m.get("n_minus_1_survived", True):
+            q_y = -0.88
+        else:
+            q_y = math.tanh(((max_lat - lat) / max(5.0, max_lat)) * 1.8) * 0.90
+            if verdict == "GO":
+                q_y = max(0.18, q_y)
+        quad = _classify_quadrant(q_z, q_y)
+        return round(q_z, 3), round(q_y, 3), quad, f"成本 {cost:.0f}/{max_cost:.0f} · N-1延迟 {lat:.1f}/{max_lat:.0f}ms"
+
+    score = float(cand.get("score") or 0.0)
+    q_z = math.tanh((score - 50.0) / 40.0) * 0.88
+    if verdict == "FAIL_CLOSED":
+        q_y = -0.90
+    elif verdict == "GO":
+        q_y = max(0.25, min(0.90, 0.35 + (score - 50.0) / 120.0))
+    elif verdict == "NO_EFFECT":
+        q_y = -0.55
+    else:
+        q_y = max(-0.85, min(0.45, (score - 55.0) / 80.0))
+    quad = _classify_quadrant(q_z, q_y)
+    return round(q_z, 3), round(q_y, 3), quad, f"综合分 {score:.1f} · 判定 {verdict}"
 
 
 def ensure_lineage_schema(conn: sqlite3.Connection) -> None:
@@ -214,6 +366,7 @@ def build_lineage_graph(
 
         # Register every participating model family on L0 so all models (Gemini/DeepSeek/GPT/Qwen/etc.) are visible
         origin_id = ensure_origin(fam_key, fam_label, color)
+        q_z, q_y, quad_id, q_detail = _compute_plan_b_candidate(c, q)
 
         nodes.append(
             {
@@ -229,11 +382,16 @@ def build_lineage_graph(
                 "model_label": disp,
                 "model_snapshot": prov.get("model_snapshot") or resolve_model_snapshot(prov, c.get("created_at")),
                 "family": fam_key,
+                "family_label": fam_label,
                 "color": color,
                 "verdict": verdict,
                 "robustness": rob_label,
                 "score": round(score, 2),
                 "y_norm": _norm_score_y(verdict, score, rob_label),
+                "q_z": q_z,
+                "q_y": q_y,
+                "quadrant": quad_id,
+                "q_detail": q_detail,
                 "created_at": c.get("created_at") or "",
                 "cross_domain_lens": c.get("cross_domain_lens") or "",
                 "hypothesis": c.get("hypothesis") or "",
@@ -312,6 +470,10 @@ def build_lineage_graph(
                 "robustness": "LOCKED",
                 "score": 115.0 + idx * 4.0,
                 "y_norm": 0.62 if idx == 0 else 0.86,
+                "q_z": 0.48 if idx == 0 else 0.64,
+                "q_y": 0.68 if idx == 0 else 0.80,
+                "quadrant": "Q1",
+                "q_detail": f"前向锁定 · 已记账 {lr.get('forward_days', 0)} 交易日",
                 "created_at": tr.get("locked_at") or tr.get("created_at") or "",
                 "lineage_source": "recorded",
                 "hypothesis": lr.get("status_note") or f"自 {tr.get('start_date')} 锁定 {len(entries)} 支策略进行不可篡改前向盲测。",
@@ -350,6 +512,11 @@ def build_lineage_graph(
         pid_node = pev["eval_id"]
         sample_tag = str(pev.get("sample_tag") or "IS").upper()
         metrics = pev.get("metrics") or {}
+        p_net = float(metrics.get("net_1_5x") or 0.0)
+        p_dd = float(metrics.get("max_drawdown") or 0.0)
+        pq_z = round(math.tanh(p_net / 80000.0) * 0.90, 3)
+        pq_y = round(max(-0.90, min(0.92, math.tanh((0.18 - p_dd) / 0.08) * 0.65 + (0.22 if sample_tag == "HOLDOUT" else -0.18))), 3)
+        p_quad = _classify_quadrant(pq_z, pq_y)
         nodes.append(
             {
                 "id": pid_node,
@@ -367,6 +534,10 @@ def build_lineage_graph(
                 "robustness": sample_tag,
                 "score": float(metrics.get("calmar") or 0.0) * 100.0,
                 "y_norm": round(max(-0.5, min(0.45, 0.28 - idx * 0.28)), 3),
+                "q_z": pq_z,
+                "q_y": pq_y,
+                "quadrant": p_quad,
+                "q_detail": f"[{sample_tag}] 6年1.5x {p_net:+.0f} · DD {p_dd * 100:.1f}% · 共同持仓相关 {metrics.get('corr_co_invested', '—')}",
                 "created_at": pev.get("created_at") or "",
                 "lineage_source": "recorded",
                 "hypothesis": str(pev.get("notes") or ""),
@@ -430,6 +601,57 @@ def build_lineage_graph(
             n["z_norm"] = round(z, 3)
             node_z[n["id"]] = n["z_norm"]
 
+    # 5. Plan B Quadrant Statistics: per-stage counts, model-family attribution, and cross-layer migration vectors
+    node_map = {n["id"]: n for n in nodes}
+    q_overall = {"Q1": 0, "Q2": 0, "Q4": 0, "Q3": 0, "total": 0}
+    q_by_stage: dict[str, dict[str, int]] = {}
+    q_by_family_map: dict[str, dict[str, Any]] = {}
+    for st_def in STAGE_DEFS:
+        if st_def["stage"] >= 1:
+            q_by_stage[str(st_def["stage"])] = {"Q1": 0, "Q2": 0, "Q4": 0, "Q3": 0, "total": 0}
+    for n in nodes:
+        qd = n.get("quadrant")
+        if qd not in {"Q1", "Q2", "Q3", "Q4"} or int(n.get("stage") or 0) < 1:
+            continue
+        q_overall[qd] += 1
+        q_overall["total"] += 1
+        st_k = str(n["stage"])
+        if st_k in q_by_stage:
+            q_by_stage[st_k][qd] += 1
+            q_by_stage[st_k]["total"] += 1
+        if n.get("kind") == "candidate":
+            fk = str(n.get("family") or "other")
+            rec = q_by_family_map.setdefault(
+                fk,
+                {
+                    "family": fk,
+                    "label": str(n.get("family_label") or n.get("model_label") or fk),
+                    "color": str(n.get("color") or "#4a607a"),
+                    "Q1": 0,
+                    "Q2": 0,
+                    "Q4": 0,
+                    "Q3": 0,
+                    "total": 0,
+                },
+            )
+            rec[qd] += 1
+            rec["total"] += 1
+
+    q_transitions: dict[str, int] = {}
+    for e in edges:
+        if e.get("kind") == "model_emit":
+            continue
+        sn = node_map.get(e["source"])
+        tn = node_map.get(e["target"])
+        if not sn or not tn:
+            continue
+        sq, tq = sn.get("quadrant"), tn.get("quadrant")
+        if sq in {"Q1", "Q2", "Q3", "Q4"} and tq in {"Q1", "Q2", "Q3", "Q4"}:
+            key = f"{sq}->{tq}"
+            q_transitions[key] = q_transitions.get(key, 0) + 1
+
+    q_by_family = sorted(q_by_family_map.values(), key=lambda r: (-r["Q1"], -r["total"], r["family"]))
+
     stage_summary = [{**sd, "count": len(by_stage.get(sd["stage"]) or [])} for sd in STAGE_DEFS]
     return {
         "scope": scope,
@@ -437,6 +659,19 @@ def build_lineage_graph(
         "stages": stage_summary,
         "nodes": nodes,
         "edges": edges,
+        "quadrant_meta": {
+            "scheme": "plan_b",
+            "title": "方案 B · 目标增量 × 安全/稳健裕度",
+            "z_label": "目标增量 (Gain)",
+            "y_label": "安全/稳健裕度 (Safety)",
+            "quadrants": list(QUADRANT_DEFS),
+        },
+        "quadrant_stats": {
+            "overall": q_overall,
+            "by_stage": q_by_stage,
+            "by_family": q_by_family,
+            "transitions": q_transitions,
+        },
         "counts": {
             "nodes": len(nodes),
             "edges": len(edges),
