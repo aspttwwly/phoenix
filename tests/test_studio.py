@@ -614,6 +614,34 @@ class StudioServiceTests(unittest.TestCase):
         self.assertNotEqual(res["verdict"], "GO")
         self.assertTrue(any("独立验证池盲测" in g["name"] and not g["passed"] for g in res["gates"]))
 
+        # T2 Bear-Market Retreat & Regime Shield fields must preserve T-1 truncation causality
+        shield_res = run_verifier(
+            "right_trend_v1",
+            {
+                "entry_mode": "rotation",
+                "breakout_window": 15,
+                "skip_days": 2,
+                "fast_ma_window": 10,
+                "slow_ma_window": 20,
+                "stop_loss_pct": 0.07,
+                "trail_stop_pct": 0.14,
+                "breadth_entry_min": 0.2,
+                "breadth_exit_min": 0.1,
+                "breadth20_entry_min": 0.25,
+                "breadth20_exit_min": 0.15,
+                "breadth_slope_min": -0.05,
+                "pool_ma_entry_win": 20,
+                "pool_ma_exit_win": 10,
+                "max_ext_from_fast_ma": 0.20,
+                "time_stop_days": 8,
+                "dd_throttle_pct": 0.08,
+                "vol_target_pos": 0.003,
+                "max_positions": 4,
+            },
+            contract,
+        )
+        self.assertTrue(any(c["name"] == "T-1 因果截断校验" and c["passed"] for c in shield_res["checks"]))
+
     def test_star_quantity_rules_and_suspended_valuation_v2_vs_v1(self):
         from collaboration.studio_verifiers import _calc_order_qty, _simulate_osc_portfolio
 
@@ -765,6 +793,8 @@ class StudioServiceTests(unittest.TestCase):
         self.assertIn("by_stage", graph["quadrant_stats"])
         self.assertIn("by_family", graph["quadrant_stats"])
         self.assertIn("transitions", graph["quadrant_stats"])
+        self.assertIn("advancement_priority", graph["counts"])
+        self.assertGreaterEqual(graph["counts"]["advancement_priority"], 1)  # HOLDOUT synergy node gets active_go beacon
         for n in graph["nodes"]:
             if n["stage"] >= 1:
                 self.assertIn(n.get("quadrant"), {"Q1", "Q2", "Q3", "Q4"})

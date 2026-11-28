@@ -47,7 +47,10 @@ PLATFORM_DEFAULTS_BY_VERIFIER: dict[str, list[str]] = {
         "Fixed internal definitions behind right_trend_v1 spec fields: entry_mode is breakout (N-day high breakout) or rotation (risk-adjusted momentum skipping skip_days); "
         "trend filter checks close > fast_ma_window > slow_ma_window and 10-day slow MA slope >= slow_ma_slope_min; "
         "squeeze_vol_ratio_max caps 10d/40d volatility ratio; breadth_entry_min and breadth_exit_min measure share of pool stocks closing >= MA60; "
-        "vol_target_pos scales each slot inversely by 20-day daily return volatility; stop_loss_pct is initial hard stop; trail_stop_pct trails from peak adjusted close; exit_ma_window exits below MA.",
+        "vol_target_pos scales each slot inversely by 20-day daily return volatility; stop_loss_pct is initial hard stop; trail_stop_pct trails from peak adjusted close; exit_ma_window exits below MA; "
+        "optional bear-market retreat shields include breadth20_entry_min / breadth20_exit_min (share >= MA20), breadth_slope_min (5d change in MA20 breadth), "
+        "pool_ma_entry_win / pool_ma_exit_win (causal equal-weight pool index MA regime), max_ext_from_fast_ma (anti-chase ceiling above fast MA), "
+        "time_stop_days (failed-breakout time exit), and dd_throttle_pct (halve new slot size when portfolio drawdown exceeds threshold).",
     ],
 }
 PLATFORM_DEFAULTS = PLATFORM_DEFAULTS_BY_VERIFIER["osc_e2a2b1c_lab"]

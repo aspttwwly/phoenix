@@ -84,6 +84,53 @@ def _classify_quadrant(q_z: float, q_y: float) -> str:
     return "Q3"
 
 
+def _classify_advancement(cand: dict[str, Any], quest: dict[str, Any], quad_id: str) -> tuple[str | None, str]:
+    """Data-driven classification of candidates deserving continued advancement (drives UI breathing halo).
+
+    Returns (tier, reason):
+      * 'active_go'       : Verified GO (all gates passed) — emerald-gold breathing beacon
+      * 'priority_refine' : High-value RE_ESTIMATE with positive holdout or Q1/ROBUST OOS — sapphire-amber beacon
+      * None              : Eliminated / no-effect / overfit — no breathing halo
+    """
+    verdict = str(cand.get("verdict") or "PENDING")
+    ev = cand.get("evaluation") or {}
+    m = ev.get("metrics") or {}
+    oos = ev.get("oos_validation") or {}
+    ho = ev.get("holdout_validation") or {}
+    rob = (cand.get("robustness_audit") or {}).get("label")
+    vid = str(quest.get("verifier_id") or ev.get("verifier_id") or "")
+
+    if verdict == "GO":
+        if ho.get("status") == "ok" and ho.get("passed"):
+            return "active_go", f"三池 GO · 盲测6年 {float(ho.get('stress_1_5x_net_pnl') or 0):+.0f}"
+        if oos.get("status") == "ok" and oos.get("passed"):
+            return "active_go", f"现役 GO · 窗外1.5x {float(oos.get('stress_1_5x_net_pnl') or 0):+.0f}"
+        return "active_go", "现役 GO · 全硬门通过"
+
+    if verdict != "RE_ESTIMATE":
+        return None, ""
+
+    main_15 = float(m.get("stress_1_5x_net_pnl") if m.get("stress_1_5x_net_pnl") is not None else (m.get("net_pnl") or 0.0))
+    if ho.get("status") == "ok":
+        ho_net = float(ho.get("stress_1_5x_net_pnl") or 0.0)
+        ho_ex1 = float(ho.get("net_pnl_ex_top1") or 0.0)
+        ho_dd = float(ho.get("max_drawdown") or 1.0)
+        if ho_net > 0.0 and main_15 > 0.0 and (ho_ex1 > 0.0 or ho_dd <= 0.12):
+            if ho_ex1 > 0.0:
+                return "priority_refine", f"重点攻关 · 盲测6年 {ho_net:+.0f} / 剔Top1 {ho_ex1:+.0f}"
+            return "priority_refine", f"止血突破 · 盲测6年 {ho_net:+.0f} / DD {ho_dd * 100:.1f}%"
+        return None, ""
+
+    if vid in {"osc_e2a2b1c_lab", "right_trend_v1"}:
+        if quad_id == "Q1" and oos.get("status") == "ok" and oos.get("passed") and rob == "ROBUST":
+            return "priority_refine", f"Q1 稳健候选 · 窗外 {float(oos.get('stress_1_5x_net_pnl') or 0):+.0f}"
+        return None, ""
+
+    if quad_id == "Q1" and float(cand.get("score") or 0.0) >= 65.0:
+        return "priority_refine", "Q1 高分待推进"
+    return None, ""
+
+
 def _compute_plan_b_candidate(cand: dict[str, Any], quest: dict[str, Any]) -> tuple[float, float, str, str]:
     """Compute Plan B normalized (q_z=Gain, q_y=SafetyMargin, quadrant, detail) in [-0.92, +0.92].
 
@@ -367,6 +414,7 @@ def build_lineage_graph(
         # Register every participating model family on L0 so all models (Gemini/DeepSeek/GPT/Qwen/etc.) are visible
         origin_id = ensure_origin(fam_key, fam_label, color)
         q_z, q_y, quad_id, q_detail = _compute_plan_b_candidate(c, q)
+        adv_tier, adv_reason = _classify_advancement(c, q, quad_id)
 
         nodes.append(
             {
@@ -392,6 +440,8 @@ def build_lineage_graph(
                 "q_y": q_y,
                 "quadrant": quad_id,
                 "q_detail": q_detail,
+                "advancement_tier": adv_tier,
+                "advancement_reason": adv_reason,
                 "created_at": c.get("created_at") or "",
                 "cross_domain_lens": c.get("cross_domain_lens") or "",
                 "hypothesis": c.get("hypothesis") or "",
@@ -474,6 +524,8 @@ def build_lineage_graph(
                 "q_y": 0.68 if idx == 0 else 0.80,
                 "quadrant": "Q1",
                 "q_detail": f"前向锁定 · 已记账 {lr.get('forward_days', 0)} 交易日",
+                "advancement_tier": "active_go",
+                "advancement_reason": f"实盘前向跟踪中（{lr.get('forward_days', 0)} 交易日）",
                 "created_at": tr.get("locked_at") or tr.get("created_at") or "",
                 "lineage_source": "recorded",
                 "hypothesis": lr.get("status_note") or f"自 {tr.get('start_date')} 锁定 {len(entries)} 支策略进行不可篡改前向盲测。",
@@ -538,6 +590,8 @@ def build_lineage_graph(
                 "q_y": pq_y,
                 "quadrant": p_quad,
                 "q_detail": f"[{sample_tag}] 6年1.5x {p_net:+.0f} · DD {p_dd * 100:.1f}% · 共同持仓相关 {metrics.get('corr_co_invested', '—')}",
+                "advancement_tier": "active_go" if sample_tag == "HOLDOUT" else None,
+                "advancement_reason": f"盲测正交组合（相关 {metrics.get('corr_co_invested', '—')}）" if sample_tag == "HOLDOUT" else "",
                 "created_at": pev.get("created_at") or "",
                 "lineage_source": "recorded",
                 "hypothesis": str(pev.get("notes") or ""),
@@ -680,5 +734,6 @@ def build_lineage_graph(
             "robust": sum(1 for n in nodes if n.get("robustness") == "ROBUST"),
             "shadows": sum(1 for n in nodes if n["kind"] == "shadow"),
             "portfolios": sum(1 for n in nodes if n["kind"] == "synergy"),
+            "advancement_priority": sum(1 for n in nodes if n.get("advancement_tier")),
         },
     }

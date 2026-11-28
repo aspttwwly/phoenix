@@ -357,6 +357,19 @@
 
           <!-- Passed / Shortlisted Crystal Card on Right -->
           <template v-if="tr.passedPool">
+            <!-- Data-driven Breathing Beacon Aura for worthy advancement candidates (T1/T2/T3) -->
+            <rect
+              v-if="tr.advancementTier"
+              :x="POOL_X - 3"
+              :y="tr.endY - 29"
+              :width="W - POOL_X - 14"
+              height="58"
+              rx="9.5"
+              fill="none"
+              :stroke="tr.advancementTier === 'active_go' ? '#36941b' : '#2563eb'"
+              stroke-width="2.2"
+              :class="{ 'sieve-beacon-aura': !reduceMotion }"
+            />
             <rect
               :x="POOL_X"
               :y="tr.endY - 26"
@@ -365,7 +378,7 @@
               rx="7"
               :fill="selectedCandidateId === tr.id ? 'url(#sieve-crystal-sheen)' : '#ffffff'"
               :stroke="tr.stroke"
-              :stroke-width="selectedCandidateId === tr.id ? 2.1 : 1.25"
+              :stroke-width="selectedCandidateId === tr.id ? 2.1 : (tr.advancementTier ? 1.7 : 1.25)"
               filter="url(#sieve-card-shadow)"
             />
             <rect
@@ -376,10 +389,20 @@
               rx="2.2"
               :fill="tr.stroke"
             />
-            <!-- Receiver dock dot -->
-            <circle :cx="POOL_X" :cy="tr.endY" r="3" :fill="tr.stroke" stroke="#ffffff" stroke-width="1.2" />
+            <!-- Receiver dock dot + pulsing halo -->
+            <circle
+              v-if="tr.advancementTier && !reduceMotion"
+              :cx="POOL_X"
+              :cy="tr.endY"
+              r="7.5"
+              fill="none"
+              :stroke="tr.advancementTier === 'active_go' ? '#d4a11a' : '#2563eb'"
+              stroke-width="1.6"
+              class="sieve-beacon-pulse"
+            />
+            <circle :cx="POOL_X" :cy="tr.endY" r="3.2" :fill="tr.stroke" stroke="#ffffff" stroke-width="1.2" />
             <text :x="POOL_X + 11" :y="tr.endY - 8" font-size="11" :fill="tr.stroke" font-weight="700" class="mono">
-              {{ tr.verdict }} · {{ tr.scoreText }}{{ tr.shadowRole ? (tr.shadowRole === 'primary' ? ' ★影子主线' : ' ★影子挑战') : (tr.selectedForDelivery ? ' ★' : '') }}
+              {{ tr.verdict }} · {{ tr.scoreText }}{{ tr.advancementBadge }}{{ tr.shadowRole ? (tr.shadowRole === 'primary' ? ' ★影子主线' : ' ★影子挑战') : (tr.selectedForDelivery ? ' ★' : '') }}
             </text>
             <text :x="POOL_X + 11" :y="tr.endY + 8" font-size="12" fill="#171b16" font-weight="700">
               {{ tr.shortTitle }}
@@ -448,6 +471,7 @@
         <span><i style="background:#c93b32"></i>撞红线淘汰</span>
         <span v-if="hasOosGate"><i style="background:#c27416"></i>未过窗外复核</span>
         <span><i style="background:#767d75"></i>无增量记入记忆</span>
+        <span><i class="sieve-leg-beacon"></i>呼吸光环=值得继续推进</span>
       </div>
       <div class="sieve-telemetry" aria-live="polite">
         <span class="sieve-tel-badge">TELEMETRY</span>
@@ -760,6 +784,23 @@ const tracks = computed(() => {
       blocked: hasOosGate.value && gIdx === 4 && !oosPassed,
       oosPass: hasOosGate.value && gIdx === 4 && oosChecked && oosPassed,
     }))
+    const ho = cand.evaluation?.holdout_validation
+    const main15 = Number(cand.evaluation?.metrics?.stress_1_5x_net_pnl ?? cand.evaluation?.metrics?.net_pnl ?? 0)
+    const hoOk = ho && ho.status === 'ok'
+    let advancementTier = ''
+    let advancementBadge = ''
+    if (cand.verdict === 'GO' || shadowRoleById.value[cand.candidate_id]) {
+      advancementTier = 'active_go'
+      advancementBadge = ' ✦主力'
+    } else if (cand.verdict === 'RE_ESTIMATE') {
+      if (hoOk && Number(ho.stress_1_5x_net_pnl || 0) > 0 && main15 > 0 && (Number(ho.net_pnl_ex_top1 || 0) > 0 || Number(ho.max_drawdown || 1) <= 0.12)) {
+        advancementTier = 'priority_refine'
+        advancementBadge = ' ✦值得攻关'
+      } else if (!hoOk && oosChecked && oosPassed && cand.robustness_audit?.label === 'ROBUST') {
+        advancementTier = 'priority_refine'
+        advancementBadge = ' ✦稳健候选'
+      }
+    }
     result.push({
       id: cand.candidate_id,
       fullName: cand.name,
@@ -769,6 +810,8 @@ const tracks = computed(() => {
       metricHint: compactMetricHint(cand),
       selectedForDelivery: !!cand.selected_for_delivery,
       shadowRole: shadowRoleById.value[cand.candidate_id] || '',
+      advancementTier,
+      advancementBadge,
       passedPool: true,
       oosChecked,
       oosPassed,
@@ -963,6 +1006,23 @@ const handleEmitterClick = (routeId) => {
   0%, 100% { stroke-opacity: 0.95; }
   50% { stroke-opacity: 0.45; }
 }
+.sieve-beacon-aura {
+  animation: sieveBeaconBreath 2.6s ease-in-out infinite;
+}
+.sieve-beacon-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sieveBeaconRing 2.6s ease-in-out infinite;
+}
+@keyframes sieveBeaconBreath {
+  0%, 100% { stroke-opacity: 0.22; stroke-width: 1.6; }
+  50% { stroke-opacity: 0.78; stroke-width: 3.1; }
+}
+@keyframes sieveBeaconRing {
+  0%, 100% { stroke-opacity: 0.25; transform: scale(0.85); }
+  50% { stroke-opacity: 0.85; transform: scale(1.22); }
+}
+.sieve-leg-beacon { background: #36941b; box-shadow: 0 0 0 2px rgba(212, 161, 26, 0.45); }
 
 .sieve-footer {
   display: flex;

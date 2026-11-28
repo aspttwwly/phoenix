@@ -1855,6 +1855,15 @@ def _simulate_right_trend_portfolio(
     vol_target_f = max(0.001, min(0.02, float(vol_target_pos))) if vol_target_pos is not None else None
     cooldown_days = max(0, min(60, int(spec.get("cooldown_days", 0) or 0)))
     max_positions = max(2, min(15, int(spec.get("max_positions", 8))))
+    # T2 Bear-Market Retreat & Regime Shield parameters (all optional, strictly T-1 causal)
+    breadth20_entry_f = float(spec["breadth20_entry_min"]) if spec.get("breadth20_entry_min") is not None else None
+    breadth20_exit_f = float(spec["breadth20_exit_min"]) if spec.get("breadth20_exit_min") is not None else None
+    breadth_slope_min = float(spec["breadth_slope_min"]) if spec.get("breadth_slope_min") is not None else None
+    pool_ma_entry_w = max(10, min(180, int(spec["pool_ma_entry_win"]))) if spec.get("pool_ma_entry_win") is not None else None
+    pool_ma_exit_w = max(5, min(120, int(spec["pool_ma_exit_win"]))) if spec.get("pool_ma_exit_win") is not None else None
+    max_ext_fast = float(spec["max_ext_from_fast_ma"]) if spec.get("max_ext_from_fast_ma") is not None else None
+    time_stop_days = max(3, min(40, int(spec["time_stop_days"]))) if spec.get("time_stop_days") is not None else None
+    dd_throttle_pct = float(spec["dd_throttle_pct"]) if spec.get("dd_throttle_pct") is not None else None
 
     initial_cash = 200000.0
     cap_slot = initial_cash / max_positions
@@ -1893,11 +1902,50 @@ def _simulate_right_trend_portfolio(
             "ma_fast": _rolling_mean(ac, fast_ma_w),
             "ma_slow": _rolling_mean(ac, slow_ma_w),
             "ma_exit": _rolling_mean(ac, exit_ma_w_int) if exit_ma_w_int else None,
+            "ma20": _rolling_mean(ac, 20),
             "ma60": _rolling_mean(ac, 60),
+            "rets": rets,
             "std20": _rolling_std(rets, 20),
             "std10": _rolling_std(rets, 10),
             "std40": _rolling_std(rets, 40),
         }
+
+    # Strictly causal equal-weight pool index & fast MA20 breadth series over full calendar (<= truncate_before)
+    full_cal = [d for d in calendar if truncate_before is None or d <= truncate_before]
+    pool_idx_series: list[float] = []
+    b20_by_day: dict[str, float] = {}
+    b20_list: list[float] = []
+    cal_pos: dict[str, int] = {}
+    cur_pool_idx = 1.0
+    need_pool_regime = any(
+        x is not None for x in (breadth20_entry_f, breadth20_exit_f, breadth_slope_min, pool_ma_entry_w, pool_ma_exit_w)
+    )
+    if need_pool_regime:
+        for c_i, d in enumerate(full_cal):
+            cal_pos[d] = c_i
+            r_sum = 0.0
+            r_cnt = 0
+            ab20 = 0
+            tot20 = 0
+            for sd in sym_data.values():
+                si = sd["idx"].get(d)
+                if si is not None:
+                    if si > 0:
+                        r_sum += sd["rets"][si]
+                        r_cnt += 1
+                    m20 = sd["ma20"][si]
+                    if m20 is not None:
+                        tot20 += 1
+                        if sd["ac"][si] >= m20:
+                            ab20 += 1
+            if r_cnt > 0:
+                cur_pool_idx *= max(0.5, 1.0 + (r_sum / r_cnt))
+            pool_idx_series.append(cur_pool_idx)
+            b20_val = (ab20 / tot20) if tot20 > 0 else 0.0
+            b20_by_day[d] = b20_val
+            b20_list.append(b20_val)
+    pool_ma_entry_arr = _rolling_mean(pool_idx_series, pool_ma_entry_w) if (need_pool_regime and pool_ma_entry_w) else []
+    pool_ma_exit_arr = _rolling_mean(pool_idx_series, pool_ma_exit_w) if (need_pool_regime and pool_ma_exit_w) else []
 
     cash = initial_cash
     holdings: dict[str, dict[str, Any]] = {}
@@ -1964,6 +2012,10 @@ def _simulate_right_trend_portfolio(
                     budget = min(cash, cap_slot, vol_budget)
                 else:
                     budget = min(cash, cap_slot)
+                if dd_throttle_pct is not None and peak_equity > 0:
+                    cur_eq_est = cash + sum(h["last_val"] for h in holdings.values())
+                    if (peak_equity - cur_eq_est) / peak_equity >= dd_throttle_pct:
+                        budget *= 0.5
                 qty, _step = _calc_order_qty(budget, px, qrules, sym, legacy_v1=False)
                 if qty <= 0:
                     continue
@@ -1980,6 +2032,7 @@ def _simulate_right_trend_portfolio(
                     "entry_adj": entry_adj,
                     "entry_ac": sd["ao"][i],
                     "peak_ac": sd["ac"][i],
+                    "entry_day_idx": day_idx,
                     "last_val": qty * sd["close"][i],
                 }
         pending = carried_sells
@@ -2001,7 +2054,7 @@ def _simulate_right_trend_portfolio(
         if peak_equity > 0:
             max_dd = max(max_dd, (peak_equity - eq) / peak_equity)
 
-        # Pool breadth at close t (share of pool stocks >= MA60)
+        # Pool breadth at close t (share of pool stocks >= MA60) + optional causal regime shield
         above = total_b = 0
         for sd in sym_data.values():
             i = sd["idx"].get(day)
@@ -2010,6 +2063,24 @@ def _simulate_right_trend_portfolio(
                 if sd["ac"][i] >= sd["ma60"][i]:
                     above += 1
         breadth = (above / total_b) if total_b > 0 else 0.0
+        c_pos = cal_pos.get(day) if need_pool_regime else None
+        b20_now = b20_by_day.get(day, 0.0) if need_pool_regime else 1.0
+        b20_slope = (
+            (b20_list[c_pos] - b20_list[c_pos - 5])
+            if (need_pool_regime and c_pos is not None and c_pos >= 5)
+            else 0.0
+        )
+        pool_entry_ok = True
+        if pool_ma_entry_w is not None and c_pos is not None:
+            pma = pool_ma_entry_arr[c_pos]
+            pool_entry_ok = (pma is not None) and (pool_idx_series[c_pos] >= pma)
+        pool_exit_hit = False
+        if pool_ma_exit_w is not None and c_pos is not None:
+            pmx = pool_ma_exit_arr[c_pos]
+            pool_exit_hit = (pmx is not None) and (pool_idx_series[c_pos] < pmx)
+        b20_entry_ok = (breadth20_entry_f is None) or (b20_now >= breadth20_entry_f)
+        b20_exit_hit = (breadth20_exit_f is not None) and (b20_now < breadth20_exit_f)
+        b_slope_ok = (breadth_slope_min is None) or (b20_slope >= breadth_slope_min)
 
         # Exits at close t (T+1 open execution)
         pending_sells = {item[0] for item in pending if item[1] == "sell"}
@@ -2025,13 +2096,18 @@ def _simulate_right_trend_portfolio(
             hit_trail = ac <= hld["peak_ac"] * (1.0 - trail_stop_pct)
             hit_ma = bool(sd["ma_exit"] is not None and sd["ma_exit"][i] is not None and ac < sd["ma_exit"][i])
             hit_br = bool(breadth_exit_f is not None and breadth < breadth_exit_f)
-            if hit_hard or hit_trail or hit_ma or hit_br:
+            hit_time = bool(
+                time_stop_days is not None
+                and (day_idx - int(hld.get("entry_day_idx", day_idx))) >= time_stop_days
+                and ac < hld["entry_ac"] * 1.01
+            )
+            if hit_hard or hit_trail or hit_ma or hit_br or b20_exit_hit or pool_exit_hit or hit_time:
                 pending.append((sym, "sell", hit_hard))
                 pending_sells.add(sym)
 
         # Entries at close t (T+1 open execution)
         free_slots = max_positions - (len(holdings) - len(pending_sells))
-        if free_slots > 0 and breadth >= breadth_entry_min:
+        if free_slots > 0 and breadth >= breadth_entry_min and b20_entry_ok and b_slope_ok and pool_entry_ok and (not b20_exit_hit) and (not pool_exit_hit):
             cands: list[tuple[float, str]] = []
             for sym, sd in sym_data.items():
                 if sym in holdings or day_idx < cooldown_until_idx.get(sym, -1):
@@ -2047,6 +2123,8 @@ def _simulate_right_trend_portfolio(
                 if not mf or not ms or not ms_prev or not s20 or s20 <= 1e-6 or ms_prev <= 0:
                     continue
                 if not (ac > mf > ms):
+                    continue
+                if max_ext_fast is not None and (ac / mf - 1.0) > max_ext_fast:
                     continue
                 if (ms / ms_prev - 1.0) < slow_slope_min:
                     continue

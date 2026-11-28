@@ -42,7 +42,18 @@
           <button type="button" class="l3d-seg-btn" :class="{ 'is-active': cameraPreset === 'side' }" @click="setPreset('side')">侧视 Y-Z</button>
         </div>
 
-        <button v-if="focusedNodeId || quadrantFilter || stageFilter !== null" type="button" class="l3d-clear-btn" @click="clearAllFilters">
+        <button
+          v-if="advancementCount > 0"
+          type="button"
+          class="l3d-beacon-btn"
+          :class="{ 'is-active': onlyAdvancement }"
+          title="高亮并仅聚焦值得继续推进的现役主力(T1)与跨池重点攻关(T2/T3)方案"
+          @click="toggleOnlyAdvancement"
+        >
+          ✦ 值得推进 ({{ advancementCount }})
+        </button>
+
+        <button v-if="focusedNodeId || quadrantFilter || stageFilter !== null || onlyAdvancement" type="button" class="l3d-clear-btn" @click="clearAllFilters">
           ✕ 清除聚焦/筛选
         </button>
       </div>
@@ -130,6 +141,9 @@
             >
               <span class="l3d-dot" :style="{ background: nodeFill(n) }"></span>
               <strong>{{ n.name }}</strong>
+              <span v-if="n.advancement_tier" class="l3d-adv-badge" :class="`is-${n.advancement_tier}`">
+                {{ n.advancement_tier === 'active_go' ? '✦ 主力' : '✦ 攻关' }}
+              </span>
               <span v-if="n.quadrant" class="l3d-qbadge" :class="`is-${n.quadrant.toLowerCase()}`">{{ n.quadrant }}</span>
               <span class="l3d-verdict-tag" :class="verdictClass(n)">{{ verdictText(n) }}</span>
               <span v-if="n.robustness && n.kind === 'candidate'" class="l3d-rob-tag" :class="`is-${String(n.robustness).toLowerCase()}`">
@@ -190,6 +204,7 @@
           <span class="l3d-leg"><i style="background:#6d7d90"></i>无增量 / 证伪</span>
           <span class="l3d-leg"><i style="background:#0e7490"></i>前向影子</span>
           <span class="l3d-leg"><i style="background:#7c3aed"></i>证伪转向 / 盲测组合</span>
+          <span class="l3d-leg"><i class="l3d-leg-beacon"></i>呼吸光环=值得继续推进</span>
           <span class="l3d-leg-axis">
             {{ layoutMode === 'quadrant' ? '方案B · X:阶层 Z:目标增量 Y:安全裕度 · 十字虚线=(0,0)红线' : '实线=实录 · 短虚线=回填血缘 · X:阶层 Y:证据 Z:分支' }}
           </span>
@@ -227,6 +242,9 @@
           >
             <div class="l3d-step-top">
               <span class="l3d-stage-tag">{{ stageShort(step.stage) }}</span>
+              <span v-if="step.advancement_tier" class="l3d-adv-badge" :class="`is-${step.advancement_tier}`">
+                {{ step.advancement_tier === 'active_go' ? '✦ T1 主力' : '✦ 值得攻关' }}
+              </span>
               <span v-if="step.quadrant" class="l3d-qbadge" :class="`is-${step.quadrant.toLowerCase()}`">{{ step.quadrant }}</span>
               <span class="l3d-verdict-tag" :class="verdictClass(step)">{{ verdictText(step) }}</span>
               <span v-if="step.robustness && step.kind === 'candidate'" class="l3d-rob-tag" :class="`is-${String(step.robustness).toLowerCase()}`">
@@ -244,6 +262,7 @@
             </div>
             <div class="l3d-step-meta">{{ step.model_snapshot || step.model_label }} · {{ step.quest_title }}</div>
 
+            <p v-if="step.advancement_reason" class="l3d-step-adv">✦ 推进依据：{{ step.advancement_reason }}</p>
             <p v-if="step.q_detail" class="l3d-step-meta">方案 B 象限坐标：{{ step.q_detail }}</p>
 
             <p v-if="step.branch_reason || step.hypothesis" class="l3d-step-reason">
@@ -277,7 +296,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   QUADRANT_META,
   computeLineageSpotlight,
@@ -297,10 +316,12 @@ const props = defineProps({
 const emit = defineEmits(['change-scope', 'locate-candidate', 'select-node'])
 
 const canvasRef = ref(null)
+const reduceMotion = inject('workspaceReduceMotion', ref(false))
 const viewMode = ref('3d')
 const layoutMode = ref('topology')
 const stageFilter = ref(null)
 const quadrantFilter = ref('')
+const onlyAdvancement = ref(false)
 
 // Camera orbital angles & smooth interpolation target
 const cameraPreset = ref('iso')
@@ -320,6 +341,7 @@ const hoveredTooltip = ref(null)
 let projectedNodes = []
 let projectedEdges = []
 let rafId = null
+let idleTimerId = null
 let animTime = 0
 let lastActivityAt = Date.now()
 const IDLE_PAUSE_MS = 6000
@@ -356,9 +378,13 @@ const topTransitions = computed(() => {
 })
 
 const hasQuadrantFilter = computed(() => layoutMode.value === 'quadrant' && (stageFilter.value !== null || !!quadrantFilter.value))
+const advancementCount = computed(() => nodes.value.filter((n) => !!n.advancement_tier).length)
 
 const filteredListNodes = (stageNum) => {
-  const list = nodesByStage.value[stageNum] || []
+  let list = nodesByStage.value[stageNum] || []
+  if (onlyAdvancement.value) {
+    list = list.filter((n) => !!n.advancement_tier)
+  }
   if (!hasQuadrantFilter.value) return list
   return list.filter((n) => matchesQuadrantFilter(n, { stageFilter: stageFilter.value, quadrantFilter: quadrantFilter.value }))
 }
@@ -423,6 +449,10 @@ const fmtSigned = (v) => {
 const wakeRender = () => {
   lastActivityAt = Date.now()
   if (viewMode.value !== '3d' || globalThis.document?.visibilityState === 'hidden') return
+  if (idleTimerId) {
+    globalThis.clearTimeout(idleTimerId)
+    idleTimerId = null
+  }
   if (!rafId) {
     rafId = globalThis.requestAnimationFrame(renderFrame)
   }
@@ -468,6 +498,12 @@ const clearAllFilters = () => {
   focusedEdgeId.value = ''
   quadrantFilter.value = ''
   stageFilter.value = null
+  onlyAdvancement.value = false
+  wakeRender()
+}
+
+const toggleOnlyAdvancement = () => {
+  onlyAdvancement.value = !onlyAdvancement.value
   wakeRender()
 }
 
@@ -722,7 +758,8 @@ const renderFrame = () => {
     const avgDepth = screenPts.reduce((acc, q) => acc + q.depth, 0) / screenPts.length
     const isModelEmit = e.kind === 'model_emit'
     const passesQ = !qFilterActive || matchesQuadrantFilter(sn, filterOpts) || matchesQuadrantFilter(tn, filterOpts)
-    const isActive = (!hasFocus ? !isModelEmit : activeEdges.has(e.id)) && passesQ
+    const passesAdv = !onlyAdvancement.value || !!sn.advancement_tier || !!tn.advancement_tier
+    const isActive = (!hasFocus ? !isModelEmit : activeEdges.has(e.id)) && passesQ && passesAdv
     const isExactEdge = focusedEdgeId.value === e.id || hoveredId.value === e.id
     edgeRenderList.push({ e, sn, tn, screenPts, avgDepth, isActive, isExactEdge, isModelEmit })
     if (!isModelEmit) {
@@ -777,35 +814,69 @@ const renderFrame = () => {
     ctx.restore()
   }
 
-  // 5. 3D Crystal Nodes
+  // 5. 3D Crystal Nodes (with Dynamic Breathing Beacon Halos for advancement_tier nodes)
   const nodeRenderList = []
   for (const n of nodes.value) {
     if (isQuadMode && stageFilter.value !== null && n.stage !== stageFilter.value) continue
     const pr = project3DPoint(worldPosForNode(n, curLayout), cam, w, h)
     const passesQ = !qFilterActive || matchesQuadrantFilter(n, filterOpts)
-    const isActive = (!hasFocus || activeNodes.has(n.id)) && passesQ
+    const passesAdv = !onlyAdvancement.value || !!n.advancement_tier
+    const isActive = (!hasFocus || activeNodes.has(n.id)) && passesQ && passesAdv
     const isFocused = focusedNodeId.value === n.id
     const isHovered = hoveredId.value === n.id
     const baseR = n.verdict === 'GO' || n.kind === 'shadow' || n.kind === 'synergy'
       ? 8.5
-      : n.robustness === 'ROBUST'
-        ? 7.2
-        : n.kind === 'origin'
+      : n.advancement_tier === 'priority_refine'
+        ? 7.4
+        : n.robustness === 'ROBUST'
           ? 7.0
-          : 5.2
+          : n.kind === 'origin'
+            ? 7.0
+            : 5.2
     const r = Math.max(3.6, baseR * Math.min(1.35, Math.max(0.7, pr.scale / 85)))
     nodeRenderList.push({ n, pr, r, isActive, isFocused, isHovered })
   }
   nodeRenderList.sort((a, b) => (Number(a.isActive) - Number(b.isActive)) || (b.pr.depth - a.pr.depth))
   projectedNodes = nodeRenderList
 
+  const breathWave = reduceMotion.value ? 0.55 : (0.5 + 0.5 * Math.sin(animTime * 2.6))
   for (const item of nodeRenderList) {
     const { n, pr, r, isActive, isFocused, isHovered } = item
     const fill = nodeFill(n)
     ctx.save()
     ctx.globalAlpha = isFocused || isHovered ? 1.0 : isActive ? 0.95 : 0.14
 
-    if (isFocused || isHovered || n.verdict === 'GO' || n.robustness === 'ROBUST' || n.kind === 'shadow' || n.kind === 'synergy') {
+    // Dynamic Breathing Halo for data-driven advancement_tier nodes (T1 active_go & T2/T3 priority_refine)
+    if (n.advancement_tier && isActive) {
+      const isMainGo = n.advancement_tier === 'active_go'
+      const haloColor = isMainGo ? '#2e9e2b' : '#1d6ce0'
+      const outerColor = isMainGo ? '#d4a11a' : '#d97706'
+      const haloR = r + 5.5 + breathWave * 8.5
+      const grad = ctx.createRadialGradient(pr.sx, pr.sy, r * 0.6, pr.sx, pr.sy, haloR + 4)
+      grad.addColorStop(0, isMainGo ? 'rgba(64, 174, 48, 0.34)' : 'rgba(29, 108, 224, 0.28)')
+      grad.addColorStop(0.6, isMainGo ? 'rgba(212, 161, 26, 0.16)' : 'rgba(217, 119, 6, 0.14)')
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)')
+      ctx.save()
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.arc(pr.sx, pr.sy, haloR + 4, 0, Math.PI * 2)
+      ctx.fill()
+      // Concentric breathing pulse ring
+      ctx.beginPath()
+      ctx.arc(pr.sx, pr.sy, r + 3.5 + breathWave * 6.5, 0, Math.PI * 2)
+      ctx.strokeStyle = outerColor
+      ctx.lineWidth = isMainGo ? 1.8 : 1.45
+      ctx.globalAlpha = 0.22 + (1.0 - breathWave) * 0.55
+      ctx.stroke()
+      // Crisp inner beacon ring
+      ctx.beginPath()
+      ctx.arc(pr.sx, pr.sy, r + 3.0, 0, Math.PI * 2)
+      ctx.strokeStyle = haloColor
+      ctx.lineWidth = 1.4
+      ctx.globalAlpha = 0.72
+      ctx.stroke()
+      ctx.restore()
+    } else if (isFocused || isHovered || n.verdict === 'GO' || n.robustness === 'ROBUST' || n.kind === 'shadow' || n.kind === 'synergy') {
       ctx.beginPath()
       ctx.arc(pr.sx, pr.sy, r + (isFocused ? 6 : 3.5), 0, Math.PI * 2)
       ctx.strokeStyle = isFocused ? '#111827' : fill
@@ -834,7 +905,7 @@ const renderFrame = () => {
       ctx.stroke()
     }
 
-    const showLabel = isFocused || isHovered || (hasFocus && isActive) || (!hasFocus && (n.verdict === 'GO' || n.kind === 'shadow' || n.kind === 'synergy' || n.kind === 'origin'))
+    const showLabel = isFocused || isHovered || (hasFocus && isActive) || (onlyAdvancement.value && !!n.advancement_tier) || (!hasFocus && (n.verdict === 'GO' || n.advancement_tier === 'priority_refine' || n.kind === 'shadow' || n.kind === 'synergy' || n.kind === 'origin'))
     if (showLabel) {
       const shortName = n.name.length > 16 ? `${n.name.slice(0, 15)}…` : n.name
       ctx.font = `${isFocused ? '700' : '600'} ${isFocused ? 11.5 : 10}px "Segoe UI", system-ui, sans-serif`
@@ -856,11 +927,20 @@ const renderFrame = () => {
 
   ctx.restore()
 
-  // Energy-saving idle stop: keep animating while camera settles or recent user interaction (< IDLE_PAUSE_MS)
+  // Energy-saving idle stop: keep animating while camera settles, recent interaction, or visible breathing beacons (pauses 100% when tab hidden or reduced-motion!)
   const settling = Math.abs(dyaw) > 0.001 || Math.abs(dpitch) > 0.001 || Math.abs(dzoom) > 0.001
   const activeRecently = dragging.value || (Date.now() - lastActivityAt < IDLE_PAUSE_MS)
+  const hasVisibleBeacons = !reduceMotion.value && advancementCount.value > 0
   if (settling || activeRecently) {
     rafId = globalThis.requestAnimationFrame(renderFrame)
+  } else if (hasVisibleBeacons && !idleTimerId) {
+    // Low-power ~20fps breathing tick while idle so beacons pulse smoothly without burning CPU
+    idleTimerId = globalThis.setTimeout(() => {
+      idleTimerId = null
+      if (viewMode.value === '3d' && globalThis.document?.visibilityState !== 'hidden' && !rafId) {
+        rafId = globalThis.requestAnimationFrame(renderFrame)
+      }
+    }, 48)
   }
 }
 
@@ -979,12 +1059,20 @@ const onCanvasKeydown = (evt) => {
   }
 }
 
+const stopRenderLoops = () => {
+  if (rafId) {
+    globalThis.cancelAnimationFrame(rafId)
+    rafId = null
+  }
+  if (idleTimerId) {
+    globalThis.clearTimeout(idleTimerId)
+    idleTimerId = null
+  }
+}
+
 const onVisibilityChange = () => {
   if (globalThis.document?.visibilityState === 'hidden') {
-    if (rafId) {
-      globalThis.cancelAnimationFrame(rafId)
-      rafId = null
-    }
+    stopRenderLoops()
   } else {
     wakeRender()
   }
@@ -999,7 +1087,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   globalThis.document?.removeEventListener('visibilitychange', onVisibilityChange)
-  if (rafId) globalThis.cancelAnimationFrame(rafId)
+  stopRenderLoops()
 })
 </script>
 
@@ -1015,6 +1103,14 @@ onUnmounted(() => {
 .l3d-seg-btn:last-child { border-right: none; }
 .l3d-seg-btn.is-active { background: #233020; color: #ffffff; font-weight: 600; }
 .l3d-clear-btn { border: 1px solid #c89d98; background: #fdf2f0; color: #8f221a; border-radius: 6px; padding: 4px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.l3d-beacon-btn { border: 1px solid #c79a26; background: #fdf8e7; color: #7c5604; border-radius: 6px; padding: 4px 9px; font-size: 11.5px; font-weight: 700; cursor: pointer; transition: all 140ms ease; }
+.l3d-beacon-btn:hover { background: #faefc8; }
+.l3d-beacon-btn.is-active { background: #265908; color: #ffffff; border-color: #265908; box-shadow: 0 0 0 2px rgba(62, 134, 24, 0.28); }
+.l3d-leg-beacon { background: #d4a11a; box-shadow: 0 0 0 2px rgba(46, 158, 43, 0.35); }
+.l3d-adv-badge { font: 9.5px var(--mono); padding: 1px 6px; border-radius: 999px; font-weight: 700; }
+.l3d-adv-badge.is-active_go { background: #e2f5d3; color: #1f5c06; border: 1px solid #8ec262; }
+.l3d-adv-badge.is-priority_refine { background: #e6f0fd; color: #174da3; border: 1px solid #8eb5ea; }
+.l3d-step-adv { margin: 3px 0 0; font-size: 11px; font-weight: 600; color: #1f5c06; background: #eef7e6; border-radius: 4px; padding: 2px 6px; }
 
 .l3d-quad-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid #c7cdbf; border-radius: 7px; background: linear-gradient(180deg, #fbfcf8 0%, #f3f5ec 100%); }
 .l3d-quad-row, .l3d-quad-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
