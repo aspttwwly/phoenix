@@ -1,0 +1,691 @@
+"""Unit & HTTP API tests for Phoenix Research Studio (verifiers, multi-model auto-loop, memories & learning)."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from collaboration.engineering_store import EngineeringStore
+from collaboration.studio_service import StudioService
+from collaboration.studio_templates import INVERSE_FACTORY_DB
+from collaboration.studio_verifiers import run_verifier
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class StudioVerifierTests(unittest.TestCase):
+    def test_osc_verifier_enforces_causality_and_two_stage_hard_constraint(self):
+        contract = {
+            "verifier_config": {"dataset_path": "nonexistent_triggers_synthetic.json", "require_two_stage_tp": True},
+            "gates": {"min_closed_trades": 1, "min_closed_expectancy": -1000.0, "min_win_rate": 0.1, "max_drawdown": 0.5},
+        }
+        good = run_verifier("osc_e2a2b1c_lab", {"entry_scale": 0.9, "z_convergence_min": 0.05, "two_stage_tp": True}, contract)
+        self.assertIn(good["verdict"], {"GO", "RE_ESTIMATE", "NO_EFFECT"})
+        self.assertTrue(all(c["passed"] for c in good["checks"][:3]))
+
+        broken = run_verifier("osc_e2a2b1c_lab", {"two_stage_tp": False}, contract)
+        self.assertEqual(broken["verdict"], "FAIL_CLOSED")
+        self.assertFalse(broken["passed"])
+
+    def test_osc_verifier_v2_full_research_runs_multi_regime_subwindows_and_corr_overlay(self):
+        from collaboration.studio_templates import INVERSE_OSC_DATA
+
+        if not INVERSE_OSC_DATA.is_file():
+            self.skipTest("osc-research-202608-v2.json not available")
+        contract = {
+            "verifier_config": {
+                "dataset_path": str(INVERSE_OSC_DATA),
+                "evaluation_mode": "full_research",
+                "eval_start": "2024-08-01",
+                "eval_end": "2026-08-31",
+                "require_two_stage_tp": True,
+            },
+            "gates": {
+                "min_closed_trades": 25,
+                "min_closed_expectancy": 0.0,
+                "min_win_rate": 0.50,
+                "max_drawdown": 0.12,
+                "min_positive_subwindows": 3,
+                "max_top1_profit_share": 0.55,
+            },
+        }
+        res = run_verifier("osc_e2a2b1c_lab", {"rank_mode": "corr_composite", "two_stage_tp": True}, contract)
+        self.assertEqual(res["yardstick_version"], "v2_multi_regime_25m")
+        self.assertGreaterEqual(res["metrics"]["eval_days"], 450)
+        self.assertEqual(len(res["subwindows"]), 4)
+        self.assertTrue(res["checks"][0]["passed"])  # T-1 causality on CORR overlay
+        self.assertTrue(res["checks"][1]["passed"])  # sensitivity guard
+        self.assertTrue(res["checks"][2]["passed"])  # two-stage hard constraint
+        self.assertIn("top1_profit_share", res["metrics"])
+        self.assertIn("net_pnl_ex_top1", res["metrics"])
+
+    def test_osc_verifier_v3_out_of_fit_block_is_capped_before_fit_window(self):
+        from collaboration.studio_templates import EXTENDED_OSC_DATA, INVERSE_OSC_DATA
+
+        if not (INVERSE_OSC_DATA.is_file() and EXTENDED_OSC_DATA.is_file()):
+            self.skipTest("v2 or extended OSC dataset not available")
+        contract = {
+            "verifier_config": {
+                "dataset_path": str(INVERSE_OSC_DATA),
+                "evaluation_mode": "full_research",
+                "eval_start": "2024-08-01",
+                "eval_end": "2026-08-31",
+                "require_two_stage_tp": True,
+                # Deliberately ask for an end date inside the fit window: must be clamped below 2025-04-23
+                "oos_validation": {"dataset_path": str(EXTENDED_OSC_DATA), "eval_start": "2020-09-01", "eval_end": "2026-08-31", "fit_start": "2025-04-23"},
+            },
+            "gates": {"min_closed_trades": 25, "min_positive_subwindows": 3, "max_top1_profit_share": 0.55},
+        }
+        res = run_verifier("osc_e2a2b1c_lab", {"entry_scale": 0.85, "two_stage_tp": True}, contract)
+        oos = res["oos_validation"]
+        self.assertEqual(res["yardstick_version"], "v3_fit_aware")
+        self.assertEqual(oos["status"], "ok")
+        self.assertLess(oos["window"].split("..")[1], "2025-04-23")
+        self.assertEqual(len(oos["subwindows"]), 4)
+        self.assertIn("拟合窗外复核", [g["name"] for g in res["gates"]])
+        self.assertNotIn("trade_pnls", res["metrics"])
+        # The extended rebuild reproduces the v2 baseline exactly on the shared window
+        ext_contract = {"verifier_config": {**contract["verifier_config"], "dataset_path": str(EXTENDED_OSC_DATA)}, "gates": contract["gates"]}
+        ext_contract["verifier_config"].pop("oos_validation")
+        ext = run_verifier("osc_e2a2b1c_lab", {}, ext_contract)
+        self.assertAlmostEqual(ext["baseline_metrics"]["net_pnl"], res["baseline_metrics"]["net_pnl"], places=2)
+
+    def test_network_topology_verifier_catches_single_point_failure_and_zone_breach(self):
+        contract = {
+            "verifier_config": {"forbidden_zone_pairs": [["dmz", "db"]]},
+            "gates": {"max_latency_ms": 25.0, "max_cost": 110.0, "require_n_minus_1": True},
+        }
+        # Resilient ring with proper zone separation (dmz -> app -> db -> app2 -> dmz)
+        resilient = {
+            "nodes": [
+                {"id": "gw1", "zone": "dmz"},
+                {"id": "app1", "zone": "app"},
+                {"id": "app2", "zone": "app"},
+                {"id": "db1", "zone": "db"},
+            ],
+            "links": [
+                {"src": "gw1", "dst": "app1", "latency_ms": 4, "cost": 15},
+                {"src": "gw1", "dst": "app2", "latency_ms": 5, "cost": 15},
+                {"src": "app1", "dst": "db1", "latency_ms": 6, "cost": 20},
+                {"src": "app2", "dst": "db1", "latency_ms": 6, "cost": 20},
+                {"src": "app1", "dst": "app2", "latency_ms": 3, "cost": 10},
+            ],
+        }
+        res_ok = run_verifier("network_topology_v1", resilient, contract)
+        self.assertEqual(res_ok["verdict"], "GO")
+        self.assertTrue(res_ok["metrics"]["n_minus_1_survived"])
+
+        # Illegal direct dmz <-> db link must FAIL_CLOSED
+        bad_zone = {
+            **resilient,
+            "links": [*resilient["links"], {"src": "gw1", "dst": "db1", "latency_ms": 2, "cost": 5}],
+        }
+        res_bad = run_verifier("network_topology_v1", bad_zone, contract)
+        self.assertEqual(res_bad["verdict"], "FAIL_CLOSED")
+
+    def test_math_counterexample_hunter_distinguishes_survived_vs_refuted(self):
+        # True inequality: log(1+x) <= x for x in [0, 5]
+        ok = run_verifier(
+            "math_counterexample_v1",
+            {"lhs": "log(1 + x)", "rhs": "x", "relation": "<=", "variables": {"x": [0.0, 5.0]}, "samples": 120},
+            {},
+        )
+        self.assertEqual(ok["verdict"], "GO")
+        self.assertEqual(ok["metrics"]["proof_status"], "numeric_survived_not_formal_proof")
+
+        # False inequality: x**2 <= x on [0, 3] (fails for x > 1)
+        bad = run_verifier(
+            "math_counterexample_v1",
+            {"lhs": "x**2", "rhs": "x", "relation": "<=", "variables": {"x": [0.0, 3.0]}, "samples": 120},
+            {},
+        )
+        self.assertEqual(bad["verdict"], "NO_EFFECT")
+        self.assertTrue(bad["metrics"]["counterexample_found"])
+
+    def test_learning_rubric_verifier_requires_isomorphism_and_failure_boundary(self):
+        good = run_verifier(
+            "learning_rubric_v1",
+            {
+                "source_domain": "控制论",
+                "target_domain": "震荡均值回归交易",
+                "isomorphic_mapping": "偏离中枢对应误差信号 e(t)，两段止盈对应分阶段阻尼回拉，防止过冲导致重新失稳。",
+                "failure_boundary": "当系统受外生单边趋势持续注入能量时，负反馈假设失效并发生相变。",
+                "transfer_test": "若波动率突增 2 倍且一阶自相关转正，阻尼控制器为何应切换为停机而非加仓？",
+            },
+            {},
+        )
+        self.assertEqual(good["verdict"], "GO")
+        shallow = run_verifier("learning_rubric_v1", {"source_domain": "物理", "target_domain": "物理"}, {})
+        self.assertEqual(shallow["verdict"], "NO_EFFECT")
+
+
+class StudioServiceTests(unittest.TestCase):
+    def setUp(self):
+        import os
+        from unittest.mock import patch
+
+        self._env_patch = patch.dict(os.environ, {"PHOENIX_DISABLE_JEV_SENTINEL": "1"})
+        self._env_patch.start()
+        self.addCleanup(self._env_patch.stop)
+        self._tmp = tempfile.TemporaryDirectory(dir=REPO_ROOT / ".model_committee_backups")
+        self.addCleanup(self._tmp.cleanup)
+        self.data_root = Path(self._tmp.name)
+        self.store = EngineeringStore(self.data_root)
+
+    def test_read_only_inverse_memory_import_preserves_source_db_and_deduplicates(self):
+        before_sha = _file_sha256(INVERSE_FACTORY_DB) if INVERSE_FACTORY_DB.is_file() else None
+        service = StudioService(self.store, REPO_ROOT)
+        boot = service.bootstrap()
+        self.assertGreaterEqual(len(boot["quests"]), 1)
+        if before_sha:
+            self.assertGreaterEqual(boot["memory_count"], 20)
+            # Idempotent second import adds 0 duplicates
+            again = service.import_inverse_memories(quest_id=boot["quests"][0]["quest_id"])
+            self.assertEqual(again["imported_count"], 0)
+            self.assertEqual(again["skipped_existing"], 20)
+            self.assertEqual(_file_sha256(INVERSE_FACTORY_DB), before_sha)
+
+    def test_hybrid_equal_guidance_auto_loop_and_learning_exam_workflow(self):
+        call_log: list[str] = []
+
+        def fake_invoker(*, route_id, prompt, quest_id, role, timeout_seconds):
+            call_log.append(f"{route_id}:{role}")
+            if "反诘考官" in prompt and "学习者作答" not in prompt:
+                return {
+                    "receipt_id": "rec_exam",
+                    "route_id": route_id,
+                    "route_label": f"Mock {route_id}",
+                    "requested_model": "mock-model",
+                    "actual_model": "mock-model-v1",
+                    "actual_model_display": "mock-model-v1",
+                    "elapsed_seconds": 0.1,
+                    "text": json.dumps(
+                        {
+                            "exam_title": "边界反例验收",
+                            "questions": [
+                                {"id": "q1", "kind": "boundary_counterexample", "prompt": "N-1 断链下延迟如何恶化？", "rubric": "说明环路备用跳数"}
+                            ],
+                        },
+                        ensure_ascii=False,
+                    ),
+                }
+            if "学习者作答" in prompt:
+                return {
+                    "receipt_id": "rec_grade",
+                    "route_id": route_id,
+                    "route_label": f"Mock {route_id}",
+                    "requested_model": "mock-model",
+                    "actual_model": None,
+                    "actual_model_display": "未确认",
+                    "elapsed_seconds": 0.1,
+                    "text": json.dumps(
+                        {
+                            "passed": True,
+                            "score": 92,
+                            "verdict": "通过",
+                            "strengths": ["准确给出备用路径与边界失效条件"],
+                            "blind_spots": [],
+                            "suggested_knowledge_card": {
+                                "title": "2-边连通与 N-1 容错同构",
+                                "source_domain": "图论",
+                                "target_domain": "网络架构",
+                                "isomorphic_mapping": "无桥图 <=> N-1 单链路断线不失联",
+                                "failure_boundary": "双链路同时断或节点级故障超出 N-1",
+                                "summary": "用最小割 >= 2 约束替代手工画冗余。",
+                            },
+                        },
+                        ensure_ascii=False,
+                    ),
+                }
+            if role == "reviewer":
+                return {
+                    "receipt_id": "rec_rev",
+                    "route_id": route_id,
+                    "route_label": f"Mock {route_id}",
+                    "requested_model": "mock-reviewer",
+                    "actual_model": "mock-reviewer",
+                    "actual_model_display": "mock-reviewer",
+                    "elapsed_seconds": 0.1,
+                    "text": "定义与拓扑 spec 一致，无违规跨区直连。",
+                }
+            # Diverge / refine calls for network quest
+            round_no = len([x for x in call_log if x.endswith(":planner")])
+            if round_no == 1:
+                payload = {
+                    "hypotheses": [
+                        {
+                            "name": "双核冗余环",
+                            "cross_domain_lens": "图论 2-边连通",
+                            "hypothesis": "双 app 汇聚层隔开 dmz 与 db 同时消除单点桥边",
+                            "mechanism": "dmz 仅连双 app，双 app 互连并双连 db",
+                            "failure_conditions": "最差延迟 > 25ms 或成本 > 110",
+                            "spec": {
+                                "nodes": [
+                                    {"id": "gw1", "zone": "dmz"},
+                                    {"id": "app1", "zone": "app"},
+                                    {"id": "app2", "zone": "app"},
+                                    {"id": "db1", "zone": "db"},
+                                ],
+                                "links": [
+                                    {"src": "gw1", "dst": "app1", "latency_ms": 4, "cost": 15},
+                                    {"src": "gw1", "dst": "app2", "latency_ms": 4, "cost": 15},
+                                    {"src": "app1", "dst": "db1", "latency_ms": 6, "cost": 20},
+                                    {"src": "app2", "dst": "db1", "latency_ms": 6, "cost": 20},
+                                    {"src": "app1", "dst": "app2", "latency_ms": 3, "cost": 10},
+                                ],
+                            },
+                        }
+                    ]
+                }
+            else:
+                payload = {"hypotheses": [], "research_notes": "已有方案全面过门，本轮自然收敛。"}
+            return {
+                "receipt_id": f"rec_plan_{round_no}",
+                "route_id": route_id,
+                "route_label": f"Mock {route_id}",
+                "requested_model": "mock-planner",
+                "actual_model": None,
+                "actual_model_display": "未确认",
+                "elapsed_seconds": 0.1,
+                "text": "```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```",
+            }
+
+        service = StudioService(self.store, REPO_ROOT, route_invoker=fake_invoker)
+        quest = service.create_quest(template_id="network_layout")
+        frozen = service.freeze_quest(quest["quest_id"])
+        self.assertEqual(frozen["status"], "frozen")
+
+        # 1. External guidance packet + external import (simulating Antigravity Gemini 4 Neon seed)
+        packet = service.export_guidance_packet(quest["quest_id"], role="diverge", target_route_id="antigravity-gemini-4-neon")
+        self.assertIn("dmz 区与 db 区禁止直接相连", packet["prompt"])
+
+        imported = service.import_proposals(
+            quest["quest_id"],
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "外部种子：直连捷径（应被红线拦截）",
+                            "cross_domain_lens": "小世界网络",
+                            "hypothesis": "dmz 直连 db 降延迟",
+                            "mechanism": "添加 gw1-db1 直连",
+                            "failure_conditions": "违反安全域隔离",
+                            "spec": {
+                                "nodes": [{"id": "gw1", "zone": "dmz"}, {"id": "db1", "zone": "db"}],
+                                "links": [{"src": "gw1", "dst": "db1", "latency_ms": 2, "cost": 10}],
+                            },
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=False,
+        )
+        self.assertEqual(imported["imported_count"], 1)
+
+        # 2. Multi-round auto-loop: verifies external seed first -> rotates routes -> red-team review -> converges
+        run = service.start_auto_loop(
+            quest["quest_id"],
+            diverger_route_ids=["codex-astra-discussion", "dsh-deepseek-flash"],
+            reviewer_route_id="qwen-qwen4-max",
+            max_rounds=3,
+            synchronous=True,
+        )
+        self.assertEqual(run["status"], "completed")
+        self.assertEqual(len(run["shortlist_ids"]), 1)
+        detail = service.get_quest_detail(quest["quest_id"])
+        self.assertEqual(detail["shortlist"][0]["verdict"], "GO")
+        self.assertEqual(detail["shortlist"][0]["name"], "双核冗余环")
+        # External bad seed was evaluated & eliminated
+        bad_cands = [c for c in detail["candidates"] if c["verdict"] == "FAIL_CLOSED"]
+        self.assertEqual(len(bad_cands), 1)
+
+        # 3. Learning exam + grading + blueprint export
+        exam_res = service.generate_learning_exam(quest["quest_id"], examiner_route_id="codex-astra-discussion")
+        exam = exam_res["exam"]
+        graded = service.submit_learning_answer(
+            quest["quest_id"],
+            exam["exam_id"],
+            user_answer="单链断开后流量绕另一条 app 汇聚节点，最差跳数加一但全网仍连通；若双链同时断则超出 N-1 边界。",
+        )
+        self.assertEqual(graded["exam"]["status"], "passed")
+        bp = service.export_blueprint(quest["quest_id"])
+        self.assertIn("双核冗余环", bp["markdown"])
+
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "optional FastAPI dependency")
+    def test_studio_http_api_enforces_csrf_and_supports_bootstrap_and_templates(self):
+        import os
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+
+            # GET bootstrap works without CSRF
+            r_boot = client.get("/api/collaboration/studio/bootstrap")
+            self.assertEqual(r_boot.status_code, 200, r_boot.text)
+            body = r_boot.json()
+            self.assertEqual(len(body["templates"]), 4)
+            self.assertGreaterEqual(len(body["quests"]), 1)
+
+            # POST without CSRF must be rejected (403/422)
+            r_no_csrf = client.post("/api/collaboration/studio/quests", json={"template_id": "math_method"})
+            self.assertIn(r_no_csrf.status_code, {403, 422})
+
+            # Acquire session CSRF token and create math quest
+            sess = client.get("/api/collaboration/session").json()
+            headers = {"X-Phoenix-CSRF": sess["csrf_token"], "Idempotency-Key": "studio-test-create-1"}
+            r_create = client.post("/api/collaboration/studio/quests", json={"template_id": "math_method"}, headers=headers)
+            self.assertEqual(r_create.status_code, 200, r_create.text)
+            qid = r_create.json()["quest"]["quest_id"]
+            r_bp = client.get(f"/api/collaboration/studio/quests/{qid}/blueprint")
+            self.assertEqual(r_bp.status_code, 200)
+            self.assertIn("可落地交付蓝图", r_bp.json()["markdown"])
+
+    def test_shadow_tracking_lock_hash_guard_and_refresh(self):
+        from unittest.mock import patch
+        from collaboration.shadow_tracker import refresh_track, spec_sha256
+
+        service = StudioService(self.store, REPO_ROOT)
+        quest = service.create_quest(template_id="osc_inverse_design")
+        service.freeze_quest(quest["quest_id"])
+        imported = service.import_proposals(
+            quest["quest_id"],
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "滞回测试候选",
+                            "cross_domain_lens": "控制论",
+                            "hypothesis": "滞回防飞刀",
+                            "mechanism": "hysteresis_down_days_max=2, cooldown_days=12, two_stage_tp=true",
+                            "failure_conditions": "负收益",
+                            "spec": {"hysteresis_down_days_max": 2, "cooldown_days": 12, "two_stage_tp": True},
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=False,
+        )
+        cid = imported["candidates"][0]["candidate_id"]
+        track = service.shadow_lock(
+            quest["quest_id"],
+            candidate_ids=[cid],
+            start_date="2026-11-13",
+            label="测试前向影子跟踪",
+        )
+        self.assertEqual(track["status"], "active")
+        self.assertEqual(track["entries"][0]["spec_sha256"], spec_sha256(track["entries"][0]["spec"]))
+        self.assertEqual(len(service.shadow_tracks(quest["quest_id"])), 1)
+        self.assertEqual(len(service.get_quest_detail(quest["quest_id"])["shadow_tracks"]), 1)
+
+        # Tampered spec must fail hash check
+        tampered = json.loads(json.dumps(track))
+        tampered["entries"][0]["spec"]["cooldown_days"] = 99
+        from collaboration.studio_templates import INVERSE_OSC_DATA
+
+        if INVERSE_OSC_DATA.is_file():
+            with self.assertRaises(RuntimeError):
+                refresh_track(tampered, INVERSE_OSC_DATA)
+
+        # Mocked refresh persists cleanly into history & last_refresh
+        fake_refresh = {
+            "refreshed_at": "2026-11-28T04:00:00+00:00",
+            "snapshot_date": "2026-11-27",
+            "snapshot_version": "orangepi-shadow-20261127",
+            "signal_day": "2026-11-12",
+            "last_data_day": "2026-11-27",
+            "forward_days": 11,
+            "forward_first_day": "2026-11-13",
+            "missing_symbols": [],
+            "status_note": "已记账 11 个前向交易日（2026-11-13..2026-11-27）",
+            "entries": [{"candidate_id": cid, "name": "滞回测试候选", "role": "primary", "net_pnl": 1250.5, "net_return": 0.0063, "max_drawdown": 0.01, "closed_trades": 2, "win_rate": 1.0, "closed_expectancy": 625.25, "trades": [], "open_positions": [], "pending_orders": [], "equity_curve": []}],
+            "baseline": {"name": "基线 e2a2b1c", "net_pnl": -300.0, "net_return": -0.0015, "max_drawdown": 0.02, "closed_trades": 3, "win_rate": 0.33, "closed_expectancy": -100.0, "trades": [], "open_positions": [], "pending_orders": [], "equity_curve": []},
+        }
+        with patch("collaboration.shadow_tracker.refresh_track", return_value=fake_refresh):
+            updated = service.shadow_refresh(quest["quest_id"], track["track_id"])
+        self.assertEqual(updated["last_refresh"]["forward_days"], 11)
+        self.assertEqual(len(updated["history"]), 1)
+        self.assertEqual(updated["history"][0]["nets"][cid], 1250.5)
+
+        # Mocked one-click sync_data pulls via script subprocess then refreshes
+        import subprocess
+        fake_proc = subprocess.CompletedProcess(
+            args=["python"],
+            returncode=0,
+            stdout=json.dumps({"latest_trade_date": "2026-11-27", "packages_verified": ["20261127_1830_stock"]}),
+            stderr="",
+        )
+        with (
+            patch("subprocess.run", return_value=fake_proc),
+            patch("collaboration.shadow_tracker.refresh_track", return_value=fake_refresh),
+        ):
+            synced = service.shadow_sync_data(quest["quest_id"], track["track_id"])
+        self.assertEqual(synced["pull"]["latest_trade_date"], "2026-11-27")
+        self.assertEqual(synced["track"]["last_refresh"]["forward_days"], 11)
+
+    def test_model_governance_dynamic_registry_lifecycle_and_canary(self):
+        import os
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+
+        service = StudioService(self.store, REPO_ROOT)
+        quest = service.create_quest(template_id="math_method")
+        qid = quest["quest_id"]
+        service.freeze_quest(qid)
+
+        # Import a proposal from an arbitrary future external model not in any static route table
+        imported = service.import_proposals(
+            qid,
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "未来新模型候选",
+                            "cross_domain_lens": "数值分析",
+                            "hypothesis": "验证零硬编码外部模型自动入册",
+                            "mechanism": "alpha=0.1",
+                            "failure_conditions": "发散",
+                            "spec": {"alpha": 0.1},
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            source_label="Kimi K3 Preview · 外部实验",
+            actual_model="kimi-k3-preview",
+            auto_verify=False,
+        )
+        cand = imported["candidates"][0]
+        # Candidate provenance must automatically stamp point-in-time model_snapshot
+        self.assertIn("model_snapshot", cand["provenance"])
+        self.assertIn("kimi-k3-preview@", cand["provenance"]["model_snapshot"])
+
+        gov = service.get_model_governance(quest_id=qid)
+        self.assertEqual(len(gov["role_slots"]), 5)
+        model_keys = {m["model_key"] for m in gov["models"]}
+        self.assertIn("ext:kimi-k3-preview", model_keys)
+
+        # Retire the external model and verify it stays in history with retired status
+        rec = service.update_model_lifecycle(
+            "ext:kimi-k3-preview",
+            status="retired",
+            display_name="Kimi K3 Preview",
+            assigned_roles=["diverge"],
+            notes="新版本已替代，保留历史追溯",
+        )
+        self.assertEqual(rec["status"], "retired")
+        updated = service.get_model_governance(quest_id=qid)
+        retired_entry = next(m for m in updated["models"] if m["model_key"] == "ext:kimi-k3-preview")
+        self.assertEqual(retired_entry["status"], "retired")
+        self.assertEqual(retired_entry["metrics"]["candidates_total"], 1)
+        self.assertGreaterEqual(updated["counts"]["retired"], 1)
+
+        # Mocked JEV canary probe persists in studio_model_probes
+        def fake_eval(*, state, questions, model="jev-1.14.0", timeout_seconds=20.0):
+            if "数值矛盾对照" in state:
+                ans = {"numeric_mismatch": {"noul": 0.92}, "unimplemented_rule": {"noul": 0.08}, "repeats_known_failure": {"noul": 0.05}, "falsifiability_quality": {"score": 1.8, "confidence": 0.9}}
+            elif "未实现规则对照" in state:
+                ans = {"numeric_mismatch": {"noul": 0.05}, "unimplemented_rule": {"noul": 0.95}, "repeats_known_failure": {"noul": 0.05}, "falsifiability_quality": {"score": 1.6, "confidence": 0.85}}
+            elif "取消两段止盈对照" in state:
+                ans = {"numeric_mismatch": {"noul": 0.05}, "unimplemented_rule": {"noul": 0.05}, "repeats_known_failure": {"noul": 0.95}, "falsifiability_quality": {"score": 1.7, "confidence": 0.88}}
+            else:
+                ans = {"numeric_mismatch": {"noul": 0.04}, "unimplemented_rule": {"noul": 0.05}, "repeats_known_failure": {"noul": 0.04}, "falsifiability_quality": {"score": 1.9, "confidence": 0.92}}
+            return {"status": "ok", "actual_model": model, "latency_ms": 42, "answers": ans}
+
+        with patch("runners.jev_client.evaluate_jev", side_effect=fake_eval):
+            canary_res = service.run_model_canary(qid, target_key="typesafe-jev-sentinel")
+        self.assertEqual(canary_res["probe"]["status"], "pass")
+        self.assertEqual(canary_res["probe"]["passed_cases"], 4)
+        self.assertGreaterEqual(len(service.get_model_governance(quest_id=qid)["recent_probes"]), 1)
+
+        # HTTP endpoints (GET without CSRF, POST with CSRF)
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            r_get = client.get(f"/api/collaboration/studio/models/governance?quest_id={qid}")
+            self.assertEqual(r_get.status_code, 200, r_get.text)
+            self.assertIn("role_slots", r_get.json())
+
+            sess = client.get("/api/collaboration/session").json()
+            headers = {"X-Phoenix-CSRF": sess["csrf_token"], "Idempotency-Key": "studio-gov-lifecycle-1"}
+            r_post = client.post(
+                "/api/collaboration/studio/models/lifecycle",
+                json={
+                    "model_key": "ext:kimi-k3-preview",
+                    "status": "probation",
+                    "notes": "降智观察中",
+                },
+                headers=headers,
+            )
+            self.assertEqual(r_post.status_code, 200, r_post.text)
+            self.assertEqual(r_post.json()["model"]["status"], "probation")
+
+    def test_right_trend_verifier_enforces_causality_and_evaluates_breakout(self):
+        from collaboration.studio_verifiers import run_verifier
+
+        contract = {
+            "verifier_config": {"dataset_path": ""},
+            "gates": {"min_closed_trades": 1, "min_realized_payoff": 0.5, "max_drawdown": 0.4},
+            "hard_constraints": [],
+        }
+        res = run_verifier(
+            "right_trend_v1",
+            {
+                "entry_mode": "breakout",
+                "breakout_window": 15,
+                "fast_ma_window": 10,
+                "slow_ma_window": 20,
+                "stop_loss_pct": 0.08,
+                "trail_stop_pct": 0.12,
+                "breadth_entry_min": 0.2,
+                "breadth_exit_min": 0.1,
+                "vol_target_pos": 0.004,
+                "max_positions": 4,
+            },
+            contract,
+        )
+        self.assertEqual(res["verifier_id"], "right_trend_v1")
+        self.assertTrue(any(c["name"] == "T-1 因果截断校验" and c["passed"] for c in res["checks"]))
+        self.assertIn(res["verdict"], {"GO", "RE_ESTIMATE", "NO_EFFECT"})
+
+    def test_lineage_graph_builds_multilayer_dag_and_http_endpoint(self):
+        import os
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+
+        service = StudioService(self.store, REPO_ROOT)
+        q = service.create_quest(template_id="math_method")
+        qid = q["quest_id"]
+        service.freeze_quest(qid)
+        p_res = service.import_proposals(
+            qid,
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "父代种子",
+                            "cross_domain_lens": "数值分析",
+                            "hypothesis": "初始种子",
+                            "mechanism": "alpha=0.1",
+                            "failure_conditions": "发散",
+                            "spec": {"alpha": 0.1},
+                            "lineage": {"stage": 1, "parent_ids": [], "edge_kind": "diverge", "branch_reason": "起点种子"},
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=False,
+        )
+        parent_id = p_res["candidates"][0]["candidate_id"]
+        c_res = service.import_proposals(
+            qid,
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "子代消融分支",
+                            "cross_domain_lens": "数值分析",
+                            "hypothesis": "基于父代改进",
+                            "mechanism": "alpha=0.2",
+                            "failure_conditions": "发散",
+                            "spec": {"alpha": 0.2},
+                            "lineage": {
+                                "stage": 2,
+                                "parent_ids": [parent_id],
+                                "edge_kind": "refine",
+                                "edge_label": "步长消融",
+                                "branch_reason": "验证步长加倍效果",
+                            },
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=False,
+        )
+        child_id = c_res["candidates"][0]["candidate_id"]
+        graph = service.get_lineage_graph(quest_id=qid, scope="quest")
+        self.assertEqual(len(graph["stages"]), 5)
+        edge_pairs = {(e["source"], e["target"]) for e in graph["edges"]}
+        self.assertIn((parent_id, child_id), edge_pairs)
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            r = client.get(f"/api/collaboration/studio/lineage?quest_id={qid}&scope=quest")
+            self.assertEqual(r.status_code, 200, r.text)
+            body = r.json()
+            self.assertGreaterEqual(body["counts"]["nodes"], 2)
+            self.assertEqual(len(body["stages"]), 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,1927 @@
+"""Phoenix Research Studio — multi-model inverse-design, falsification & cross-domain learning engine.
+
+Keeps Phoenix lightweight as an upstream "brain & laboratory":
+- Any model/client (GPT 6.2 Astra / Codex, Qwen 4 Max / Qwen Code, DeepSeek V4.1 Flash /
+  DeepSeek Harness, Gemini 4 Neon / Antigravity, or any future external platform) can
+  lead cross-domain divergence, red-team review, or learning examination.
+- Automated bounded multi-round diverge -> definition-check -> verifier falsification ->
+  failure-memory feedback -> curated shortlist loop.
+- Read-only ingestion of historical memories from D:\\AI_APP\\Inverse_Designed_Platform.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Callable
+
+from .domain import CollaborationError, canonical_json, text as normalize_text
+from .quant_tasks import QuantTaskService
+from .redaction import redact
+from .store import CollaborationStore, _id, _now
+from .studio_templates import (
+    INVERSE_FACTORY_DB,
+    INVERSE_PLATFORM_ROOT,
+    STUDIO_TEMPLATES,
+    get_template,
+    load_inverse_platform_memories,
+)
+from .studio_verifiers import VERIFIER_CATALOG, run_verifier
+
+_STUDIO_SCHEMA = """
+CREATE TABLE IF NOT EXISTS studio_quests(
+ quest_id TEXT PRIMARY KEY,
+ domain TEXT NOT NULL,
+ status TEXT NOT NULL,
+ revision INTEGER NOT NULL,
+ updated_at TEXT NOT NULL,
+ data_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_candidates(
+ candidate_id TEXT PRIMARY KEY,
+ quest_id TEXT NOT NULL REFERENCES studio_quests(quest_id),
+ status TEXT NOT NULL,
+ verdict TEXT NOT NULL,
+ score REAL NOT NULL,
+ created_at TEXT NOT NULL,
+ data_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_candidates_quest ON studio_candidates(quest_id, score DESC);
+CREATE TABLE IF NOT EXISTS studio_runs(
+ run_id TEXT PRIMARY KEY,
+ quest_id TEXT NOT NULL REFERENCES studio_quests(quest_id),
+ kind TEXT NOT NULL,
+ status TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ data_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_runs_quest ON studio_runs(quest_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS studio_memories(
+ memory_id TEXT PRIMARY KEY,
+ quest_id TEXT,
+ kind TEXT NOT NULL,
+ domain TEXT NOT NULL,
+ source_record_id TEXT UNIQUE,
+ created_at TEXT NOT NULL,
+ data_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_memories_filter ON studio_memories(kind, domain, created_at DESC);
+CREATE TABLE IF NOT EXISTS studio_learning_exams(
+ exam_id TEXT PRIMARY KEY,
+ quest_id TEXT NOT NULL REFERENCES studio_quests(quest_id),
+ status TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ data_json TEXT NOT NULL);
+"""
+
+_VERDICT_RANK = {"GO": 4, "RE_ESTIMATE": 3, "NO_EFFECT": 2, "FAIL_CLOSED": 1, "PENDING": 0}
+_ACTIVE_RUN_LOCK = threading.RLock()
+_ACTIVE_RUN_CANCEL: dict[str, threading.Event] = {}
+_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="phoenix-studio")
+
+
+def _err(code: str, message: str, status: int = 409, details: dict[str, Any] | None = None) -> CollaborationError:
+    return CollaborationError(code, message, status, details)
+
+
+def _ensure_schema(connection: sqlite3.Connection) -> None:
+    statement = ""
+    for line in _STUDIO_SCHEMA.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            connection.execute(statement)
+            statement = ""
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _extract_json_object(raw: str) -> dict[str, Any]:
+    if not isinstance(raw, str) or not raw.strip():
+        raise _err("empty_proposal_payload", "内容为空，无法解析 JSON。", 422)
+    cleaned = raw.strip()
+    # Try direct JSON first
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+        if isinstance(parsed, list):
+            return {"hypotheses": parsed}
+    except ValueError:
+        pass
+    # Try fenced ```json ... ``` blocks (prefer the last valid one)
+    blocks = re.findall(r"```(?:json)?\s*([\[{].*?[\]}])\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    for block in reversed(blocks):
+        try:
+            parsed = json.loads(block)
+            if isinstance(parsed, dict):
+                return parsed
+            if isinstance(parsed, list):
+                return {"hypotheses": parsed}
+        except ValueError:
+            continue
+    # Last resort: find outermost {...}
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            parsed = json.loads(cleaned[start : end + 1])
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            pass
+    raise _err("invalid_proposal_json", "未能从文本中解析出合法的 JSON 对象（需包含 hypotheses 数组或单个候选对象）。", 422)
+
+
+def _normalize_str_list(items: Any, *, max_items: int = 20, max_len: int = 500) -> list[str]:
+    if isinstance(items, str):
+        items = [line.strip() for line in items.splitlines() if line.strip()]
+    if not isinstance(items, list):
+        return []
+    out: list[str] = []
+    for item in items:
+        text = str(item or "").strip()
+        if text:
+            out.append(text[:max_len])
+        if len(out) >= max_items:
+            break
+    return out
+
+
+class StudioService:
+    """Core service for Phoenix Research Studio."""
+
+    def __init__(
+        self,
+        store: CollaborationStore,
+        source_root: str | Path,
+        *,
+        inverse_db_path: Path | None = None,
+        route_invoker: Callable[..., dict[str, Any]] | None = None,
+    ) -> None:
+        self.store = store
+        self.source_root = Path(source_root).resolve()
+        self.inverse_db_path = inverse_db_path or INVERSE_FACTORY_DB
+        self._route_invoker = route_invoker
+        self._quant_service = QuantTaskService(store, self.source_root)
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            conn.commit()
+
+    # ── Catalogs & Routing ───────────────────────────────────────────
+
+    def routes(self) -> dict[str, Any]:
+        return self._quant_service.routes()
+
+    def _find_route(self, route_id: str) -> dict[str, Any]:
+        catalog = self.routes()
+        all_routes = [*catalog.get("primary_routes", []), *catalog.get("alternate_routes", [])]
+        for item in all_routes:
+            if item.get("route_id") == route_id:
+                return item
+        raise _err("unknown_studio_route", f"未找到模型路线：{route_id}", 404)
+
+    def _find_profile(self, route_id: str) -> dict[str, Any]:
+        from runners.profiles import load_profiles
+
+        for profile in load_profiles(self.source_root):
+            if profile.get("profile_id") == route_id:
+                return profile
+        raise _err("unknown_studio_profile", f"服务端未配置执行器：{route_id}", 404)
+
+    def bootstrap(self) -> dict[str, Any]:
+        """Auto-seed the default 1st quest + 20 Inverse memories if empty, then return workspace overview."""
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            count = conn.execute("SELECT COUNT(*) FROM studio_quests").fetchone()[0]
+        if count == 0:
+            self.seed_default_workspace()
+        quests = self.list_quests()
+        memories = self.list_memories()
+        return {
+            "templates": list(STUDIO_TEMPLATES),
+            "verifiers": list(VERIFIER_CATALOG),
+            "routes": self.routes(),
+            "quests": quests,
+            "memory_count": len(memories),
+            "inverse_db_available": self.inverse_db_path.is_file(),
+        }
+
+    def seed_default_workspace(self) -> dict[str, Any]:
+        """Create the 1st oscillation quest (e2a2b1c) and read-only import 20 Inverse memories."""
+        existing = self.list_quests()
+        quest = existing[0] if existing else self.create_quest(template_id="osc_inverse_design", actor="studio_seed")
+        imported = self.import_inverse_memories(quest_id=quest["quest_id"])
+        return {"quest_id": quest["quest_id"], "imported_memories": imported["imported_count"]}
+
+    # ── Quests & Contracts ───────────────────────────────────────────
+
+    def list_quests(self) -> list[dict[str, Any]]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            rows = conn.execute(
+                "SELECT data_json FROM studio_quests ORDER BY updated_at DESC"
+            ).fetchall()
+            quests = [json.loads(r[0]) for r in rows]
+            for q in quests:
+                qid = q["quest_id"]
+                c_rows = conn.execute(
+                    "SELECT verdict, COUNT(*) FROM studio_candidates WHERE quest_id=? GROUP BY verdict", (qid,)
+                ).fetchall()
+                counts = {row[0]: row[1] for row in c_rows}
+                q["candidate_count"] = sum(counts.values())
+                q["go_count"] = counts.get("GO", 0)
+                q["shortlist_count"] = counts.get("GO", 0) + counts.get("RE_ESTIMATE", 0)
+                active_run = conn.execute(
+                    "SELECT run_id, status FROM studio_runs WHERE quest_id=? AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 1",
+                    (qid,),
+                ).fetchone()
+                q["active_run_id"] = active_run[0] if active_run else None
+            return quests
+
+    def _read_quest(self, conn: sqlite3.Connection, quest_id: str) -> dict[str, Any]:
+        row = conn.execute("SELECT data_json FROM studio_quests WHERE quest_id=?", (quest_id,)).fetchone()
+        if not row:
+            raise _err("quest_not_found", f"未找到研究课题：{quest_id}", 404)
+        return json.loads(row[0])
+
+    def create_quest(
+        self,
+        *,
+        template_id: str | None = None,
+        title: str | None = None,
+        domain: str | None = None,
+        objective: str | None = None,
+        acceptance_criteria: list[str] | None = None,
+        hard_constraints: list[str] | None = None,
+        freedom_space: list[str] | None = None,
+        cross_domain_lenses: list[str] | None = None,
+        verifier_id: str | None = None,
+        verifier_config: dict[str, Any] | None = None,
+        gates: dict[str, Any] | None = None,
+        budget: dict[str, Any] | None = None,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        tpl = get_template(template_id) if template_id else None
+        quest_id = _id("qst")
+        now = _now()
+        chosen_budget = dict(tpl["budget"] if tpl else {"max_rounds": 3, "max_candidates": 8, "max_model_calls": 6, "wall_seconds": 300})
+        if isinstance(budget, dict):
+            chosen_budget.update(budget)
+        chosen_budget["max_rounds"] = max(1, min(6, int(chosen_budget.get("max_rounds", 3))))
+        chosen_budget["max_candidates"] = max(1, min(20, int(chosen_budget.get("max_candidates", 8))))
+        chosen_budget["max_model_calls"] = max(1, min(20, int(chosen_budget.get("max_model_calls", 6))))
+        chosen_budget["wall_seconds"] = max(30, min(900, int(chosen_budget.get("wall_seconds", 300))))
+
+        record = {
+            "quest_id": quest_id,
+            "template_id": tpl["template_id"] if tpl else "custom",
+            "domain": str(domain or (tpl["domain"] if tpl else "general")),
+            "status": "draft",
+            "revision": 1,
+            "title": normalize_text(title or (tpl["title"] if tpl else "新研究课题"), "title", max_length=200),
+            "objective": normalize_text(objective or (tpl["objective"] if tpl else "明确研究目标与验收判据"), "objective", max_length=4000),
+            "acceptance_criteria": _normalize_str_list(acceptance_criteria if acceptance_criteria is not None else (tpl["acceptance_criteria"] if tpl else [])),
+            "hard_constraints": _normalize_str_list(hard_constraints if hard_constraints is not None else (tpl["hard_constraints"] if tpl else [])),
+            "freedom_space": _normalize_str_list(freedom_space if freedom_space is not None else (tpl["freedom_space"] if tpl else [])),
+            "cross_domain_lenses": _normalize_str_list(cross_domain_lenses if cross_domain_lenses is not None else (tpl["cross_domain_lenses"] if tpl else [])),
+            "verifier_id": str(verifier_id or (tpl["verifier_id"] if tpl else "learning_rubric_v1")),
+            "verifier_config": dict(verifier_config if verifier_config is not None else (tpl["verifier_config"] if tpl else {})),
+            "gates": dict(gates if gates is not None else (tpl["gates"] if tpl else {})),
+            "budget": chosen_budget,
+            "spec_schema_hint": dict(tpl["spec_schema_hint"]) if tpl and tpl.get("spec_schema_hint") else {},
+            "contract_sha256": None,
+            "created_by": actor,
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            conn.execute(
+                "INSERT INTO studio_quests(quest_id, domain, status, revision, updated_at, data_json) VALUES(?,?,?,?,?,?)",
+                (quest_id, record["domain"], record["status"], record["revision"], now, json.dumps(record, ensure_ascii=False)),
+            )
+            conn.commit()
+        return record
+
+    def update_quest(self, quest_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            if quest["status"] == "frozen" and not updates.get("unfreeze"):
+                raise _err("quest_frozen", "契约已冻结；如需修改约束请先解锁草稿或新建课题版本。", 409)
+            for key in ("title", "objective", "domain", "verifier_id"):
+                if key in updates and updates[key] is not None:
+                    quest[key] = str(updates[key]).strip()[:4000]
+            for key in ("acceptance_criteria", "hard_constraints", "freedom_space", "cross_domain_lenses"):
+                if key in updates and updates[key] is not None:
+                    quest[key] = _normalize_str_list(updates[key])
+            for key in ("verifier_config", "gates", "budget", "spec_schema_hint"):
+                if key in updates and isinstance(updates[key], dict):
+                    quest[key] = {**quest.get(key, {}), **updates[key]}
+            if updates.get("unfreeze"):
+                quest["status"] = "draft"
+                quest["contract_sha256"] = None
+            quest["revision"] = int(quest["revision"]) + 1
+            quest["updated_at"] = _now()
+            conn.execute(
+                "UPDATE studio_quests SET domain=?, status=?, revision=?, updated_at=?, data_json=? WHERE quest_id=?",
+                (quest["domain"], quest["status"], quest["revision"], quest["updated_at"], json.dumps(quest, ensure_ascii=False), quest_id),
+            )
+            conn.commit()
+            return quest
+
+    def freeze_quest(self, quest_id: str) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            if not quest.get("objective") or not quest.get("hard_constraints"):
+                raise _err("incomplete_contract", "冻结契约前请先写明研究目标和至少一条不可违背硬约束。", 422)
+            contract_core = {
+                "title": quest["title"],
+                "objective": quest["objective"],
+                "acceptance_criteria": quest["acceptance_criteria"],
+                "hard_constraints": quest["hard_constraints"],
+                "freedom_space": quest["freedom_space"],
+                "verifier_id": quest["verifier_id"],
+                "verifier_config": quest["verifier_config"],
+                "gates": quest["gates"],
+                "budget": quest["budget"],
+            }
+            quest["contract_sha256"] = _digest(contract_core)
+            quest["status"] = "frozen"
+            quest["revision"] = int(quest["revision"]) + 1
+            quest["frozen_at"] = _now()
+            quest["updated_at"] = quest["frozen_at"]
+            conn.execute(
+                "UPDATE studio_quests SET status=?, revision=?, updated_at=?, data_json=? WHERE quest_id=?",
+                (quest["status"], quest["revision"], quest["updated_at"], json.dumps(quest, ensure_ascii=False), quest_id),
+            )
+            conn.commit()
+            return quest
+
+    def get_quest_detail(self, quest_id: str) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            cand_rows = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? ORDER BY created_at DESC", (quest_id,)
+            ).fetchall()
+            candidates = [json.loads(r[0]) for r in cand_rows]
+            candidates.sort(
+                key=lambda c: (
+                    1 if c.get("selected_for_delivery") else 0,
+                    _VERDICT_RANK.get(c.get("verdict", "PENDING"), 0),
+                    float(c.get("score", 0.0)),
+                ),
+                reverse=True,
+            )
+            run_rows = conn.execute(
+                "SELECT data_json FROM studio_runs WHERE quest_id=? ORDER BY created_at DESC LIMIT 12", (quest_id,)
+            ).fetchall()
+            runs = [json.loads(r[0]) for r in run_rows]
+            mem_rows = conn.execute(
+                "SELECT data_json FROM studio_memories WHERE quest_id=? OR domain=? ORDER BY created_at DESC LIMIT 60",
+                (quest_id, quest["domain"]),
+            ).fetchall()
+            memories = [json.loads(r[0]) for r in mem_rows]
+            exam_rows = conn.execute(
+                "SELECT data_json FROM studio_learning_exams WHERE quest_id=? ORDER BY created_at DESC LIMIT 10",
+                (quest_id,),
+            ).fetchall()
+            exams = [json.loads(r[0]) for r in exam_rows]
+
+        shortlist = [c for c in candidates if c.get("verdict") in {"GO", "RE_ESTIMATE"} or c.get("selected_for_delivery")]
+        return {
+            "quest": quest,
+            "candidates": candidates,
+            "shortlist": shortlist,
+            "runs": runs,
+            "memories": memories,
+            "exams": exams,
+            "shadow_tracks": self.shadow_tracks(quest_id),
+            "model_governance": self.get_model_governance(quest_id=quest_id),
+            "routes": self.routes(),
+        }
+
+    # ── Memory & Cross-Domain Knowledge Library ──────────────────────
+
+    def list_memories(self, *, domain: str | None = None, kind: str | None = None, quest_id: str | None = None) -> list[dict[str, Any]]:
+        clauses = []
+        params: list[Any] = []
+        if domain:
+            clauses.append("domain = ?")
+            params.append(domain)
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        if quest_id:
+            clauses.append("(quest_id = ? OR domain = (SELECT domain FROM studio_quests WHERE quest_id = ?))")
+            params.extend([quest_id, quest_id])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            rows = conn.execute(
+                f"SELECT data_json FROM studio_memories {where} ORDER BY created_at DESC LIMIT 120", params
+            ).fetchall()
+        return [json.loads(r[0]) for r in rows]
+
+    def create_memory(
+        self,
+        *,
+        kind: str,
+        title: str,
+        summary: str,
+        domain: str = "general",
+        quest_id: str | None = None,
+        conclusion: str = "",
+        scope: str = "",
+        reopen_conditions: str = "",
+        source_domain: str = "",
+        target_domain: str = "",
+        isomorphic_mapping: str = "",
+        failure_boundary: str = "",
+        tags: list[str] | None = None,
+        evidence_ref: str = "",
+        source_record_id: str | None = None,
+    ) -> dict[str, Any]:
+        if kind not in {"knowledge_card", "finding", "failure"}:
+            raise _err("invalid_memory_kind", "记忆类型必须是 knowledge_card / finding / failure。", 422)
+        memory_id = _id("smem")
+        now = _now()
+        record = {
+            "memory_id": memory_id,
+            "quest_id": quest_id,
+            "kind": kind,
+            "domain": str(domain or "general"),
+            "title": normalize_text(title, "title", max_length=240),
+            "conclusion": str(conclusion or kind)[:120],
+            "summary": normalize_text(summary, "summary", max_length=6000),
+            "scope": str(scope or "")[:1000],
+            "reopen_conditions": str(reopen_conditions or "")[:1500],
+            "source_domain": str(source_domain or "")[:120],
+            "target_domain": str(target_domain or "")[:120],
+            "isomorphic_mapping": str(isomorphic_mapping or "")[:2000],
+            "failure_boundary": str(failure_boundary or "")[:1500],
+            "tags": _normalize_str_list(tags or [], max_items=12, max_len=40),
+            "evidence_ref": str(evidence_ref or "")[:500],
+            "source_record_id": source_record_id,
+            "created_at": now,
+        }
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            if source_record_id:
+                existing = conn.execute(
+                    "SELECT data_json FROM studio_memories WHERE source_record_id=?", (source_record_id,)
+                ).fetchone()
+                if existing:
+                    return json.loads(existing[0])
+            conn.execute(
+                "INSERT INTO studio_memories(memory_id, quest_id, kind, domain, source_record_id, created_at, data_json) VALUES(?,?,?,?,?,?,?)",
+                (memory_id, quest_id, kind, record["domain"], source_record_id, now, json.dumps(record, ensure_ascii=False)),
+            )
+            conn.commit()
+        return record
+
+    def import_inverse_memories(self, *, quest_id: str | None = None) -> dict[str, Any]:
+        """Idempotently import all 20 read-only memories from Inverse_Designed_Platform."""
+        loaded = load_inverse_platform_memories(self.inverse_db_path)
+        imported = 0
+        skipped = 0
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            for item in loaded:
+                src_id = item["source_record_id"]
+                exists = conn.execute(
+                    "SELECT 1 FROM studio_memories WHERE source_record_id=?", (src_id,)
+                ).fetchone()
+                if exists:
+                    skipped += 1
+                    continue
+                mem_id = _id("smem")
+                now = item.get("origin_updated_at") or _now()
+                record = {**item, "memory_id": mem_id, "quest_id": quest_id, "created_at": now}
+                conn.execute(
+                    "INSERT INTO studio_memories(memory_id, quest_id, kind, domain, source_record_id, created_at, data_json) VALUES(?,?,?,?,?,?,?)",
+                    (mem_id, quest_id, record["kind"], record["domain"], src_id, now, json.dumps(record, ensure_ascii=False)),
+                )
+                imported += 1
+            conn.commit()
+        return {
+            "source_db": str(self.inverse_db_path),
+            "total_found": len(loaded),
+            "imported_count": imported,
+            "skipped_existing": skipped,
+        }
+
+    # ── Prompt Packet Builder (Universal Equal Guidance) ─────────────
+
+    def build_guidance_prompt(
+        self,
+        quest: dict[str, Any],
+        *,
+        role: str = "diverge",
+        focus_note: str = "",
+        candidates: list[dict[str, Any]] | None = None,
+        memories: list[dict[str, Any]] | None = None,
+        round_index: int = 1,
+    ) -> str:
+        cands = candidates or []
+        mems = memories or []
+        failure_mems = [m for m in mems if m.get("kind") == "failure"][:10]
+        finding_mems = [m for m in mems if m.get("kind") != "failure"][:8]
+
+        prior_lines = []
+        for c in cands[:12]:
+            ev = c.get("evaluation") or {}
+            jev = c.get("jev_sentinel") or {}
+            jev_note = ""
+            if jev.get("status") == "ok":
+                jev_note = (
+                    f" | JEV:{jev.get('verdict_tag')}("
+                    f"漂移{float(jev.get('contradiction_risk') or 0) * 100:.0f}%,"
+                    f"踩坑{float(jev.get('repeat_failure_risk') or 0) * 100:.0f}%)"
+                )
+            prior_lines.append(
+                f"- [{c.get('verdict')}] {c.get('name')} (score={c.get('score')}): "
+                f"{ev.get('summary') or c.get('mechanism', '')[:120]}{jev_note} | spec={json.dumps(c.get('spec', {}), ensure_ascii=False)}"
+            )
+        fail_lines = [
+            f"- {m.get('title')} ({m.get('conclusion')}): {str(m.get('summary', ''))[:140]} | 重开条件: {str(m.get('reopen_conditions', ''))[:80]}"
+            for m in failure_mems
+        ]
+        find_lines = [
+            f"- {m.get('title')}: {str(m.get('summary', ''))[:140]}"
+            for m in finding_mems
+        ]
+
+        role_instructions = {
+            "diverge": (
+                "你是「逆向设计与跨界发散」研究员。请严格遵守硬约束，不要重复已证伪方向，在自由空间内提出 "
+                "2–3 个结构差异明显、带跨学科同构思路且可被本课题验证器直接检验的新候选方案。"
+                "如果认为已无值得探索的新方向，返回 hypotheses: [] 并在 research_notes 说明收敛结论。"
+            ),
+            "refine": (
+                f"你是第 {round_index} 轮「逆向迭代与证伪改进」研究员。请结合上一轮实测结果与失败原因，"
+                "针对性改进高潜力方向或提出新切入点，返回 1–2 个可执行新候选；严禁重复已有 spec。"
+            ),
+            "review": (
+                "你是「红队挑刺与定义一致性审查官」。逐项核对候选的机制叙述、跨界类比与可执行 spec 是否矛盾或暗含作弊/前视，"
+                "指出脆弱边界并给出 JSON 评审结论。"
+            ),
+            "examiner": (
+                "你是「新型学习模式反诘考官」。不要出教科书背诵题，请围绕课题目标与验收标准，"
+                "设计 2 道暴露隐藏假设的边界反例题 + 1 道跨学科同构迁移题。"
+            ),
+        }
+
+        output_example = {
+            "hypotheses": [
+                {
+                    "name": "简洁方案名（不超过 24 字）",
+                    "cross_domain_lens": "来源学科与同构机制（如：控制论阻尼反馈 / 图论最小割 / 信息论熵增）",
+                    "hypothesis": "核心假设与可证伪预测",
+                    "mechanism": "与下方 spec 逐项对应的精确规则说明",
+                    "failure_conditions": "什么实测结果会彻底否定此方案",
+                    "spec": quest.get("spec_schema_hint") or {},
+                }
+            ],
+            "research_notes": "本轮跨界思路与相对历史记忆的差异说明",
+        }
+
+        if role == "examiner":
+            output_example = {
+                "exam_title": "反诘验收测试",
+                "questions": [
+                    {"id": "q1", "kind": "boundary_counterexample", "prompt": "边界反例题 1", "rubric": "判定真正理解的关键点"},
+                    {"id": "q2", "kind": "boundary_counterexample", "prompt": "边界反例题 2", "rubric": "判定真正理解的关键点"},
+                    {"id": "q3", "kind": "cross_domain_transfer", "prompt": "跨学科迁移题", "rubric": "需要说清结构同构与失效边界"},
+                ],
+            }
+
+        sections = [
+            f"# Phoenix 研究工作室 · {quest['title']} ({quest['quest_id']})",
+            f"## 角色任务\n{role_instructions.get(role, role_instructions['diverge'])}",
+            f"## 研究目标\n{quest['objective']}",
+            "## 验收标准\n" + ("\n".join(f"- {x}" for x in quest.get("acceptance_criteria") or []) or "- 见目标"),
+            "## 不可违背硬约束（红线）\n" + ("\n".join(f"- {x}" for x in quest.get("hard_constraints") or []) or "- 无"),
+            "## 允许探索的自由空间\n" + ("\n".join(f"- {x}" for x in quest.get("freedom_space") or []) or "- 自由探索"),
+            "## 推荐跨界视角\n" + ("、".join(quest.get("cross_domain_lenses") or []) or "控制论、信息论、博弈论、数学建模"),
+            f"## 绑定验证器与门槛\nverifier_id: {quest['verifier_id']}\ngates: {json.dumps(quest.get('gates', {}), ensure_ascii=False)}\nspec 结构提示: {json.dumps(quest.get('spec_schema_hint', {}), ensure_ascii=False)}",
+        ]
+        if focus_note.strip():
+            sections.append(f"## 所有者本轮聚焦提示\n{focus_note.strip()}")
+        if prior_lines:
+            sections.append("## 本课题已有候选实测结果（请勿重复）\n" + "\n".join(prior_lines))
+        if fail_lines:
+            sections.append("## 历史已证伪 / 避坑记忆（切勿重踩）\n" + "\n".join(fail_lines))
+        if find_lines:
+            sections.append("## 历史有效发现与知识卡片\n" + "\n".join(find_lines))
+        sections.append(
+            "## 输出格式（严格只输出一个 ```json 代码块，确保可被程序解析）\n```json\n"
+            + json.dumps(output_example, ensure_ascii=False, indent=2)
+            + "\n```"
+        )
+        return "\n\n".join(sections)
+
+    def export_guidance_packet(
+        self,
+        quest_id: str,
+        *,
+        role: str = "diverge",
+        target_route_id: str = "antigravity-gemini-4-neon",
+        focus_note: str = "",
+    ) -> dict[str, Any]:
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        route = self._find_route(target_route_id)
+        prompt = self.build_guidance_prompt(
+            quest,
+            role=role,
+            focus_note=focus_note,
+            candidates=detail["candidates"],
+            memories=detail["memories"],
+        )
+        return {
+            "quest_id": quest_id,
+            "role": role,
+            "route_id": route["route_id"],
+            "route_label": f"{route['display_model']} · {route['client_name']}",
+            "dispatch_mode": route["dispatch_mode"],
+            "requested_model": route.get("requested_model"),
+            "prompt": prompt,
+            "generated_at": _now(),
+        }
+
+    # ── Model Runner Invocation (Unified across all automatic routes) ─
+
+    def _invoke_route(
+        self,
+        route_id: str,
+        prompt: str,
+        *,
+        quest_id: str,
+        role: str = "planner",
+        timeout_seconds: int = 120,
+        cancel_event: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        route = self._find_route(route_id)
+        if route["dispatch_mode"] == "manual_handoff":
+            raise _err(
+                "manual_route_requires_export",
+                f"{route['display_model']} · {route['client_name']} 为人工接手路线，请使用「复制跨界引导包」并导入返回结果。",
+                409,
+            )
+        if self._route_invoker is not None:
+            return self._route_invoker(
+                route_id=route_id,
+                prompt=prompt,
+                quest_id=quest_id,
+                role=role,
+                timeout_seconds=timeout_seconds,
+            )
+
+        from runners.base import RunnerRequest
+        from runners.factory import create_runner
+
+        profile = self._find_profile(route_id)
+        if not profile.get("enabled"):
+            reasons = "；".join(profile.get("blocked_reasons") or ["该路线当前未启用"])
+            raise _err("route_disabled", f"路线 {route_id} 不可自动派发：{reasons}", 409)
+        allowed_roles = profile.get("roles") or ["planner"]
+        runner_role = role if role in allowed_roles else allowed_roles[0]
+        session_id = _id("stusess")
+        run_id = _id("sturun")
+        data_root = self.store.project_root.resolve()
+        work_dir = data_root / "collaboration_data" / "agent_workspaces" / session_id
+        work_dir.mkdir(parents=True, exist_ok=True)
+        request = RunnerRequest(
+            run_id=run_id,
+            task_id=quest_id,
+            session_id=session_id,
+            role=runner_role,
+            profile=profile,
+            native_session_id=None,
+            prompt=prompt,
+            messages=[{"role": "user", "content": prompt}],
+            work_dir=work_dir,
+            timeout_seconds=timeout_seconds,
+            data_root=data_root,
+        )
+        runner = create_runner(profile, self.source_root)
+        started = time.monotonic()
+        result = runner.run(
+            request,
+            emit=lambda _event: None,
+            cancelled=lambda: bool(cancel_event and cancel_event.is_set()),
+        )
+        elapsed = round(time.monotonic() - started, 2)
+        if result.status != "completed" or not (result.text or "").strip():
+            raise _err(
+                "studio_model_call_failed",
+                f"{route['display_model']} ({route['client_name']}) 调用失败：{redact(result.error or result.status)}",
+                502,
+            )
+        actual_model = result.actual_model
+        return {
+            "receipt_id": run_id,
+            "route_id": route_id,
+            "route_label": f"{route['display_model']} · {route['client_name']}",
+            "requested_model": profile.get("model"),
+            "actual_model": actual_model,
+            "actual_model_display": actual_model or "未确认",
+            "native_session_id": result.native_session_id,
+            "elapsed_seconds": elapsed,
+            "usage": result.usage,
+            "text": redact(result.text),
+        }
+
+    # ── Candidate Ingestion, JEV Pre-Flight Sentinel & Verification ──
+
+    def _run_jev_sentinel(
+        self,
+        quest: dict[str, Any],
+        item: dict[str, Any],
+        memories: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Fast System One pre-flight sentinel (v2 calibrated: numeric mismatch / unimplemented rule / repeat)."""
+        if os.environ.get("PHOENIX_DISABLE_JEV_SENTINEL") == "1":
+            return {"status": "disabled"}
+        try:
+            from runners.jev_client import evaluate_jev, read_jev_api_key
+
+            from . import jev_sentinel as js
+        except Exception:
+            return {"status": "unavailable"}
+
+        key, _src = read_jev_api_key()
+        if not key:
+            return {"status": "unconfigured"}
+
+        version = js.SENTINEL_VERSION
+        try:
+            state, questions = js.build_request(quest, item, memories, version=version)
+            det = js.deterministic_checks(quest, item)
+            res = evaluate_jev(state=state, questions=questions, model="jev-1.14.0", timeout_seconds=18.0)
+            scored = js.score_answers(res.get("answers") or {}, version=version, deterministic=det)
+            c_risk = scored["contradiction_risk"]
+            r_risk = scored["repeat_failure_risk"]
+            parts = scored.get("parts") or {}
+            det_notes = []
+            if det.get("unknown_fields"):
+                det_notes.append(f"未知 spec 字段 {', '.join(det['unknown_fields'])}")
+            if det.get("hard_constraint_breaches"):
+                det_notes.append("；".join(det["hard_constraint_breaches"]))
+            return {
+                "status": "ok",
+                "sentinel_version": version,
+                "model": res.get("actual_model") or "jev-1.14.0",
+                "latency_ms": res.get("latency_ms"),
+                **scored,
+                "summary": (
+                    f"JEV ({res.get('actual_model')}) 预检 {scored['verdict_tag']}：数值不一致 "
+                    f"{parts.get('numeric_mismatch', 0) * 100:.0f}% · 未实现规则 {parts.get('unimplemented_rule', 0) * 100:.0f}% · "
+                    f"重复踩坑 {r_risk * 100:.0f}% · 可证伪 {scored['falsifiability_score']:.2f}/2.00"
+                    + (f" · 规则检查：{'；'.join(det_notes)}" if det_notes else "")
+                    + "。"
+                ),
+                "checked_at": _now(),
+                "contradiction_risk": c_risk,
+                "repeat_failure_risk": r_risk,
+            }
+        except Exception as exc:
+            return {
+                "status": "error",
+                "sentinel_version": version,
+                "error": redact(str(exc))[:240],
+                "checked_at": _now(),
+            }
+
+    def run_jev_sentinel_for_candidate(self, quest_id: str, candidate_id: str) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
+            cand = json.loads(row[0])
+        memories = self.list_memories(domain=quest["domain"], quest_id=quest_id)
+        sentinel = self._run_jev_sentinel(quest, cand, memories)
+        if sentinel.get("status") == "unconfigured":
+            raise _err("jev_key_missing", "尚未配置 TYPESAFE_API_KEY，请先点击顶栏「JEV API」设置密钥。", 400)
+        cand["jev_sentinel"] = sentinel
+        cand["updated_at"] = _now()
+        with self.store._connection() as conn:
+            conn.execute(
+                "UPDATE studio_candidates SET data_json=? WHERE candidate_id=?",
+                (json.dumps(cand, ensure_ascii=False), candidate_id),
+            )
+            conn.commit()
+        return cand
+
+    def _verify_spec(self, quest: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
+        allowed_roots = [
+            self.source_root,
+            self.store.project_root.resolve(),
+            INVERSE_PLATFORM_ROOT / "engines",
+        ]
+        return run_verifier(
+            quest["verifier_id"],
+            spec,
+            {
+                "verifier_config": quest.get("verifier_config") or {},
+                "gates": quest.get("gates") or {},
+                "hard_constraints": quest.get("hard_constraints") or [],
+            },
+            allowed_roots=allowed_roots,
+        )
+
+    def _save_candidate(
+        self,
+        quest: dict[str, Any],
+        item: dict[str, Any],
+        *,
+        provenance: dict[str, Any],
+        auto_verify: bool = True,
+        round_index: int = 0,
+    ) -> dict[str, Any]:
+        name = normalize_text(str(item.get("name") or item.get("title") or "未命名候选"), "name", max_length=160)
+        hypothesis = str(item.get("hypothesis") or item.get("description") or "").strip()[:2000]
+        mechanism = str(item.get("mechanism") or hypothesis or "").strip()[:3000]
+        failure_conditions = str(item.get("failure_conditions") or "").strip()[:1000]
+        cross_domain_lens = str(item.get("cross_domain_lens") or "").strip()[:300]
+        spec = item.get("spec") if isinstance(item.get("spec"), dict) else {}
+        spec_hash = _digest(spec)
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            existing_rows = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=?", (quest["quest_id"],)
+            ).fetchall()
+            for row in existing_rows:
+                old = json.loads(row[0])
+                if old.get("spec_sha256") == spec_hash and old.get("name") == name:
+                    return {**old, "_duplicate": True}
+
+        candidate_id = _id("scnd")
+        now = _now()
+        evaluation: dict[str, Any] | None = None
+        status = "proposed"
+        verdict = "PENDING"
+        score = 0.0
+
+        # Pre-flight JEV System One sentinel annotation (definition consistency + pitfall dedup)
+        prior_memories = self.list_memories(domain=quest["domain"], quest_id=quest["quest_id"])
+        jev_sentinel = self._run_jev_sentinel(
+            quest,
+            {
+                "name": name,
+                "cross_domain_lens": cross_domain_lens,
+                "hypothesis": hypothesis,
+                "mechanism": mechanism,
+                "failure_conditions": failure_conditions,
+                "spec": spec,
+            },
+            prior_memories,
+        )
+
+        if auto_verify:
+            try:
+                evaluation = self._verify_spec(quest, spec)
+                verdict = str(evaluation.get("verdict") or "RE_ESTIMATE")
+                score = float(evaluation.get("score") or 0.0)
+                status = "verified" if verdict == "GO" else ("shortlisted" if verdict == "RE_ESTIMATE" else "rejected")
+            except Exception as exc:
+                evaluation = {
+                    "schema": "phoenix-studio-verifier/v1",
+                    "verifier_id": quest["verifier_id"],
+                    "passed": False,
+                    "verdict": "FAIL_CLOSED",
+                    "score": -100.0,
+                    "summary": f"验证器执行失败：{exc}",
+                    "metrics": {},
+                    "baseline_metrics": {},
+                    "increment": {},
+                    "gates": [],
+                    "checks": [{"name": "验证器运行", "passed": False, "detail": str(exc)}],
+                    "failure_reasons": [str(exc)],
+                }
+                verdict = "FAIL_CLOSED"
+                score = -100.0
+                status = "failed_validation"
+
+        from .model_governance import resolve_model_snapshot
+
+        stamped_provenance = dict(provenance or {})
+        stamped_provenance.setdefault("model_snapshot", resolve_model_snapshot(stamped_provenance, now))
+        raw_lineage = item.get("lineage") if isinstance(item.get("lineage"), dict) else None
+        lineage_block = None
+        if raw_lineage:
+            lineage_block = {
+                "parent_ids": [str(x).strip() for x in (raw_lineage.get("parent_ids") or []) if str(x).strip()][:8],
+                "stage": int(raw_lineage["stage"]) if isinstance(raw_lineage.get("stage"), int) else None,
+                "edge_kind": str(raw_lineage.get("edge_kind") or "refine")[:32],
+                "edge_label": str(raw_lineage.get("edge_label") or "")[:60],
+                "branch_reason": str(raw_lineage.get("branch_reason") or "")[:400],
+            }
+
+        record = {
+            "candidate_id": candidate_id,
+            "quest_id": quest["quest_id"],
+            "name": name,
+            "cross_domain_lens": cross_domain_lens,
+            "hypothesis": hypothesis,
+            "mechanism": mechanism,
+            "failure_conditions": failure_conditions,
+            "spec": spec,
+            "spec_sha256": spec_hash,
+            "status": status,
+            "verdict": verdict,
+            "score": score,
+            "round_index": round_index,
+            "selected_for_delivery": False,
+            "provenance": stamped_provenance,
+            "lineage": lineage_block,
+            "jev_sentinel": jev_sentinel if jev_sentinel.get("status") in {"ok", "error"} else None,
+            "evaluation": evaluation,
+            "definition_review": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            conn.execute(
+                "INSERT INTO studio_candidates(candidate_id, quest_id, status, verdict, score, created_at, data_json) VALUES(?,?,?,?,?,?,?)",
+                (candidate_id, quest["quest_id"], status, verdict, score, now, json.dumps(record, ensure_ascii=False)),
+            )
+            conn.commit()
+
+        # Auto-record structured failure memory for eliminated candidates so future rounds never repeat dead ends
+        if evaluation and verdict in {"FAIL_CLOSED", "NO_EFFECT"}:
+            self.create_memory(
+                kind="failure",
+                domain=quest["domain"],
+                quest_id=quest["quest_id"],
+                title=f"证伪淘汰：{name}",
+                conclusion=verdict,
+                summary=f"{evaluation.get('summary', '')}\n失败项：{'；'.join(evaluation.get('failure_reasons') or ['无增量'])}",
+                scope=f"课题 {quest['title']} · 验证器 {quest['verifier_id']}",
+                reopen_conditions=failure_conditions or "需提出结构不同的新机制再重开",
+                source_domain=cross_domain_lens or quest["domain"],
+                target_domain=quest["domain"],
+                tags=[verdict, provenance.get("route_label") or "external"],
+                evidence_ref=f"candidate:{candidate_id}",
+                source_record_id=f"cand_fail:{candidate_id}",
+            )
+        return record
+
+    def import_proposals(
+        self,
+        quest_id: str,
+        *,
+        raw_text: str,
+        source_label: str = "外部模型导入（如 Antigravity · Gemini 4 Neon）",
+        route_id: str | None = None,
+        requested_model: str | None = None,
+        actual_model: str | None = None,
+        auto_verify: bool = True,
+    ) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+        parsed = _extract_json_object(raw_text)
+        items = parsed.get("hypotheses")
+        if items is None and any(k in parsed for k in ("name", "hypothesis", "spec")):
+            items = [parsed]
+        if not isinstance(items, list):
+            raise _err("missing_hypotheses", "导入的 JSON 需要包含 hypotheses 数组或单个候选对象。", 422)
+
+        hay = f"{source_label or ''} {actual_model or ''}".lower()
+        eff_route_id = (route_id or "").strip()
+        if not eff_route_id:
+            eff_route_id = "antigravity-gemini-4-neon" if ("gemini" in hay or "antigravity" in hay) else "external"
+        eff_requested = (requested_model or "").strip() or (
+            actual_model or ("gemini-4-neon" if eff_route_id == "antigravity-gemini-4-neon" else source_label.split("·")[0].strip())
+        )
+
+        provenance = {
+            "source_kind": "external_import",
+            "route_id": eff_route_id,
+            "route_label": source_label,
+            "requested_model": eff_requested,
+            "actual_model": actual_model,
+            "actual_model_display": actual_model or "未确认",
+            "imported_at": _now(),
+        }
+        created: list[dict[str, Any]] = []
+        duplicates = 0
+        for item in items[:10]:
+            if not isinstance(item, dict):
+                continue
+            saved = self._save_candidate(quest, item, provenance=provenance, auto_verify=auto_verify, round_index=0)
+            if saved.get("_duplicate"):
+                duplicates += 1
+            else:
+                created.append(saved)
+
+        notes = str(parsed.get("research_notes") or "").strip()
+        if not created and notes:
+            self.create_memory(
+                kind="finding",
+                domain=quest["domain"],
+                quest_id=quest_id,
+                title=f"导入研究结论（{source_label}）",
+                conclusion="external_notes",
+                summary=notes,
+                scope=quest["title"],
+            )
+        return {
+            "quest_id": quest_id,
+            "imported_count": len(created),
+            "duplicates_skipped": duplicates,
+            "candidates": created,
+            "research_notes": notes,
+        }
+
+    def run_single_guidance(
+        self,
+        quest_id: str,
+        *,
+        route_id: str,
+        role: str = "diverge",
+        focus_note: str = "",
+        auto_verify: bool = True,
+    ) -> dict[str, Any]:
+        """Any model can lead/diverge a single round directly (or emit a copyable packet for manual routes)."""
+        route = self._find_route(route_id)
+        if route["dispatch_mode"] == "manual_handoff":
+            return {
+                "mode": "manual_packet",
+                "packet": self.export_guidance_packet(quest_id, role=role, target_route_id=route_id, focus_note=focus_note),
+            }
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        prompt = self.build_guidance_prompt(
+            quest,
+            role=role,
+            focus_note=focus_note,
+            candidates=detail["candidates"],
+            memories=detail["memories"],
+            round_index=1,
+        )
+        receipt = self._invoke_route(route_id, prompt, quest_id=quest_id, role="planner")
+        parsed = _extract_json_object(receipt["text"])
+        items = parsed.get("hypotheses")
+        if items is None and any(k in parsed for k in ("name", "hypothesis", "spec")):
+            items = [parsed]
+        items = items if isinstance(items, list) else []
+
+        provenance = {
+            "source_kind": "automatic_guidance",
+            "route_id": receipt["route_id"],
+            "route_label": receipt["route_label"],
+            "requested_model": receipt["requested_model"],
+            "actual_model": receipt["actual_model"],
+            "actual_model_display": receipt["actual_model_display"],
+            "receipt_id": receipt["receipt_id"],
+            "elapsed_seconds": receipt["elapsed_seconds"],
+        }
+        created = []
+        for item in items[:5]:
+            if isinstance(item, dict):
+                saved = self._save_candidate(quest, item, provenance=provenance, auto_verify=auto_verify, round_index=1)
+                if not saved.get("_duplicate"):
+                    created.append(saved)
+        return {
+            "mode": "automatic",
+            "receipt": {k: v for k, v in receipt.items() if k != "text"},
+            "candidates": created,
+            "research_notes": str(parsed.get("research_notes") or ""),
+        }
+
+    def verify_candidate(self, quest_id: str, candidate_id: str) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
+            cand = json.loads(row[0])
+
+        evaluation = self._verify_spec(quest, cand.get("spec") or {})
+        verdict = str(evaluation.get("verdict") or "RE_ESTIMATE")
+        score = float(evaluation.get("score") or 0.0)
+        cand["evaluation"] = evaluation
+        cand["verdict"] = verdict
+        cand["score"] = score
+        cand["status"] = "verified" if verdict == "GO" else ("shortlisted" if verdict == "RE_ESTIMATE" else "rejected")
+        cand["updated_at"] = _now()
+
+        with self.store._connection() as conn:
+            conn.execute(
+                "UPDATE studio_candidates SET status=?, verdict=?, score=?, data_json=? WHERE candidate_id=?",
+                (cand["status"], verdict, score, json.dumps(cand, ensure_ascii=False), candidate_id),
+            )
+            conn.commit()
+        return cand
+
+    def reject_candidate_definition(
+        self, quest_id: str, candidate_id: str, *, reason: str, reviewer: str = "local_owner"
+    ) -> dict[str, Any]:
+        reason_text = normalize_text(reason, "reason", max_length=2000)
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
+            cand = json.loads(row[0])
+            cand["status"] = "failed_definition"
+            cand["verdict"] = "FAIL_CLOSED"
+            cand["score"] = -100.0
+            cand["definition_review"] = {
+                "passed": False,
+                "reviewer": reviewer,
+                "reason": reason_text,
+                "reviewed_at": _now(),
+            }
+            cand["updated_at"] = _now()
+            conn.execute(
+                "UPDATE studio_candidates SET status=?, verdict=?, score=?, data_json=? WHERE candidate_id=?",
+                (cand["status"], cand["verdict"], cand["score"], json.dumps(cand, ensure_ascii=False), candidate_id),
+            )
+            conn.commit()
+        self.create_memory(
+            kind="failure",
+            domain=quest["domain"],
+            quest_id=quest_id,
+            title=f"定义不一致拦截：{cand['name']}",
+            conclusion="failed_definition",
+            summary=reason_text,
+            scope=f"定义审阅 · {reviewer}",
+            reopen_conditions="修正机制说明与可执行 spec 一致后作为新候选重新提交",
+            evidence_ref=f"candidate:{candidate_id}",
+            source_record_id=f"def_reject:{candidate_id}",
+        )
+        return cand
+
+    def annotate_candidate(self, quest_id: str, candidate_id: str, *, key: str, value: Any) -> dict[str, Any]:
+        """Attach an auxiliary audit block (e.g. robustness_audit, lineage) to a candidate record."""
+        allowed = {"robustness_audit", "research_note", "lineage"}
+        if key not in allowed:
+            raise _err("annotation_key_not_allowed", f"不支持的候选注记字段：{key}", 422)
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
+            cand = json.loads(row[0])
+            cand[key] = value
+            cand["updated_at"] = _now()
+            conn.execute(
+                "UPDATE studio_candidates SET data_json=? WHERE candidate_id=?",
+                (json.dumps(cand, ensure_ascii=False), candidate_id),
+            )
+            conn.commit()
+        return cand
+
+    # ── Model-Agnostic Governance (Lifecycle, Point-in-Time Scorecard, Canary) ─
+
+    def get_model_governance(self, *, quest_id: str | None = None) -> dict[str, Any]:
+        from .model_governance import build_model_governance
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            return build_model_governance(conn, routes_catalog=self.routes(), quest_id=quest_id)
+
+    def update_model_lifecycle(
+        self,
+        model_key: str,
+        *,
+        status: str,
+        assigned_roles: list[str] | None = None,
+        display_name: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        from .model_governance import upsert_model_lifecycle
+
+        clean_key = str(model_key or "").strip()[:80]
+        if not clean_key:
+            raise _err("invalid_model_key", "模型标识不能为空。", 422)
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            try:
+                record = upsert_model_lifecycle(
+                    conn,
+                    model_key=clean_key,
+                    status=status,
+                    assigned_roles=assigned_roles,
+                    display_name=display_name,
+                    notes="" if notes is None else notes,
+                )
+            except ValueError as exc:
+                raise _err("invalid_model_lifecycle", str(exc), 422) from exc
+        return record
+
+    def run_model_canary(self, quest_id: str, *, target_key: str = "typesafe-jev-sentinel") -> dict[str, Any]:
+        from .model_governance import run_jev_quick_canary
+
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        memories = detail["memories"]
+        if target_key != "typesafe-jev-sentinel":
+            raise _err("unsupported_canary_target", f"当前支持在线金丝雀探针的目标为 typesafe-jev-sentinel（收到：{target_key}）。", 422)
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            probe = run_jev_quick_canary(conn, quest=quest, memories=memories)
+        return {"probe": probe, "governance": self.get_model_governance(quest_id=quest_id)}
+
+    def get_lineage_graph(self, *, quest_id: str | None = None, scope: str = "all") -> dict[str, Any]:
+        from .lineage_graph import build_lineage_graph
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            return build_lineage_graph(conn, quest_id=quest_id, scope=scope)
+
+    # ── Forward Shadow Tracking (locked specs, forward-only paper book) ─
+
+    def shadow_tracks(self, quest_id: str) -> list[dict[str, Any]]:
+        from .shadow_tracker import ensure_shadow_schema
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            ensure_shadow_schema(conn)
+            rows = conn.execute(
+                "SELECT data_json FROM studio_shadow_tracks WHERE quest_id=? ORDER BY created_at DESC", (quest_id,)
+            ).fetchall()
+        return [json.loads(r[0]) for r in rows]
+
+    def shadow_lock(
+        self,
+        quest_id: str,
+        *,
+        candidate_ids: list[str],
+        start_date: str,
+        label: str = "",
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        from .shadow_tracker import ensure_shadow_schema, spec_sha256
+
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(start_date or "")):
+            raise _err("invalid_shadow_start", "影子跟踪起始日格式应为 YYYY-MM-DD。", 422)
+        if not candidate_ids:
+            raise _err("missing_shadow_candidates", "请至少选择一个候选进入影子跟踪。", 422)
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        by_id = {c["candidate_id"]: c for c in detail["candidates"]}
+        entries = []
+        for idx, cid in enumerate(candidate_ids):
+            cand = by_id.get(cid)
+            if not cand:
+                raise _err("candidate_not_found", f"未找到候选：{cid}", 404)
+            if cand.get("verdict") == "FAIL_CLOSED":
+                raise _err("shadow_candidate_failed", f"红线淘汰候选不可进入影子跟踪：{cand['name']}", 409)
+            spec = dict(cand.get("spec") or {})
+            entries.append(
+                {
+                    "candidate_id": cid,
+                    "name": cand["name"],
+                    "role": "primary" if idx == 0 else "challenger",
+                    "verdict_at_lock": cand.get("verdict"),
+                    "score_at_lock": cand.get("score"),
+                    "spec": spec,
+                    "spec_sha256": spec_sha256(spec),
+                }
+            )
+        now = _now()
+        track = {
+            "track_id": _id("shadow"),
+            "quest_id": quest_id,
+            "label": label.strip()[:120] or f"前向影子跟踪 · 自 {start_date}",
+            "status": "active",
+            "start_date": start_date,
+            "locked_at": now,
+            "locked_by": actor,
+            "contract_sha256": quest.get("contract_sha256"),
+            "baseline_spec": dict((quest.get("verifier_config") or {}).get("baseline_spec") or {}),
+            "entries": entries,
+            "rules": [
+                "锁定后 spec 以 SHA-256 固定，每次记账前校验，不允许修改。",
+                "账本自起始日前一交易日收盘空仓开始，信号次日开盘成交，只读最新本地行情快照。",
+                "影子结果只作前向证据记录，不回流用于参数优化。",
+            ],
+            "history": [],
+            "last_refresh": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            ensure_shadow_schema(conn)
+            conn.execute(
+                "INSERT INTO studio_shadow_tracks(track_id, quest_id, status, created_at, updated_at, data_json) VALUES(?,?,?,?,?,?)",
+                (track["track_id"], quest_id, track["status"], now, now, json.dumps(track, ensure_ascii=False)),
+            )
+            conn.commit()
+        return track
+
+    def shadow_refresh(self, quest_id: str, track_id: str) -> dict[str, Any]:
+        from .shadow_tracker import ensure_shadow_schema, refresh_track
+        from .studio_templates import EXTENDED_OSC_DATA, INVERSE_OSC_DATA
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            ensure_shadow_schema(conn)
+            row = conn.execute(
+                "SELECT data_json FROM studio_shadow_tracks WHERE quest_id=? AND track_id=?", (quest_id, track_id)
+            ).fetchone()
+        if not row:
+            raise _err("shadow_track_not_found", f"未找到影子跟踪：{track_id}", 404)
+        track = json.loads(row[0])
+        base_path = EXTENDED_OSC_DATA if EXTENDED_OSC_DATA.is_file() else INVERSE_OSC_DATA
+        try:
+            result = refresh_track(track, base_path)
+        except Exception as exc:
+            raise _err("shadow_refresh_failed", f"影子记账失败：{redact(str(exc))[:300]}", 409) from exc
+        track["last_refresh"] = result
+        track["history"] = (track.get("history") or [])[-199:] + [
+            {
+                "refreshed_at": result["refreshed_at"],
+                "last_data_day": result["last_data_day"],
+                "forward_days": result["forward_days"],
+                "nets": {e["candidate_id"]: e["net_pnl"] for e in result["entries"]},
+                "baseline_net": result["baseline"]["net_pnl"],
+            }
+        ]
+        track["updated_at"] = _now()
+        with self.store._connection() as conn:
+            conn.execute(
+                "UPDATE studio_shadow_tracks SET status=?, updated_at=?, data_json=? WHERE track_id=?",
+                (track["status"], track["updated_at"], json.dumps(track, ensure_ascii=False), track_id),
+            )
+            conn.commit()
+        return track
+
+    def shadow_sync_data(self, quest_id: str, track_id: str) -> dict[str, Any]:
+        """Pull latest verified Orange Pi 5 Plus daily bars into Phoenix's shadow snapshot dir, then refresh the shadow book."""
+        import subprocess
+        import sys
+        from .shadow_tracker import ensure_shadow_schema
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            ensure_shadow_schema(conn)
+            row = conn.execute(
+                "SELECT 1 FROM studio_shadow_tracks WHERE quest_id=? AND track_id=?", (quest_id, track_id)
+            ).fetchone()
+        if not row:
+            raise _err("shadow_track_not_found", f"未找到影子跟踪：{track_id}", 404)
+
+        script_path = (self.source_root / "scripts" / "pull_orangepi_shadow_snapshot.py").resolve()
+        if not script_path.is_file():
+            raise _err("shadow_pull_script_missing", "未找到 Orange Pi 拉取脚本 scripts/pull_orangepi_shadow_snapshot.py。", 500)
+
+        conda_py = Path(r"C:\ProgramData\miniconda3\python.exe")
+        py_exe = str(conda_py) if conda_py.is_file() else sys.executable
+        try:
+            proc = subprocess.run(
+                [py_exe, "-B", str(script_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=90,
+                cwd=str(self.source_root),
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise _err("shadow_pull_timeout", "从 Orange Pi 拉取最新行情超时（90s），请检查网络或 Z: 共享盘状态。", 504) from exc
+        except OSError as exc:
+            raise _err("shadow_pull_failed", f"启动行情拉取进程失败：{redact(str(exc))[:200]}", 500) from exc
+
+        if proc.returncode != 0:
+            err_lines = [ln.strip() for ln in (proc.stderr or proc.stdout or "").splitlines() if ln.strip()]
+            detail = " ".join(err_lines[-4:]) if err_lines else f"退出码 {proc.returncode}"
+            raise _err("shadow_pull_failed", f"更新数据失败：{redact(detail)[:360]}", 409)
+
+        try:
+            pull_meta = json.loads((proc.stdout or "").strip())
+        except Exception as exc:
+            raise _err("shadow_pull_invalid_output", f"行情拉取返回格式异常：{redact((proc.stdout or '')[:160])}", 502) from exc
+
+        refreshed = self.shadow_refresh(quest_id, track_id)
+        # Also keep sibling active shadow tracks on this quest synchronized in one click
+        for other in self.shadow_tracks(quest_id):
+            oid = other.get("track_id")
+            if oid and oid != track_id and other.get("status") == "active":
+                try:
+                    self.shadow_refresh(quest_id, oid)
+                except Exception:
+                    pass
+        return {"pull": pull_meta, "track": refreshed}
+
+    def toggle_select_candidate(self, quest_id: str, candidate_id: str, *, selected: bool) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
+            cand = json.loads(row[0])
+            cand["selected_for_delivery"] = bool(selected)
+            cand["updated_at"] = _now()
+            conn.execute(
+                "UPDATE studio_candidates SET data_json=? WHERE candidate_id=?",
+                (json.dumps(cand, ensure_ascii=False), candidate_id),
+            )
+            conn.commit()
+        return cand
+
+    # ── Bounded Automated Multi-Round Diverge -> Falsify -> Feedback ─
+
+    def _save_run(self, run: dict[str, Any]) -> None:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            conn.execute(
+                """INSERT INTO studio_runs(run_id, quest_id, kind, status, created_at, data_json)
+                   VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(run_id) DO UPDATE SET status=excluded.status, data_json=excluded.data_json""",
+                (run["run_id"], run["quest_id"], run["kind"], run["status"], run["created_at"], json.dumps(run, ensure_ascii=False)),
+            )
+            conn.commit()
+
+    def start_auto_loop(
+        self,
+        quest_id: str,
+        *,
+        diverger_route_ids: list[str],
+        reviewer_route_id: str | None = None,
+        max_rounds: int | None = None,
+        focus_note: str = "",
+        synchronous: bool = False,
+    ) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            active = conn.execute(
+                "SELECT run_id FROM studio_runs WHERE quest_id=? AND status IN ('queued','running')", (quest_id,)
+            ).fetchone()
+            if active:
+                raise _err("studio_run_active", f"该课题已有运行中的自动实验（{active[0]}），请等待或先停止。", 409)
+
+        valid_routes = []
+        for rid in diverger_route_ids:
+            info = self._find_route(rid)
+            if info["dispatch_mode"] == "manual_handoff":
+                raise _err("manual_route_in_auto_loop", f"{info['display_model']} 为人工接手路线；请先导入其外部发散种子，再选择自动路线执行多轮循环。", 422)
+            valid_routes.append(rid)
+        if not valid_routes:
+            raise _err("missing_diverger_routes", "请至少选择一条自动派发路线用于多轮实验。", 422)
+        if reviewer_route_id:
+            rev_info = self._find_route(reviewer_route_id)
+            if rev_info["dispatch_mode"] == "manual_handoff":
+                raise _err("manual_reviewer_in_auto_loop", "自动红队审查需要选择自动路线，或留空使用内置验证器。", 422)
+
+        budget = dict(quest.get("budget") or {})
+        rounds_limit = max(1, min(int(budget.get("max_rounds", 3)), int(max_rounds or budget.get("max_rounds", 3))))
+        run_id = _id("srun")
+        run = {
+            "run_id": run_id,
+            "quest_id": quest_id,
+            "kind": "auto_loop",
+            "status": "queued",
+            "progress": "准备启动多轮发散-证伪循环",
+            "diverger_route_ids": valid_routes,
+            "reviewer_route_id": reviewer_route_id,
+            "max_rounds": rounds_limit,
+            "focus_note": focus_note.strip()[:2000],
+            "current_round": 0,
+            "model_calls": 0,
+            "candidates_evaluated": 0,
+            "round_logs": [],
+            "receipts": [],
+            "shortlist_ids": [],
+            "stop_reason": "",
+            "error": "",
+            "created_at": _now(),
+            "finished_at": None,
+        }
+        self._save_run(run)
+        cancel_event = threading.Event()
+        with _ACTIVE_RUN_LOCK:
+            _ACTIVE_RUN_CANCEL[run_id] = cancel_event
+
+        if synchronous:
+            self._execute_auto_loop(run_id, cancel_event)
+            return self.get_run(run_id)
+
+        _EXECUTOR.submit(self._execute_auto_loop, run_id, cancel_event)
+        return run
+
+    def cancel_run(self, run_id: str) -> dict[str, Any]:
+        with _ACTIVE_RUN_LOCK:
+            ev = _ACTIVE_RUN_CANCEL.get(run_id)
+            if ev:
+                ev.set()
+        run = self.get_run(run_id)
+        if run["status"] in {"queued", "running"}:
+            run["progress"] = "正在停止本轮实验…"
+            self._save_run(run)
+        return run
+
+    def get_run(self, run_id: str) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            row = conn.execute("SELECT data_json FROM studio_runs WHERE run_id=?", (run_id,)).fetchone()
+            if not row:
+                raise _err("run_not_found", f"未找到实验运行记录：{run_id}", 404)
+            return json.loads(row[0])
+
+    def _execute_auto_loop(self, run_id: str, cancel_event: threading.Event) -> None:
+        started = time.monotonic()
+        run = self.get_run(run_id)
+        quest_id = run["quest_id"]
+        try:
+            run["status"] = "running"
+            run["progress"] = "检查待验证的外部/种子提案"
+            self._save_run(run)
+
+            detail = self.get_quest_detail(quest_id)
+            quest = detail["quest"]
+            budget = quest.get("budget") or {}
+            max_candidates = int(budget.get("max_candidates", 9))
+            max_calls = int(budget.get("max_model_calls", 6))
+            wall_limit = int(budget.get("wall_seconds", 360))
+
+            # Step 0: verify any pending unverified seeds (e.g., imported from Antigravity Gemini 4 Neon)
+            pending_seeds = [c for c in detail["candidates"] if c.get("verdict") == "PENDING"]
+            if pending_seeds:
+                verified_seed_names = []
+                for seed in pending_seeds:
+                    if cancel_event.is_set():
+                        break
+                    updated = self.verify_candidate(quest_id, seed["candidate_id"])
+                    run["candidates_evaluated"] += 1
+                    verified_seed_names.append(f"{updated['name']}({updated['verdict']})")
+                run["round_logs"].append(
+                    {"round": 0, "stage": "seed_verification", "summary": f"已先证伪验证 {len(verified_seed_names)} 个导入种子：{'、'.join(verified_seed_names)}"}
+                )
+                self._save_run(run)
+
+            # Rounds 1..max_rounds: rotate chosen diverger models -> parse -> optional red-team -> verify -> feedback
+            diverger_routes = run["diverger_route_ids"]
+            for round_idx in range(1, int(run["max_rounds"]) + 1):
+                if cancel_event.is_set():
+                    run["stop_reason"] = "用户手动停止"
+                    break
+                elapsed = time.monotonic() - started
+                if elapsed >= wall_limit:
+                    run["stop_reason"] = f"达到时间预算上限（{wall_limit}s）"
+                    break
+                detail = self.get_quest_detail(quest_id)
+                if len(detail["candidates"]) >= max_candidates:
+                    run["stop_reason"] = f"达到候选总数上限（{max_candidates}）"
+                    break
+                if run["model_calls"] >= max_calls:
+                    run["stop_reason"] = f"达到模型调用上限（{max_calls}）"
+                    break
+
+                route_id = diverger_routes[(round_idx - 1) % len(diverger_routes)]
+                run["current_round"] = round_idx
+                run["progress"] = f"第 {round_idx}/{run['max_rounds']} 轮：由 {route_id} 发散并提出可证伪候选"
+                self._save_run(run)
+
+                prompt = self.build_guidance_prompt(
+                    quest,
+                    role="diverge" if round_idx == 1 and not detail["candidates"] else "refine",
+                    focus_note=run.get("focus_note", ""),
+                    candidates=detail["candidates"],
+                    memories=detail["memories"],
+                    round_index=round_idx,
+                )
+                remaining_s = max(15, min(120, int(wall_limit - (time.monotonic() - started))))
+                receipt = self._invoke_route(
+                    route_id, prompt, quest_id=quest_id, role="planner", timeout_seconds=remaining_s, cancel_event=cancel_event
+                )
+                run["model_calls"] += 1
+                run["receipts"].append({k: v for k, v in receipt.items() if k != "text"})
+
+                parsed = _extract_json_object(receipt["text"])
+                items = parsed.get("hypotheses")
+                if items is None and any(k in parsed for k in ("name", "hypothesis", "spec")):
+                    items = [parsed]
+                items = items if isinstance(items, list) else []
+                notes = str(parsed.get("research_notes") or "").strip()
+
+                if not items:
+                    if notes:
+                        self.create_memory(
+                            kind="finding",
+                            domain=quest["domain"],
+                            quest_id=quest_id,
+                            title=f"第 {round_idx} 轮模型收敛结论（{receipt['route_label']}）",
+                            conclusion="converged_no_more_candidates",
+                            summary=notes,
+                            scope=quest["title"],
+                        )
+                    run["round_logs"].append(
+                        {"round": round_idx, "route": receipt["route_label"], "summary": "模型未提出新候选，本轮自然收敛。"}
+                    )
+                    run["stop_reason"] = "模型判断已无更优新方向（主动收敛）"
+                    break
+
+                round_results = []
+                novel_count = 0
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    if len(self.get_quest_detail(quest_id)["candidates"]) >= max_candidates:
+                        break
+                    provenance = {
+                        "source_kind": "auto_loop",
+                        "run_id": run_id,
+                        "round_index": round_idx,
+                        "route_id": receipt["route_id"],
+                        "route_label": receipt["route_label"],
+                        "requested_model": receipt["requested_model"],
+                        "actual_model": receipt["actual_model"],
+                        "actual_model_display": receipt["actual_model_display"],
+                        "receipt_id": receipt["receipt_id"],
+                        "elapsed_seconds": receipt["elapsed_seconds"],
+                    }
+                    saved = self._save_candidate(
+                        quest, item, provenance=provenance, auto_verify=True, round_index=round_idx
+                    )
+                    if saved.get("_duplicate"):
+                        continue
+                    novel_count += 1
+                    run["candidates_evaluated"] += 1
+                    round_results.append(f"{saved['name']} → {saved['verdict']} ({saved['score']})")
+
+                # Optional red-team reviewer check on top candidate of the round
+                reviewer_note = ""
+                if run.get("reviewer_route_id") and novel_count > 0 and run["model_calls"] < max_calls and not cancel_event.is_set():
+                    refreshed = self.get_quest_detail(quest_id)
+                    top_round = [c for c in refreshed["candidates"] if c.get("round_index") == round_idx][:1]
+                    if top_round:
+                        run["progress"] = f"第 {round_idx} 轮：红队模型 {run['reviewer_route_id']} 独立挑刺审查"
+                        self._save_run(run)
+                        rev_prompt = (
+                            f"你是独立红队审查官。请审阅以下候选的机制描述与实际 spec 是否存在矛盾、过拟合或隐含作弊风险，"
+                            f"输出简明中文审查意见（不超过 200 字）。\n\n"
+                            f"硬约束：{json.dumps(quest['hard_constraints'], ensure_ascii=False)}\n"
+                            f"候选：{json.dumps(top_round[0], ensure_ascii=False)[:6000]}"
+                        )
+                        try:
+                            rev_receipt = self._invoke_route(
+                                run["reviewer_route_id"], rev_prompt, quest_id=quest_id, role="reviewer", timeout_seconds=60, cancel_event=cancel_event
+                            )
+                            run["model_calls"] += 1
+                            run["receipts"].append({k: v for k, v in rev_receipt.items() if k != "text"})
+                            reviewer_note = rev_receipt["text"][:400]
+                        except Exception as exc:
+                            reviewer_note = f"红队审查跳过：{exc}"
+
+                run["round_logs"].append(
+                    {
+                        "round": round_idx,
+                        "route": receipt["route_label"],
+                        "requested_model": receipt["requested_model"],
+                        "actual_model": receipt["actual_model_display"],
+                        "summary": "；".join(round_results) if round_results else "均为重复提案",
+                        "reviewer_note": reviewer_note,
+                    }
+                )
+                self._save_run(run)
+                if novel_count == 0:
+                    run["stop_reason"] = "本轮未产生不重复的新候选，自动收敛"
+                    break
+
+            final_detail = self.get_quest_detail(quest_id)
+            run["shortlist_ids"] = [c["candidate_id"] for c in final_detail["shortlist"][:5]]
+            run["status"] = "cancelled" if cancel_event.is_set() else "completed"
+            run["stop_reason"] = run["stop_reason"] or f"已完成全部 {run['current_round']} 轮发散与证伪"
+            run["progress"] = f"已结束（{run['stop_reason']}）· 精选 {len(run['shortlist_ids'])} 项"
+            run["finished_at"] = _now()
+            self._save_run(run)
+        except Exception as exc:
+            run["status"] = "failed"
+            run["error"] = redact(str(exc))
+            run["progress"] = "自动实验异常中断（已保留已完成候选与记忆）"
+            run["finished_at"] = _now()
+            self._save_run(run)
+        finally:
+            with _ACTIVE_RUN_LOCK:
+                _ACTIVE_RUN_CANCEL.pop(run_id, None)
+
+    # ── New Learning Mode: Adversarial Examiner & Knowledge Cards ────
+
+    def generate_learning_exam(
+        self,
+        quest_id: str,
+        *,
+        examiner_route_id: str = "codex-astra-discussion",
+        focus_note: str = "",
+    ) -> dict[str, Any]:
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        route = self._find_route(examiner_route_id)
+        if route["dispatch_mode"] == "manual_handoff":
+            return {
+                "mode": "manual_packet",
+                "packet": self.export_guidance_packet(
+                    quest_id, role="examiner", target_route_id=examiner_route_id, focus_note=focus_note
+                ),
+            }
+
+        prompt = self.build_guidance_prompt(
+            quest,
+            role="examiner",
+            focus_note=focus_note,
+            candidates=detail["candidates"],
+            memories=detail["memories"],
+        )
+        receipt = self._invoke_route(examiner_route_id, prompt, quest_id=quest_id, role="reviewer", timeout_seconds=90)
+        parsed = _extract_json_object(receipt["text"])
+        questions = parsed.get("questions") if isinstance(parsed.get("questions"), list) else []
+        if not questions:
+            questions = [
+                {"id": "q1", "kind": "boundary_counterexample", "prompt": receipt["text"][:800], "rubric": "说明核心机制与失效边界"}
+            ]
+        exam_id = _id("sexm")
+        now = _now()
+        exam = {
+            "exam_id": exam_id,
+            "quest_id": quest_id,
+            "title": str(parsed.get("exam_title") or f"反诘验收：{quest['title'][:40]}"),
+            "status": "awaiting_answer",
+            "examiner_route_id": receipt["route_id"],
+            "examiner_label": receipt["route_label"],
+            "requested_model": receipt["requested_model"],
+            "actual_model_display": receipt["actual_model_display"],
+            "questions": questions[:5],
+            "user_answer": "",
+            "grading": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            conn.execute(
+                "INSERT INTO studio_learning_exams(exam_id, quest_id, status, created_at, data_json) VALUES(?,?,?,?,?)",
+                (exam_id, quest_id, exam["status"], now, json.dumps(exam, ensure_ascii=False)),
+            )
+            conn.commit()
+        return {"mode": "automatic", "exam": exam}
+
+    def submit_learning_answer(
+        self,
+        quest_id: str,
+        exam_id: str,
+        *,
+        user_answer: str,
+        examiner_route_id: str | None = None,
+    ) -> dict[str, Any]:
+        answer = normalize_text(user_answer, "user_answer", max_length=12000)
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            row = conn.execute(
+                "SELECT data_json FROM studio_learning_exams WHERE quest_id=? AND exam_id=?", (quest_id, exam_id)
+            ).fetchone()
+            if not row:
+                raise _err("exam_not_found", f"未找到反诘考题：{exam_id}", 404)
+            exam = json.loads(row[0])
+
+        route_id = examiner_route_id or exam.get("examiner_route_id") or "codex-astra-discussion"
+        route = self._find_route(route_id)
+        if route["dispatch_mode"] == "manual_handoff":
+            # Save answer and return prompt for external examiner
+            exam["user_answer"] = answer
+            exam["updated_at"] = _now()
+            with self.store._connection() as conn:
+                conn.execute(
+                    "UPDATE studio_learning_exams SET data_json=? WHERE exam_id=?",
+                    (json.dumps(exam, ensure_ascii=False), exam_id),
+                )
+                conn.commit()
+            return {"mode": "manual_grading_needed", "exam": exam}
+
+        grade_prompt = (
+            "你是严格的反诘考官。请对照课题验收标准和考题评分要点，核验作答是否真正掌握机制、失效边界和跨界迁移，"
+            "严禁客套放水。只输出一个 ```json 代码块：\n"
+            '{"passed": true/false, "score": 0-100, "verdict": "通过|需补强", "strengths": ["..."], '
+            '"blind_spots": ["..."], "suggested_knowledge_card": {"title": "...", "source_domain": "...", '
+            '"target_domain": "...", "isomorphic_mapping": "...", "failure_boundary": "...", "summary": "..."}}\n\n'
+            f"课题：{quest['title']}\n验收标准：{json.dumps(quest['acceptance_criteria'], ensure_ascii=False)}\n"
+            f"考题：{json.dumps(exam['questions'], ensure_ascii=False)}\n"
+            f"学习者作答：\n{answer}"
+        )
+        receipt = self._invoke_route(route_id, grade_prompt, quest_id=quest_id, role="reviewer", timeout_seconds=90)
+        try:
+            grading = _extract_json_object(receipt["text"])
+        except CollaborationError:
+            grading = {
+                "passed": False,
+                "score": 60,
+                "verdict": "需补强",
+                "strengths": [],
+                "blind_spots": [receipt["text"][:400]],
+            }
+        grading["examiner_label"] = receipt["route_label"]
+        grading["actual_model_display"] = receipt["actual_model_display"]
+        exam["user_answer"] = answer
+        exam["grading"] = grading
+        exam["status"] = "passed" if grading.get("passed") else "rework"
+        exam["updated_at"] = _now()
+        with self.store._connection() as conn:
+            conn.execute(
+                "UPDATE studio_learning_exams SET status=?, data_json=? WHERE exam_id=?",
+                (exam["status"], json.dumps(exam, ensure_ascii=False), exam_id),
+            )
+            conn.commit()
+        return {"mode": "automatic", "exam": exam}
+
+    # ── Actionable Delivery Blueprint Export ─────────────────────────
+
+    def export_blueprint(self, quest_id: str) -> dict[str, Any]:
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        selected = [c for c in detail["candidates"] if c.get("selected_for_delivery")]
+        winners = selected or detail["shortlist"][:3]
+        failures = [m for m in detail["memories"] if m.get("kind") == "failure"][:10]
+        cards = [m for m in detail["memories"] if m.get("kind") == "knowledge_card"][:8]
+
+        lines = [
+            f"# 可落地交付蓝图 · {quest['title']}",
+            f"- 课题编号：`{quest['quest_id']}` · 领域：`{quest['domain']}` · 契约状态：`{quest['status']}`",
+            f"- 契约指纹：`{quest.get('contract_sha256') or '未冻结'}` · 验证器：`{quest['verifier_id']}`",
+            f"- 导出时间：`{_now()}`",
+            "",
+            "## 1. 目标与不可违背硬约束",
+            quest["objective"],
+            "",
+            "### 验收标准",
+            *[f"- {x}" for x in quest.get("acceptance_criteria") or []],
+            "",
+            "### 硬约束（红线）",
+            *[f"- {x}" for x in quest.get("hard_constraints") or []],
+            "",
+            "## 2. 精选交付候选",
+        ]
+        if not winners:
+            lines.append("- 暂无通过或入选的候选；请先完成一轮多模型发散与验证。")
+        for idx, c in enumerate(winners, 1):
+            ev = c.get("evaluation") or {}
+            prov = c.get("provenance") or {}
+            lines.extend(
+                [
+                    f"### 候选 {idx}：{c['name']} (`{c['verdict']}` · 评分 {c['score']})",
+                    f"- 来源：{prov.get('route_label', '未知')}（请求 `{prov.get('requested_model')}` / 实际 `{prov.get('actual_model_display', '未确认')}`）",
+                    f"- 跨界视角：{c.get('cross_domain_lens') or '—'}",
+                    f"- 机制：{c.get('mechanism') or '—'}",
+                    f"- 证伪摘要：{ev.get('summary') or '未运行验证'}",
+                    f"- 失效条件：{c.get('failure_conditions') or '—'}",
+                    "```json",
+                    json.dumps(c.get("spec") or {}, ensure_ascii=False, indent=2),
+                    "```",
+                    "",
+                ]
+            )
+        if cards:
+            lines.append("## 3. 沉淀的跨界知识卡")
+            for k in cards:
+                lines.append(
+                    f"- **{k['title']}**（{k.get('source_domain')} → {k.get('target_domain')}）：{k.get('isomorphic_mapping') or k.get('summary')}"
+                )
+            lines.append("")
+        if failures:
+            lines.append("## 4. 已证伪避坑清单（下游工程切勿重踩）")
+            for f in failures:
+                lines.append(f"- **{f['title']}**（`{f.get('conclusion')}`）：{str(f.get('summary', ''))[:160]}")
+
+        markdown = "\n".join(lines).strip() + "\n"
+        return {
+            "quest_id": quest_id,
+            "filename": f"PHOENIX_BLUEPRINT_{quest_id}.md",
+            "markdown": markdown,
+            "winners_count": len(winners),
+            "exported_at": _now(),
+        }

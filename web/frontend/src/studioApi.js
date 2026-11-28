@@ -1,0 +1,66 @@
+import taskApi, { createTaskApi } from './taskApi.js'
+
+export function createStudioApi(options = {}) {
+  const transport = options.transport || createTaskApi(options)
+  const id = (value) => encodeURIComponent(value)
+  const read = (path, reqOptions) => transport.request(`/studio${path}`, reqOptions)
+  const send = (method, path, data, reqOptions) => transport.request(`/studio${path}`, {
+    ...reqOptions,
+    method,
+    data,
+  })
+  return {
+    bootstrap: (reqOptions) => read('/bootstrap', reqOptions),
+    listQuests: (reqOptions) => read('/quests', reqOptions),
+    createQuest: (data, reqOptions) => send('POST', '/quests', data, reqOptions),
+    quest: (questId, reqOptions) => read(`/quests/${id(questId)}`, reqOptions),
+    updateQuest: (questId, data, reqOptions) => send('PATCH', `/quests/${id(questId)}`, data, reqOptions),
+    freezeQuest: (questId, reqOptions) => send('POST', `/quests/${id(questId)}/freeze`, {}, reqOptions),
+    guidancePacket: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/guidance-packet`, data, reqOptions),
+    importProposals: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/import-proposals`, data, reqOptions),
+    guide: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/guide`, data, reqOptions),
+    startAutoLoop: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/auto-loop`, data, reqOptions),
+    run: (runId, reqOptions) => read(`/runs/${id(runId)}`, reqOptions),
+    cancelRun: (runId, reqOptions) => send('POST', `/runs/${id(runId)}/cancel`, {}, reqOptions),
+    verifyCandidate: (questId, candidateId, reqOptions) => send('POST', `/quests/${id(questId)}/candidates/${id(candidateId)}/verify`, {}, reqOptions),
+    runJevSentinel: (questId, candidateId, reqOptions) => send('POST', `/quests/${id(questId)}/candidates/${id(candidateId)}/jev-sentinel`, {}, reqOptions),
+    rejectDefinition: (questId, candidateId, data, reqOptions) => send('POST', `/quests/${id(questId)}/candidates/${id(candidateId)}/reject-definition`, data, reqOptions),
+    selectCandidate: (questId, candidateId, data, reqOptions) => send('POST', `/quests/${id(questId)}/candidates/${id(candidateId)}/select`, data, reqOptions),
+    blueprint: (questId, reqOptions) => read(`/quests/${id(questId)}/blueprint`, reqOptions),
+    shadowTracks: (questId, reqOptions) => read(`/quests/${id(questId)}/shadow`, reqOptions),
+    lockShadow: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/shadow/lock`, data, reqOptions),
+    refreshShadow: (questId, trackId, reqOptions) => send('POST', `/quests/${id(questId)}/shadow/${id(trackId)}/refresh`, {}, reqOptions),
+    syncShadowData: (questId, trackId, reqOptions) => send('POST', `/quests/${id(questId)}/shadow/${id(trackId)}/sync-data`, {}, reqOptions),
+    modelGovernance: (questId, reqOptions) => read(questId ? `/models/governance?quest_id=${encodeURIComponent(questId)}` : '/models/governance', reqOptions),
+    lineage: (questId = '', scope = 'all', reqOptions) => {
+      const qs = new URLSearchParams()
+      if (questId) qs.set('quest_id', questId)
+      if (scope) qs.set('scope', scope)
+      return read(`/lineage?${qs.toString()}`, reqOptions)
+    },
+    updateModelLifecycle: (data, reqOptions) => send('POST', '/models/lifecycle', data, reqOptions),
+    runModelCanary: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/models/canary`, data, reqOptions),
+    memories: (params = {}, reqOptions) => {
+      const qs = new URLSearchParams()
+      if (params.domain) qs.set('domain', params.domain)
+      if (params.kind) qs.set('kind', params.kind)
+      if (params.questId) qs.set('quest_id', params.questId)
+      const suffix = qs.toString() ? `?${qs.toString()}` : ''
+      return read(`/memories${suffix}`, reqOptions)
+    },
+    createMemory: (data, reqOptions) => send('POST', '/memories', data, reqOptions),
+    importInverseMemories: (questId = '', reqOptions) => send(
+      'POST',
+      `/memories/import-inverse${questId ? `?quest_id=${id(questId)}` : ''}`,
+      {},
+      reqOptions,
+    ),
+    generateExam: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/exams`, data, reqOptions),
+    submitExamAnswer: (questId, examId, data, reqOptions) => send('POST', `/quests/${id(questId)}/exams/${id(examId)}/submit`, data, reqOptions),
+    jevStatus: (reqOptions) => read('/jev/status', reqOptions),
+    saveJevKey: (data, reqOptions) => send('POST', '/jev/key', data, reqOptions),
+    evaluateJev: (data, reqOptions) => send('POST', '/jev/evaluate', data, reqOptions),
+  }
+}
+
+export default createStudioApi({ transport: taskApi })

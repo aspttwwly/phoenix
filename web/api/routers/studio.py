@@ -1,0 +1,566 @@
+"""HTTP API router for Phoenix Research Studio (/api/collaboration/studio/*)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import Field
+
+from collaboration.store import CollaborationStore
+from web.api.collaboration_auth import CollaborationPrincipal, get_collaboration_owner
+from web.api.collaboration_models import CollaborationRequest, Identifier, ShortText, Text
+from web.api.deps import get_project_root
+from web.api.routers.collaboration import (
+    CollaborationWriteContext,
+    collaboration_call,
+    collaboration_write_context,
+    get_collaboration_store,
+)
+
+router = APIRouter(tags=["studio"])
+
+
+def get_studio_service(store: CollaborationStore = Depends(get_collaboration_store)) -> Any:
+    from collaboration.studio_service import StudioService
+
+    return collaboration_call(StudioService, store, get_project_root())
+
+
+class StudioCreateQuestRequest(CollaborationRequest):
+    template_id: ShortText | None = None
+    title: str | None = Field(default=None, max_length=200)
+    domain: str | None = Field(default=None, max_length=60)
+    objective: str | None = Field(default=None, max_length=4000)
+    acceptance_criteria: list[str] | None = None
+    hard_constraints: list[str] | None = None
+    freedom_space: list[str] | None = None
+    cross_domain_lenses: list[str] | None = None
+    verifier_id: ShortText | None = None
+    verifier_config: dict[str, Any] | None = None
+    gates: dict[str, Any] | None = None
+    budget: dict[str, Any] | None = None
+
+
+class StudioUpdateQuestRequest(CollaborationRequest):
+    title: str | None = Field(default=None, max_length=200)
+    domain: str | None = Field(default=None, max_length=60)
+    objective: str | None = Field(default=None, max_length=4000)
+    acceptance_criteria: list[str] | None = None
+    hard_constraints: list[str] | None = None
+    freedom_space: list[str] | None = None
+    cross_domain_lenses: list[str] | None = None
+    verifier_id: ShortText | None = None
+    verifier_config: dict[str, Any] | None = None
+    gates: dict[str, Any] | None = None
+    budget: dict[str, Any] | None = None
+    unfreeze: bool = False
+
+
+class StudioPacketRequest(CollaborationRequest):
+    role: Literal["diverge", "refine", "review", "examiner"] = "diverge"
+    target_route_id: Identifier = "antigravity-gemini-4-neon"
+    focus_note: str = Field(default="", max_length=2000)
+
+
+class StudioImportProposalsRequest(CollaborationRequest):
+    raw_text: str = Field(min_length=2, max_length=120000)
+    source_label: ShortText = "Gemini 4 Neon · Antigravity"
+    route_id: Identifier | None = None
+    requested_model: str | None = Field(default=None, max_length=120)
+    actual_model: str | None = Field(default=None, max_length=120)
+    auto_verify: bool = True
+
+
+class StudioGuidanceRequest(CollaborationRequest):
+    route_id: Identifier
+    role: Literal["diverge", "refine"] = "diverge"
+    focus_note: str = Field(default="", max_length=2000)
+    auto_verify: bool = True
+
+
+class StudioAutoLoopRequest(CollaborationRequest):
+    diverger_route_ids: list[Identifier] = Field(min_length=1, max_length=6)
+    reviewer_route_id: Identifier | None = None
+    max_rounds: int | None = Field(default=None, ge=1, le=6)
+    focus_note: str = Field(default="", max_length=2000)
+
+
+class StudioRejectDefinitionRequest(CollaborationRequest):
+    reason: Text
+    reviewer: ShortText = "local_owner"
+
+
+class StudioSelectCandidateRequest(CollaborationRequest):
+    selected: bool = True
+
+
+class StudioShadowLockRequest(CollaborationRequest):
+    candidate_ids: list[Identifier] = Field(min_length=1, max_length=6)
+    start_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    label: str = Field(default="", max_length=120)
+
+
+class StudioModelLifecycleRequest(CollaborationRequest):
+    model_key: str = Field(min_length=1, max_length=80)
+    status: Literal["active", "probation", "retired"]
+    assigned_roles: list[Literal["diverge", "refine", "audit", "sentinel", "delivery"]] | None = None
+    display_name: str | None = Field(default=None, max_length=80)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class StudioModelCanaryRequest(CollaborationRequest):
+    target_key: str = Field(default="typesafe-jev-sentinel", max_length=80)
+
+
+class StudioCreateMemoryRequest(CollaborationRequest):
+    kind: Literal["knowledge_card", "finding", "failure"] = "knowledge_card"
+    domain: str = Field(default="general", max_length=60)
+    quest_id: str | None = Field(default=None, max_length=80)
+    title: ShortText
+    summary: Text
+    conclusion: str = Field(default="", max_length=120)
+    scope: str = Field(default="", max_length=1000)
+    reopen_conditions: str = Field(default="", max_length=1500)
+    source_domain: str = Field(default="", max_length=120)
+    target_domain: str = Field(default="", max_length=120)
+    isomorphic_mapping: str = Field(default="", max_length=2000)
+    failure_boundary: str = Field(default="", max_length=1500)
+    tags: list[str] = Field(default_factory=list, max_length=12)
+    evidence_ref: str = Field(default="", max_length=500)
+
+
+class StudioGenerateExamRequest(CollaborationRequest):
+    examiner_route_id: Identifier = "codex-astra-discussion"
+    focus_note: str = Field(default="", max_length=2000)
+
+
+class StudioSubmitAnswerRequest(CollaborationRequest):
+    user_answer: str = Field(min_length=4, max_length=12000)
+    examiner_route_id: Identifier | None = None
+
+
+class StudioJevKeyRequest(CollaborationRequest):
+    api_key: str | None = Field(default=None, max_length=512)
+    clear: bool = False
+    persist_windows_env: bool = True
+
+
+class StudioJevEvaluateRequest(CollaborationRequest):
+    model: str = Field(default="jev-latest", max_length=60)
+    state: Any
+    questions: dict[str, Any]
+    timeout_seconds: float = Field(default=25.0, ge=3.0, le=60.0)
+
+
+@router.get("/bootstrap")
+async def studio_bootstrap(
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.bootstrap)
+
+
+@router.get("/quests")
+async def list_studio_quests(
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"quests": collaboration_call(service.list_quests)}
+
+
+@router.post("/quests")
+async def create_studio_quest(
+    request: StudioCreateQuestRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {
+        "quest": collaboration_call(
+            service.create_quest,
+            **request.model_dump(exclude_none=True),
+            actor=context.actor,
+        )
+    }
+
+
+@router.get("/quests/{quest_id}")
+async def get_studio_quest(
+    quest_id: str,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.get_quest_detail, quest_id)
+
+
+@router.patch("/quests/{quest_id}")
+async def update_studio_quest(
+    quest_id: str,
+    request: StudioUpdateQuestRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"quest": collaboration_call(service.update_quest, quest_id, request.model_dump(exclude_none=True))}
+
+
+@router.post("/quests/{quest_id}/freeze")
+async def freeze_studio_quest(
+    quest_id: str,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"quest": collaboration_call(service.freeze_quest, quest_id)}
+
+
+@router.post("/quests/{quest_id}/guidance-packet")
+async def export_studio_guidance_packet(
+    quest_id: str,
+    request: StudioPacketRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.export_guidance_packet,
+        quest_id,
+        role=request.role,
+        target_route_id=request.target_route_id,
+        focus_note=request.focus_note,
+    )
+
+
+@router.post("/quests/{quest_id}/import-proposals")
+async def import_studio_proposals(
+    quest_id: str,
+    request: StudioImportProposalsRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.import_proposals,
+        quest_id,
+        raw_text=request.raw_text,
+        source_label=request.source_label,
+        route_id=request.route_id,
+        requested_model=request.requested_model,
+        actual_model=request.actual_model,
+        auto_verify=request.auto_verify,
+    )
+
+
+@router.post("/quests/{quest_id}/guide")
+async def run_studio_guidance(
+    quest_id: str,
+    request: StudioGuidanceRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.run_single_guidance,
+        quest_id,
+        route_id=request.route_id,
+        role=request.role,
+        focus_note=request.focus_note,
+        auto_verify=request.auto_verify,
+    )
+
+
+@router.post("/quests/{quest_id}/auto-loop", status_code=202)
+async def start_studio_auto_loop(
+    quest_id: str,
+    request: StudioAutoLoopRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {
+        "run": collaboration_call(
+            service.start_auto_loop,
+            quest_id,
+            diverger_route_ids=request.diverger_route_ids,
+            reviewer_route_id=request.reviewer_route_id,
+            max_rounds=request.max_rounds,
+            focus_note=request.focus_note,
+        )
+    }
+
+
+@router.get("/runs/{run_id}")
+async def get_studio_run(
+    run_id: str,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"run": collaboration_call(service.get_run, run_id)}
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_studio_run(
+    run_id: str,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"run": collaboration_call(service.cancel_run, run_id)}
+
+
+@router.post("/quests/{quest_id}/candidates/{candidate_id}/verify")
+async def verify_studio_candidate(
+    quest_id: str,
+    candidate_id: str,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"candidate": collaboration_call(service.verify_candidate, quest_id, candidate_id)}
+
+
+@router.post("/quests/{quest_id}/candidates/{candidate_id}/jev-sentinel")
+async def run_studio_candidate_jev_sentinel(
+    quest_id: str,
+    candidate_id: str,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"candidate": collaboration_call(service.run_jev_sentinel_for_candidate, quest_id, candidate_id)}
+
+
+@router.post("/quests/{quest_id}/candidates/{candidate_id}/reject-definition")
+async def reject_studio_candidate_definition(
+    quest_id: str,
+    candidate_id: str,
+    request: StudioRejectDefinitionRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {
+        "candidate": collaboration_call(
+            service.reject_candidate_definition,
+            quest_id,
+            candidate_id,
+            reason=request.reason,
+            reviewer=request.reviewer,
+        )
+    }
+
+
+@router.get("/quests/{quest_id}/shadow")
+async def list_studio_shadow_tracks(
+    quest_id: str,
+    _owner: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"tracks": collaboration_call(service.shadow_tracks, quest_id)}
+
+
+@router.post("/quests/{quest_id}/shadow/lock")
+async def lock_studio_shadow_track(
+    quest_id: str,
+    request: StudioShadowLockRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {
+        "track": collaboration_call(
+            service.shadow_lock,
+            quest_id,
+            candidate_ids=list(request.candidate_ids),
+            start_date=request.start_date,
+            label=request.label,
+        )
+    }
+
+
+@router.post("/quests/{quest_id}/shadow/{track_id}/refresh")
+async def refresh_studio_shadow_track(
+    quest_id: str,
+    track_id: str,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"track": collaboration_call(service.shadow_refresh, quest_id, track_id)}
+
+
+@router.post("/quests/{quest_id}/shadow/{track_id}/sync-data")
+async def sync_studio_shadow_data(
+    quest_id: str,
+    track_id: str,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.shadow_sync_data, quest_id, track_id)
+
+
+@router.get("/models/governance")
+async def get_studio_model_governance(
+    quest_id: str | None = Query(default=None, max_length=80),
+    _owner: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.get_model_governance, quest_id=quest_id)
+
+
+@router.get("/lineage")
+async def get_studio_lineage(
+    quest_id: str | None = Query(default=None, max_length=80),
+    scope: Literal["all", "quest"] = Query(default="all"),
+    _owner: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.get_lineage_graph, quest_id=quest_id, scope=scope)
+
+
+@router.post("/models/lifecycle")
+async def update_studio_model_lifecycle(
+    request: StudioModelLifecycleRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    record = collaboration_call(
+        service.update_model_lifecycle,
+        request.model_key,
+        status=request.status,
+        assigned_roles=request.assigned_roles,
+        display_name=request.display_name,
+        notes=request.notes,
+    )
+    return {"model": record}
+
+
+@router.post("/quests/{quest_id}/models/canary")
+async def run_studio_model_canary(
+    quest_id: str,
+    request: StudioModelCanaryRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.run_model_canary, quest_id, target_key=request.target_key)
+
+
+@router.post("/quests/{quest_id}/candidates/{candidate_id}/select")
+async def select_studio_candidate(
+    quest_id: str,
+    candidate_id: str,
+    request: StudioSelectCandidateRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {
+        "candidate": collaboration_call(
+            service.toggle_select_candidate,
+            quest_id,
+            candidate_id,
+            selected=request.selected,
+        )
+    }
+
+
+@router.get("/quests/{quest_id}/blueprint")
+async def export_studio_blueprint(
+    quest_id: str,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.export_blueprint, quest_id)
+
+
+@router.get("/memories")
+async def list_studio_memories(
+    domain: str | None = Query(default=None),
+    kind: str | None = Query(default=None),
+    quest_id: str | None = Query(default=None),
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"memories": collaboration_call(service.list_memories, domain=domain, kind=kind, quest_id=quest_id)}
+
+
+@router.post("/memories")
+async def create_studio_memory(
+    request: StudioCreateMemoryRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"memory": collaboration_call(service.create_memory, **request.model_dump())}
+
+
+@router.post("/memories/import-inverse")
+async def import_inverse_studio_memories(
+    quest_id: str | None = Query(default=None),
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.import_inverse_memories, quest_id=quest_id)
+
+
+@router.post("/quests/{quest_id}/exams")
+async def generate_studio_exam(
+    quest_id: str,
+    request: StudioGenerateExamRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.generate_learning_exam,
+        quest_id,
+        examiner_route_id=request.examiner_route_id,
+        focus_note=request.focus_note,
+    )
+
+
+@router.post("/quests/{quest_id}/exams/{exam_id}/submit")
+async def submit_studio_exam_answer(
+    quest_id: str,
+    exam_id: str,
+    request: StudioSubmitAnswerRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.submit_learning_answer,
+        quest_id,
+        exam_id,
+        user_answer=request.user_answer,
+        examiner_route_id=request.examiner_route_id,
+    )
+
+
+@router.get("/jev/status")
+async def get_studio_jev_status(
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+) -> dict[str, Any]:
+    from runners.jev_client import jev_status
+
+    return {"jev": collaboration_call(jev_status)}
+
+
+@router.post("/jev/key")
+async def configure_studio_jev_key(
+    request: StudioJevKeyRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+) -> dict[str, Any]:
+    from runners.jev_client import clear_jev_api_key, save_jev_api_key
+
+    if request.clear:
+        return {"jev": collaboration_call(clear_jev_api_key, persist_windows_env=request.persist_windows_env)}
+    return {
+        "jev": collaboration_call(
+            save_jev_api_key,
+            request.api_key or "",
+            persist_windows_env=request.persist_windows_env,
+        )
+    }
+
+
+@router.post("/jev/evaluate")
+async def evaluate_studio_jev(
+    request: StudioJevEvaluateRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+) -> dict[str, Any]:
+    from runners.jev_client import evaluate_jev
+
+    return {
+        "result": collaboration_call(
+            evaluate_jev,
+            state=request.state,
+            questions=request.questions,
+            model=request.model,
+            timeout_seconds=request.timeout_seconds,
+        )
+    }
