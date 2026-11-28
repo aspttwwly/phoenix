@@ -16,6 +16,7 @@ Design & Anti-Leakage Guarantees:
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import statistics
@@ -101,14 +102,24 @@ def _fast_scan_2020_window(csv_path: Path) -> tuple[int, float, float, str] | No
     return len(amts), statistics.median(amts), statistics.median(closes), last_seen
 
 
-def build_dataset() -> dict[str, Any]:
+def build_dataset(
+    *,
+    selection_seed: str = SELECTION_SEED,
+    pool_name: str = "b2_independent60_zero_lookahead",
+    out_path: Path = OUT_PATH,
+    exclude_dataset_paths: list[Path] | None = None,
+) -> dict[str, Any]:
     orig_data = json.loads(ORIG13_DATASET.read_text(encoding="utf-8"))
-    orig13 = set(orig_data["symbols"].keys())
+    excluded: set[str] = set(orig_data["symbols"].keys())
+    for ex_path in exclude_dataset_paths or []:
+        if ex_path.is_file():
+            ex_data = json.loads(ex_path.read_text(encoding="utf-8"))
+            excluded.update((ex_data.get("symbols") or {}).keys())
 
     eligible: dict[str, list[dict[str, Any]]] = {"main": [], "chinext": [], "star": []}
     for csv_file in sorted(SNAPSHOT_DAILY.glob("*.csv")):
         sym = csv_file.stem
-        if sym in orig13 or sym.endswith(".BJ"):
+        if sym in excluded or sym.endswith(".BJ"):
             continue
         scanned = _fast_scan_2020_window(csv_file)
         if not scanned:
@@ -117,7 +128,7 @@ def build_dataset() -> dict[str, Any]:
         if med_close < 5.0 or med_amt < 100000.0 or med_amt > 800000.0:
             continue
         board = _board_of(sym)
-        rank_hash = hashlib.sha256(f"{SELECTION_SEED}:{sym}".encode("utf-8")).hexdigest()
+        rank_hash = hashlib.sha256(f"{selection_seed}:{sym}".encode("utf-8")).hexdigest()
         eligible[board].append(
             {
                 "symbol": sym,
@@ -154,7 +165,7 @@ def build_dataset() -> dict[str, Any]:
         symbols_out[sym] = {
             "bars": bars,
             "board": board,
-            "quantity_rules": {"lot_size": 200 if board == "star" else 100, "min_order_qty": 200 if board == "star" else 100},
+            "quantity_rules": {"minimum": 200 if board == "star" else 100, "step": 1 if board == "star" else 100, "lot_size": 200 if board == "star" else 100, "min_order_qty": 200 if board == "star" else 100},
             "baseline_parameters": dict(UNIVERSAL_BASELINE_PARAMS),
             "selection_2020": {
                 "days": item["days_2020"],
@@ -166,11 +177,11 @@ def build_dataset() -> dict[str, Any]:
     calendar = sorted(all_dates)
     dataset = {
         "schema": "osc-research-input/v1",
-        "pool_name": "b2_independent60_zero_lookahead",
-        "selection_seed": SELECTION_SEED,
+        "pool_name": pool_name,
+        "selection_seed": selection_seed,
         "selection_window": "2020-01-01..2020-08-31",
         "research_end": END_DATE,
-        "excluded_symbols": sorted(orig13),
+        "excluded_symbols": sorted(excluded),
         "universal_baseline_parameters": UNIVERSAL_BASELINE_PARAMS,
         "calendar": calendar,
         "deployment": {"start": "2024-08-01", "end": END_DATE},
@@ -181,18 +192,30 @@ def build_dataset() -> dict[str, Any]:
             "selected_counts": BOARD_QUOTAS,
             "total_selected": len(symbols_out),
             "delisted_before_202608": delisted_selected,
-            "overlap_with_orig13": len(set(symbols_out.keys()) & orig13),
+            "overlap_with_excluded": len(set(symbols_out.keys()) & excluded),
         },
     }
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUT_PATH.write_text(json.dumps(dataset, ensure_ascii=False), encoding="utf-8")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(dataset, ensure_ascii=False), encoding="utf-8")
     return dataset
 
 
 if __name__ == "__main__":
-    ds = build_dataset()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seed", default=SELECTION_SEED)
+    ap.add_argument("--pool-name", default="b2_independent60_zero_lookahead")
+    ap.add_argument("--out", default=str(OUT_PATH))
+    ap.add_argument("--exclude", action="append", default=[], help="Extra dataset JSON paths whose symbols must be excluded")
+    args = ap.parse_args()
+    out_p = Path(args.out)
+    ds = build_dataset(
+        selection_seed=args.seed,
+        pool_name=args.pool_name,
+        out_path=out_p,
+        exclude_dataset_paths=[Path(p) for p in args.exclude],
+    )
     meta = ds["audit_meta"]
-    print(f"WROTE: {OUT_PATH} ({OUT_PATH.stat().st_size / 1e6:.2f} MB)")
+    print(f"WROTE: {out_p} ({out_p.stat().st_size / 1e6:.2f} MB)")
     print(f"CALENDAR: {ds['calendar'][0]} .. {ds['calendar'][-1]} ({len(ds['calendar'])} days)")
     print(f"META: {json.dumps(meta, ensure_ascii=False)}")
     print(f"SAMPLE SYMBOLS: {sorted(ds['symbols'].keys())[:10]}")

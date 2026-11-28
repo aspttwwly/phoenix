@@ -23,19 +23,40 @@ V2_DRIFT_THRESHOLD = 0.5
 V2_REPEAT_THRESHOLD = 0.5
 V1_THRESHOLD = 0.65
 
-PLATFORM_DEFAULTS = [
-    "Signals use only information up to day T close; orders fill at the next trading day's open (T+1 open).",
-    "A-share limit-up blocks buys and limit-down blocks sells at the open; suspended days carry orders.",
-    "Baseline e2a2b1c: VWAP center + MAD band entry, h-day repair filter, MA trend guardrail, volume-ratio guardrail, inflection filter, R1.5 payoff-linked exits.",
-    "Per-symbol baseline parameters (n, m, h, entry, stop, a, b, u) come from the adoption pack and are not part of the candidate spec.",
-    "two_stage_tp=true (two-stage take-profit) is the platform default and a hard constraint.",
-    "Fees, stamp duty, slippage, lot sizes and the 1.5x cost stress test are applied by the verifier.",
-    "Fixed internal definitions behind spec fields: regime_autocorr_max uses the 20-day lag-1 return autocorrelation; "
-    "regime_vol_ratio_max compares 10-day vs 40-day return volatility; market_breadth_min is the share of pool stocks closing above MA20; "
-    "corr_composite ranks by rolling 126-day z-scores of deviation, volume quietness and 5-day repair momentum; "
-    "cooldown_days counts trading days after a stop-loss exit; hysteresis_down_days_max counts consecutive down closes; "
-    "low_vol_oversold / z_convergence / deviation are the available rank_mode orderings when slots are limited.",
-]
+PLATFORM_DEFAULTS_BY_VERIFIER: dict[str, list[str]] = {
+    "osc_e2a2b1c_lab": [
+        "Signals use only information up to day T close; orders fill at the next trading day's open (T+1 open).",
+        "A-share limit-up blocks buys and limit-down blocks sells at the open; suspended days carry orders.",
+        "Baseline e2a2b1c: VWAP center + MAD band entry, h-day repair filter, MA trend guardrail, volume-ratio guardrail, inflection filter, R1.5 payoff-linked exits.",
+        "Per-symbol baseline parameters (n, m, h, entry, stop, a, b, u) come from the dataset and are not part of the candidate spec.",
+        "two_stage_tp=true (two-stage take-profit) is the platform default and a hard constraint.",
+        "Fees, stamp duty, slippage, lot sizes and the 1.5x cost stress test are applied by the verifier.",
+        "Fixed internal definitions behind spec fields: regime_autocorr_max uses the 20-day lag-1 return autocorrelation; "
+        "regime_vol_ratio_max compares 10-day vs 40-day return volatility; market_breadth_min is the share of pool stocks closing above MA20; "
+        "corr_composite ranks by rolling 126-day z-scores of deviation, volume quietness and 5-day repair momentum; "
+        "cooldown_days counts trading days after a stop-loss exit; hysteresis_down_days_max counts consecutive down closes; "
+        "low_vol_oversold / z_convergence / deviation are the available rank_mode orderings when slots are limited.",
+    ],
+    "right_trend_v1": [
+        "Signals use only information up to day T close; orders fill at the next trading day's open (T+1 open).",
+        "A-share limit-up blocks buys and limit-down blocks sells at the open; suspended days carry orders and mark at last known close.",
+        "Split/dividend total-return accounting via adj_factor, board-specific quantity rules (STAR min 200 step 1; Main/ChiNext lot 100), fees, stamp duty, slippage and 1.5x stress are applied by the verifier.",
+        "Fixed internal definitions behind right_trend_v1 spec fields: entry_mode is breakout (N-day high breakout) or rotation (risk-adjusted momentum skipping skip_days); "
+        "trend filter checks close > fast_ma_window > slow_ma_window and 10-day slow MA slope >= slow_ma_slope_min; "
+        "squeeze_vol_ratio_max caps 10d/40d volatility ratio; breadth_entry_min and breadth_exit_min measure share of pool stocks closing >= MA60; "
+        "vol_target_pos scales each slot inversely by 20-day daily return volatility; stop_loss_pct is initial hard stop; trail_stop_pct trails from peak adjusted close; exit_ma_window exits below MA.",
+    ],
+}
+PLATFORM_DEFAULTS = PLATFORM_DEFAULTS_BY_VERIFIER["osc_e2a2b1c_lab"]
+
+
+def platform_defaults_for_quest(quest: dict[str, Any]) -> list[str]:
+    vid = str(quest.get("verifier_id") or "").strip()
+    if vid in PLATFORM_DEFAULTS_BY_VERIFIER:
+        return PLATFORM_DEFAULTS_BY_VERIFIER[vid]
+    if quest.get("domain") == "strategy":
+        return PLATFORM_DEFAULTS_BY_VERIFIER["osc_e2a2b1c_lab"]
+    return []
 
 
 def _compact(text: Any, limit: int) -> str:
@@ -114,10 +135,11 @@ def build_request(
         f"- [{m.get('conclusion') or 'failed'}] {_compact(m.get('title'), 70)}: {_compact(m.get('summary'), 150)}"
         for m in failure_mems[:12]
     ) or "- (none)"
+    p_defaults = platform_defaults_for_quest(quest)
     state = (
-        "TASK: audit one trading-strategy candidate for (a) prose/spec consistency and (b) repetition of known failures.\n\n"
+        "TASK: audit one candidate proposal for (a) prose/spec consistency and (b) repetition of known failures.\n\n"
         "PLATFORM DEFAULTS (implemented by the verifier; they never need a spec field):\n"
-        + ("\n".join(f"- {x}" for x in PLATFORM_DEFAULTS) if quest.get("domain") == "strategy" else "- (none)")
+        + ("\n".join(f"- {x}" for x in p_defaults) if p_defaults else "- (none)")
         + "\n\nSPEC FIELD GLOSSARY (what each JSON field controls):\n"
         + glossary_lines
         + "\n\nHARD CONSTRAINTS:\n"

@@ -55,6 +55,9 @@ class StudioUpdateQuestRequest(CollaborationRequest):
     gates: dict[str, Any] | None = None
     budget: dict[str, Any] | None = None
     unfreeze: bool = False
+    revision_reason: str | None = Field(default=None, max_length=500)
+    actor: str | None = Field(default=None, max_length=80)
+    lineage_stage_default: int | None = Field(default=None, ge=1, le=4)
 
 
 class StudioPacketRequest(CollaborationRequest):

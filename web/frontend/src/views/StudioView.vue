@@ -457,7 +457,7 @@
         <div class="st-stack-sm">
           <h4 class="st-h4">导入外部模型提案（JSON / ```json 代码块，自动进入验证器证伪）</h4>
           <div class="st-row-gap">
-            <input v-model="importForm.sourceLabel" class="st-input st-grow" placeholder="来源标签（如 Gemini 4 Neon · Antigravity）" />
+            <input v-model="importForm.sourceLabel" class="st-input st-grow" placeholder="必填：来源模型/平台标签（如 Claude Opus 5.5 / Gemini 4 Neon）" />
             <input v-model="importForm.actualModel" class="st-input st-select-mid" placeholder="实际模型名（可选）" />
           </div>
           <textarea
@@ -467,7 +467,7 @@
             placeholder='粘贴外部模型返回的 JSON（{"hypotheses": [...]}），导入后立即由本机验证器打分并可继续多轮自动迭代'
           ></textarea>
           <div class="st-row-gap">
-            <button type="button" class="btn-ignition st-btn-sm" :disabled="!!busy || !importForm.rawText.trim()" @click="submitExternalImport">
+            <button type="button" class="btn-ignition st-btn-sm" :disabled="!!busy || !importForm.sourceLabel.trim() || !importForm.rawText.trim()" @click="submitExternalImport">
               {{ busy === 'import' ? '验证中…' : '导入并自动证伪' }}
             </button>
             <button type="button" class="st-link-btn" @click="externalDrawerOpen = false">收起</button>
@@ -750,6 +750,27 @@
                     <div class="st-subwin-val" :class="sw.net_pnl >= 0 ? 'st-pos' : 'st-neg'">{{ fmtSigned(sw.net_pnl) }}</div>
                     <div class="st-sub">基线 {{ fmtSigned(sw.baseline_net_pnl) }} · {{ sw.closed_trades }} 笔</div>
                   </div>
+                </div>
+              </div>
+
+              <!-- Independent Validation Holdout Pool (Three-Pool Protocol) -->
+              <div
+                v-if="selectedCandidate.evaluation.holdout_validation?.status === 'ok'"
+                class="st-oos-block"
+                :class="selectedCandidate.evaluation.holdout_validation.passed ? 'is-pass' : 'is-fail'"
+              >
+                <div class="st-oos-head">
+                  <span class="st-oos-tag">HOLDOUT · 三池盲测</span>
+                  <strong class="st-small">{{ selectedCandidate.evaluation.holdout_validation.label }}</strong>
+                  <span class="st-oos-verdict">{{ selectedCandidate.evaluation.holdout_validation.passed ? '✓ 通过' : '✗ 未通过' }}</span>
+                </div>
+                <div class="st-sub">
+                  6年 1.5x {{ fmtSigned(selectedCandidate.evaluation.holdout_validation.stress_1_5x_net_pnl) }}（基线 {{ fmtSigned(selectedCandidate.evaluation.holdout_validation.baseline_1_5x_net_pnl) }}）·
+                  20-24 OOS {{ fmtSigned(selectedCandidate.evaluation.holdout_validation.oos_20_24_1_5x) }} ·
+                  24-26 主窗 {{ fmtSigned(selectedCandidate.evaluation.holdout_validation.main_24_26_1_5x) }} ·
+                  回撤 {{ ((selectedCandidate.evaluation.holdout_validation.max_drawdown || 0) * 100).toFixed(1) }}% ·
+                  {{ selectedCandidate.evaluation.holdout_validation.closed_trades }} 笔 ·
+                  剔Top1 {{ fmtSigned(selectedCandidate.evaluation.holdout_validation.net_pnl_ex_top1) }}
                 </div>
               </div>
 
@@ -1147,7 +1168,7 @@ const loopForm = ref({
   maxRounds: 2,
 })
 const importForm = ref({
-  sourceLabel: 'Gemini 4 Neon · Antigravity',
+  sourceLabel: '',
   actualModel: '',
   rawText: '',
 })
@@ -1239,7 +1260,7 @@ const handleLocateFromLineage = async ({ candidateId, questId }) => {
 const setLabVisualMode = (mode) => {
   labVisualMode.value = mode
   visualExpanded.value = true
-  if (mode === 'lineage3d' && !lineageGraph.value) {
+  if (mode === 'lineage3d') {
     loadLineage()
   }
   try {
@@ -1451,7 +1472,7 @@ const loadQuest = async (questId) => {
   } else if (!data.candidates?.length) {
     selectedCandidateId.value = ''
   }
-  loadLineage()
+  if (labVisualMode.value === 'lineage3d') loadLineage()
 }
 
 const selectQuest = async (questId) => {
@@ -1558,11 +1579,16 @@ const freezeCurrentQuest = async () => {
 
 const unfreezeCurrentQuest = async () => {
   if (!quest.value) return
+  const reason = (globalThis.window?.prompt?.('请输入解锁契约的修订原因（必填，将记入不可篡改契约审计日志）：', '') || '').trim()
+  if (!reason) {
+    error.value = '已取消解锁：冻结契约修订必须填写修订原因。'
+    return
+  }
   busy.value = 'unfreeze'
   error.value = ''
   try {
-    await studioApi.updateQuest(quest.value.quest_id, { unfreeze: true })
-    notice.value = '已解锁为草稿，可修改目标与约束。'
+    await studioApi.updateQuest(quest.value.quest_id, { unfreeze: true, revision_reason: reason })
+    notice.value = '已解锁为草稿并记入契约审计日志，可修改目标与约束。'
     await loadBootstrap({ preserveQuest: true })
   } catch (failure) {
     error.value = taskErrorText(failure)
@@ -1622,13 +1648,18 @@ const triggerSingleGuidance = async () => {
 
 const submitExternalImport = async () => {
   if (!quest.value || !importForm.value.rawText.trim()) return
+  const srcLabel = importForm.value.sourceLabel.trim()
+  if (!srcLabel) {
+    error.value = '请先填写外部提案的来源模型/平台标签。'
+    return
+  }
   busy.value = 'import'
   error.value = ''
   notice.value = ''
   try {
     const res = await studioApi.importProposals(quest.value.quest_id, {
       raw_text: importForm.value.rawText,
-      source_label: importForm.value.sourceLabel.trim() || '外部模型导入',
+      source_label: srcLabel,
       route_id: guideRouteId.value,
       requested_model: selectedGuideRoute.value?.requested_model || 'external',
       actual_model: importForm.value.actualModel.trim() || null,
@@ -1735,7 +1766,11 @@ const syncShadowData = async (track) => {
     const latest = res?.pull?.latest_trade_date || res?.track?.last_refresh?.last_data_day || ''
     const pkgCount = Array.isArray(res?.pull?.packages_verified) ? res.pull.packages_verified.length : 0
     const note = res?.track?.last_refresh?.status_note || ''
+    const failedSiblings = (res?.sibling_refreshes || []).filter((s) => s && s.ok === false)
     notice.value = `数据已更新至 ${latest}（校验 ${pkgCount} 个交付包）${note ? ` · ${note}` : ''}`
+    if (failedSiblings.length) {
+      error.value = `部分其他影子账本刷新失败：${failedSiblings.map((s) => `${s.track_id} (${s.error || '未知错误'})`).join('；')}`
+    }
     await loadQuest(quest.value.quest_id)
   } catch (failure) {
     error.value = taskErrorText(failure)

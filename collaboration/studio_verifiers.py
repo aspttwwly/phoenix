@@ -457,6 +457,36 @@ def _resolve_eval_window(dataset: dict[str, Any], verifier_cfg: dict[str, Any]) 
     return start, end
 
 
+def _calc_order_qty(
+    budget: float,
+    price: float,
+    quantity_rules: dict[str, Any] | None,
+    sym: str,
+    *,
+    legacy_v1: bool = False,
+) -> tuple[int, int]:
+    """Compute realistic A-share buy quantity and sell-step respecting board quantity_rules.
+
+    STAR (688xxx): minimum 200 shares, step 1 share above 200 (per SSE STAR rules & dataset quantity_rules).
+    Main / ChiNext: minimum 100 shares, step 100 shares.
+    legacy_v1=True preserves pre-v2 LOT=100 behavior for already-locked shadow books.
+    """
+    if price <= 0 or budget <= 0:
+        return 0, LOT
+    if legacy_v1:
+        return int(budget / price / LOT) * LOT, LOT
+    qr = quantity_rules or {}
+    is_star = str(sym).startswith("688")
+    min_qty = int(qr.get("minimum") or qr.get("min_order_qty") or (200 if is_star else LOT))
+    step = int(qr.get("step") or (1 if is_star else LOT))
+    max_qty = int(qr.get("maximum") or 10_000_000)
+    raw = int(budget // price)
+    if raw < min_qty:
+        return 0, step
+    qty = min(max_qty, min_qty + ((raw - min_qty) // max(1, step)) * max(1, step))
+    return qty, max(1, step)
+
+
 def _simulate_osc_portfolio(
     dataset: dict[str, Any],
     spec: dict[str, Any],
@@ -465,7 +495,9 @@ def _simulate_osc_portfolio(
     truncate_before: str | None = None,
     eval_start: str | None = None,
     eval_end: str | None = None,
+    engine_version: str = "v2",
 ) -> dict[str, Any]:
+    legacy_v1 = str(engine_version or "v2").strip().lower() == "v1"
     calendar = [d for d in dataset["calendar"] if truncate_before is None or d <= truncate_before]
     start = eval_start or str(dataset.get("deployment", {}).get("start") or calendar[len(calendar) // 2])
     end = eval_end or str(dataset.get("deployment", {}).get("end") or calendar[-1])
@@ -557,7 +589,8 @@ def _simulate_osc_portfolio(
                     blocked_fills += 1
                     continue
                 price = round(op * (1 + slippage), 4)
-                qty = int(per_pos / price / LOT) * LOT
+                qrules = (dataset["symbols"].get(sym) or {}).get("quantity_rules")
+                qty, qty_step = _calc_order_qty(per_pos, price, qrules, sym, legacy_v1=legacy_v1)
                 if qty <= 0:
                     continue
                 notional = qty * price
@@ -571,13 +604,16 @@ def _simulate_osc_portfolio(
                 sc_adj = sig["scale"][i]
                 c_entry = (c_adj / entry_adj) if c_adj is not None else price
                 sc_entry = (sc_adj / entry_adj) if sc_adj is not None else (price * 0.03)
+                leg1_qty = ((qty // 2) // qty_step) * qty_step if sig["two_stage"] else 0
                 holdings[sym] = {
                     "qty": qty,
+                    "step": qty_step,
                     "entry": price,
+                    "last_eff": price,
                     "entry_adj": entry_adj,
                     "buy_fee": fee,
                     "realized": 0.0,
-                    "leg1": (qty // 2 // LOT) * LOT if sig["two_stage"] else 0,
+                    "leg1": leg1_qty,
                     "sold1": False,
                     "stop": price - sig["stop"] * sc_entry,
                     "tp1": c_entry - sig["a"] * sc_entry,
@@ -594,8 +630,11 @@ def _simulate_osc_portfolio(
                 cur_adj = sig["adj"][i] if sig["adj"][i] > 0 else hld["entry_adj"]
                 eff_op = op * (cur_adj / hld["entry_adj"])
                 price = round(eff_op * (1 - slippage), 4)
-                qty = hld["qty"] if frac >= 1.0 else min(int(frac), hld["qty"])
-                qty = (qty // LOT) * LOT
+                if frac >= 1.0:
+                    qty = hld["qty"]
+                else:
+                    sell_step = max(1, int(hld.get("step") or LOT))
+                    qty = (min(int(frac), hld["qty"]) // sell_step) * sell_step
                 if qty <= 0:
                     continue
                 notional = qty * price
@@ -621,8 +660,9 @@ def _simulate_osc_portfolio(
             if i is not None:
                 cur_adj = sig["adj"][i] if sig["adj"][i] > 0 else hld["entry_adj"]
                 c_eff = sig["close"][i] * (cur_adj / hld["entry_adj"])
+                hld["last_eff"] = c_eff
             else:
-                c_eff = hld["entry"]
+                c_eff = hld["entry"] if legacy_v1 else hld.get("last_eff", hld["entry"])
             equity += hld["qty"] * c_eff
             if i is not None and sym not in pending_sell_syms:
                 if c_eff <= hld["stop"]:
@@ -680,7 +720,7 @@ def _simulate_osc_portfolio(
             cur_adj = sig["adj"][last_i] if sig["adj"][last_i] > 0 else hld["entry_adj"]
             last_eff = sig["close"][last_i] * (cur_adj / hld["entry_adj"])
         else:
-            last_eff = hld["entry"]
+            last_eff = hld["entry"] if legacy_v1 else hld.get("last_eff", hld["entry"])
         unrealized = (last_eff - hld["entry"]) * hld["qty"] - hld["buy_fee"] + hld["realized"]
         pnl_by_symbol[sym] = pnl_by_symbol.get(sym, 0.0) + unrealized
         final_equity += hld["qty"] * last_eff
@@ -1706,15 +1746,15 @@ def _simulate_right_trend_portfolio(
                     blocked_fills += 1
                     continue
                 px = round(op * (1.0 + slippage), 4)
-                lot = 200 if sym.startswith("688") else LOT
+                qrules = (dataset["symbols"].get(sym) or {}).get("quantity_rules")
                 s20 = sd["std20"][i - 1] if i > 0 and sd["std20"][i - 1] else 0.03
                 if vol_target_f is not None:
                     vol_budget = (vol_target_f * initial_cash) / max(0.015, s20)
                     budget = min(cash, cap_slot, vol_budget)
                 else:
                     budget = min(cash, cap_slot)
-                qty = int(budget / px / lot) * lot
-                if qty < lot:
+                qty, _step = _calc_order_qty(budget, px, qrules, sym, legacy_v1=False)
+                if qty <= 0:
                     continue
                 notional = qty * px
                 fee = max(5.0 * cost_multiplier, notional * fee_rate)
@@ -1980,6 +2020,48 @@ def verify_right_trend(candidate_spec: dict[str, Any], contract: dict[str, Any])
             "subwindows": oos_subs,
         }
 
+    # Independent Validation Holdout Pool (Three-Pool Protocol: Design / Validation / Sealed)
+    holdout_cfg = verifier_cfg.get("holdout_validation") or {}
+    holdout_block: dict[str, Any] | None = None
+    if holdout_cfg.get("dataset_path"):
+        ho_ds, ho_src = _load_osc_dataset(holdout_cfg.get("dataset_path"))
+        if ho_ds.get("_source") != "synthetic_fixture":
+            ho_s = str(holdout_cfg.get("eval_start") or "2020-09-01")
+            ho_e = str(holdout_cfg.get("eval_end") or "2026-08-31")
+            ho_base = _simulate_right_trend_portfolio(ho_ds, baseline_spec, cost_multiplier=1.5, eval_start=ho_s, eval_end=ho_e)
+            ho_full = _simulate_right_trend_portfolio(ho_ds, cand_spec, cost_multiplier=1.5, eval_start=ho_s, eval_end=ho_e)
+            ho_oos = _simulate_right_trend_portfolio(ho_ds, cand_spec, cost_multiplier=1.5, eval_start="2020-09-01", eval_end="2024-07-31")
+            ho_main = _simulate_right_trend_portfolio(ho_ds, cand_spec, cost_multiplier=1.5, eval_start="2024-08-01", eval_end="2026-08-31")
+            ho_max_dd = float(holdout_cfg.get("max_drawdown", max_dd))
+            ho_passed = (
+                (ho_full["net_pnl"] or 0.0) > 0.0
+                and (ho_full["max_drawdown"] or 0.0) <= ho_max_dd
+                and (ho_full["net_pnl_ex_top1"] or 0.0) > 0.0
+                and (ho_main["net_pnl"] or 0.0) > 0.0
+                and (ho_oos["net_pnl"] or 0.0) > 0.0
+            )
+            holdout_block = {
+                "status": "ok",
+                "pool_role": "validation_holdout",
+                "label": str(holdout_cfg.get("label") or "独立验证池盲测（0 重叠 60 股）"),
+                "data_source": ho_src,
+                "window": f"{ho_full['eval_start']}..{ho_full['eval_end']}",
+                "passed": bool(ho_passed),
+                "stress_1_5x_net_pnl": ho_full["net_pnl"],
+                "max_drawdown": ho_full["max_drawdown"],
+                "closed_trades": ho_full["closed_trades"],
+                "win_rate": ho_full["win_rate"],
+                "realized_payoff": ho_full["realized_payoff"],
+                "closed_expectancy": ho_full["closed_expectancy"],
+                "top1_profit_share": ho_full["top1_profit_share"],
+                "net_pnl_ex_top1": ho_full["net_pnl_ex_top1"],
+                "baseline_1_5x_net_pnl": ho_base["net_pnl"],
+                "oos_20_24_1_5x": ho_oos["net_pnl"],
+                "oos_20_24_dd": ho_oos["max_drawdown"],
+                "main_24_26_1_5x": ho_main["net_pnl"],
+                "main_24_26_dd": ho_main["max_drawdown"],
+            }
+
     delta_net = _round((cand["net_pnl"] or 0.0) - (base["net_pnl"] or 0.0), 2)
     delta_exp = _round((cand["closed_expectancy"] or 0.0) - (base["closed_expectancy"] or 0.0), 2)
     gates = [
@@ -1995,10 +2077,29 @@ def verify_right_trend(candidate_spec: dict[str, Any], contract: dict[str, Any])
     if oos_block:
         gates.append(
             {
-                "name": "独立远期窗复核 (2020–2024)",
+                "name": "设计池远期窗复核 (2020–2024)",
                 "passed": bool(oos_block["passed"]),
                 "actual": f"1.5x {oos_block['stress_1_5x_net_pnl']:+.0f} · DD {oos_block['max_drawdown']*100:.1f}% · 子窗 {oos_block['positive_subwindows']}/4",
                 "required": f"1.5x>0, DD<={max_dd*100:.0f}%, 子窗>=2/4, 剔Top1>0",
+            }
+        )
+    if holdout_block:
+        gates.append(
+            {
+                "name": "独立验证池盲测 (三池协议 · 0重叠60股)",
+                "passed": bool(holdout_block["passed"]),
+                "actual": f"6年1.5x {holdout_block['stress_1_5x_net_pnl']:+.0f} · DD {holdout_block['max_drawdown']*100:.1f}% · 20-24 {holdout_block['oos_20_24_1_5x']:+.0f} · 剔Top1 {holdout_block['net_pnl_ex_top1']:+.0f}",
+                "required": f"6年>0, 20-24>0, 24-26>0, DD<={max_dd*100:.0f}%, 剔Top1>0",
+            }
+        )
+    else:
+        # Three-pool discipline: candidates without an independent validation holdout pool cannot graduate to GO
+        gates.append(
+            {
+                "name": "独立验证池盲测 (三池协议)",
+                "passed": False,
+                "actual": "未配置独立验证池（仅设计池样本内评估，上限 RE_ESTIMATE）",
+                "required": "必须通过独立验证池盲测方可晋级 GO",
             }
         )
 
@@ -2014,17 +2115,20 @@ def verify_right_trend(candidate_spec: dict[str, Any], contract: dict[str, Any])
         verdict = "NO_EFFECT"
 
     oos_bonus = min(35.0, max(-25.0, float((oos_block or {}).get("stress_1_5x_net_pnl") or 0.0) / 2500.0)) if oos_block else 0.0
+    ho_bonus = min(25.0, max(-30.0, float((holdout_block or {}).get("stress_1_5x_net_pnl") or 0.0) / 3000.0)) if holdout_block else 0.0
     score = _round(
         (float(stress["net_pnl"] or 0.0) / 3000.0)
         + oos_bonus
+        + ho_bonus
         + (float(cand["realized_payoff"] or 0.0) * 6.0)
         - (float(stress["max_drawdown"] or 0.0) * 80.0)
         + (18.0 if all_passed else 0.0),
         3,
     )
     summary = (
-        f"[{verdict}] 独立大股池右侧主窗 1.5x {stress['net_pnl']:+.0f}（回撤 {stress['max_drawdown']*100:.1f}% · {cand['closed_trades']}笔 · 胜率 {cand['win_rate']*100:.1f}% · 盈亏比 {cand['realized_payoff']:.2f}）"
-        + (f" ｜ 2020–2024 远期窗 1.5x {oos_block['stress_1_5x_net_pnl']:+.0f}（回撤 {oos_block['max_drawdown']*100:.1f}% · 子窗 {oos_block['positive_subwindows']}/4 · {'通过' if oos_block['passed'] else '未达标'}）" if oos_block else "")
+        f"[{verdict}] 设计池主窗 1.5x {stress['net_pnl']:+.0f}（DD {stress['max_drawdown']*100:.1f}% · {cand['closed_trades']}笔 · 盈亏比 {cand['realized_payoff']:.2f}）"
+        + (f" ｜ 设计池20-24 {oos_block['stress_1_5x_net_pnl']:+.0f}（DD {oos_block['max_drawdown']*100:.1f}%）" if oos_block else "")
+        + (f" ｜ 独立验证池6年 {holdout_block['stress_1_5x_net_pnl']:+.0f}（DD {holdout_block['max_drawdown']*100:.1f}% · 20-24 {holdout_block['oos_20_24_1_5x']:+.0f} · {'通过' if holdout_block['passed'] else '未达标'}）" if holdout_block else " ｜ 缺独立验证池")
     )
     return {
         "schema": SCHEMA,
@@ -2053,6 +2157,7 @@ def verify_right_trend(candidate_spec: dict[str, Any], contract: dict[str, Any])
         "increment": {"delta_net_pnl": delta_net, "delta_expectancy": delta_exp},
         "subwindows": paired_subs,
         "oos_validation": oos_block,
+        "holdout_validation": holdout_block,
         "gates": gates,
         "checks": [
             {"name": "T-1 因果截断校验", "passed": causality_ok, "detail": f"截断日 {mid_day} 前信号一致 ({len(full_prefix)} 条)"},

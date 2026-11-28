@@ -1,0 +1,79 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  computeLineageSpotlight,
+  distToSegment2D,
+  hitTestProjected,
+  project3DPoint,
+  sampleCubic3D,
+  worldPosForNode,
+} from '../src/studioLineage3d.js'
+
+test('project3DPoint preserves center alignment and perspective foreshortening', () => {
+  const cam = { yaw: 0, pitch: 0, zoom: 1.0 }
+  const origin = project3DPoint({ x: 0, y: 0, z: 0 }, cam, 800, 500)
+  assert.equal(origin.sx, 400)
+  assert.equal(origin.sy, 260)
+
+  const near = project3DPoint({ x: 1, y: 0, z: -1 }, cam, 800, 500)
+  const far = project3DPoint({ x: 1, y: 0, z: 2 }, cam, 800, 500)
+  assert.ok(near.scale > far.scale, 'closer point must project with larger scale')
+  assert.ok(near.sx > far.sx, 'closer point at x=1 must appear further right than farther point')
+})
+
+test('sampleCubic3D hits endpoints exactly and honors intermediate lift', () => {
+  const p0 = worldPosForNode({ stage: 1, y_norm: 0, z_norm: 0 })
+  const p3 = worldPosForNode({ stage: 3, y_norm: 0.5, z_norm: 0.4 })
+  const p1 = { x: p0.x + 1, y: p0.y + 0.5, z: p0.z }
+  const p2 = { x: p3.x - 1, y: p3.y + 0.5, z: p3.z }
+  const pts = sampleCubic3D(p0, p1, p2, p3, 10)
+  assert.equal(pts.length, 11)
+  assert.deepEqual(pts[0], p0)
+  assert.ok(Math.abs(pts[10].x - p3.x) < 1e-9 && Math.abs(pts[10].y - p3.y) < 1e-9)
+  assert.ok(pts[5].y > (p0.y + p3.y) / 2, 'midpoint must reflect control point lift')
+})
+
+test('hitTestProjected prioritizes frontmost node over edge segments and detects single-line clicks', () => {
+  assert.equal(distToSegment2D(5, 3, 0, 0, 10, 0), 3)
+  const nA = { id: 'a', name: 'A' }
+  const nB = { id: 'b', name: 'B' }
+  const projNodes = [
+    { n: nA, pr: { sx: 100, sy: 100 }, r: 6 },
+    { n: nB, pr: { sx: 200, sy: 100 }, r: 6 },
+  ]
+  const projEdges = [
+    { e: { id: 'e:a->b', source: 'a', target: 'b' }, tn: nB, screenPts: [{ sx: 100, sy: 100 }, { sx: 200, sy: 100 }] },
+  ]
+  const hitNode = hitTestProjected(102, 101, projNodes, projEdges)
+  assert.equal(hitNode?.kind, 'node')
+  assert.equal(hitNode?.node.id, 'a')
+
+  const hitEdge = hitTestProjected(150, 104, projNodes, projEdges)
+  assert.equal(hitEdge?.kind, 'edge')
+  assert.equal(hitEdge?.edge.id, 'e:a->b')
+
+  const miss = hitTestProjected(150, 130, projNodes, projEdges)
+  assert.equal(miss, null)
+})
+
+test('computeLineageSpotlight isolates bidirectional ancestors and descendants excluding unrelated branches', () => {
+  const nodes = {
+    o: { id: 'o' },
+    p: { id: 'p' },
+    c: { id: 'c' },
+    d: { id: 'd' },
+    other: { id: 'other' },
+  }
+  const edges = [
+    { id: 'e1', source: 'o', target: 'p', kind: 'diverge' },
+    { id: 'e2', source: 'p', target: 'c', kind: 'refine' },
+    { id: 'e3', source: 'c', target: 'd', kind: 'shadow_lock' },
+    { id: 'e4', source: 'o', target: 'other', kind: 'diverge' },
+    { id: 'e5', source: 'o', target: 'c', kind: 'model_emit' },
+  ]
+  const sp = computeLineageSpotlight('c', nodes, edges)
+  assert.deepEqual([...sp.anc].sort(), ['c', 'o', 'p'])
+  assert.deepEqual([...sp.desc].sort(), ['c', 'd'])
+  assert.equal(sp.all.has('other'), false)
+  assert.equal(sp.activeEdges.has('e5'), false)
+})

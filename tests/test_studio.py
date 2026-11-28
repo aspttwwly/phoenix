@@ -609,7 +609,155 @@ class StudioServiceTests(unittest.TestCase):
         )
         self.assertEqual(res["verifier_id"], "right_trend_v1")
         self.assertTrue(any(c["name"] == "T-1 因果截断校验" and c["passed"] for c in res["checks"]))
-        self.assertIn(res["verdict"], {"GO", "RE_ESTIMATE", "NO_EFFECT"})
+        # Three-Pool Protocol (P0-1): without holdout_validation, verdict is capped below GO
+        self.assertIn(res["verdict"], {"RE_ESTIMATE", "NO_EFFECT"})
+        self.assertNotEqual(res["verdict"], "GO")
+        self.assertTrue(any("独立验证池盲测" in g["name"] and not g["passed"] for g in res["gates"]))
+
+    def test_star_quantity_rules_and_suspended_valuation_v2_vs_v1(self):
+        from collaboration.studio_verifiers import _calc_order_qty, _simulate_osc_portfolio
+
+        star_rules = {"minimum": 200, "step": 1}
+        main_rules = {"minimum": 100, "step": 100}
+        # v2 obeys STAR min 200, step 1; v1 preserves legacy 100-lot rounding
+        self.assertEqual(_calc_order_qty(15000.0, 60.0, star_rules, "688001.SH", legacy_v1=False), (250, 1))
+        self.assertEqual(_calc_order_qty(10000.0, 60.0, star_rules, "688001.SH", legacy_v1=False), (0, 1))  # < 200 shares
+        self.assertEqual(_calc_order_qty(10000.0, 60.0, star_rules, "688001.SH", legacy_v1=True), (100, 100))
+        self.assertEqual(_calc_order_qty(15000.0, 60.0, main_rules, "000001.SZ", legacy_v1=False), (200, 100))
+
+        # Suspended-day valuation: under v2, missing bar uses last_eff (12.0), NOT entry (9.0)
+        cal = [f"2025-01-{i:02d}" for i in range(1, 28)] + ["2025-02-01", "2025-02-02", "2025-02-03", "2025-02-04"]
+
+        def _bar(d: str, o: float, hi: float, lo: float, cl: float, ul: float = 13.5, dl: float = 7.5) -> dict:
+            vol = 100000.0
+            return {
+                "trade_date": d,
+                "open": o,
+                "high": hi,
+                "low": lo,
+                "close": cl,
+                "vol": vol,
+                "amount": cl * vol / 10.0,
+                "adj_factor": 1.0,
+                "up_limit": ul,
+                "down_limit": dl,
+                "limit_status": "NONE",
+                "open_execution_status": "NORMAL",
+            }
+
+        bars = [_bar(d, 10.0, 10.2, 9.8, 10.0 + (0.1 if idx % 2 == 0 else -0.1)) for idx, d in enumerate(cal[:27])]
+        # 2025-02-01: dip to 8.8 -> buy signal; 2025-02-02: buy open 9.0, close 12.0; 2025-02-03: suspended (omitted); 2025-02-04: resume 12.0
+        bars.append(_bar("2025-02-01", 9.2, 9.3, 8.7, 8.8))
+        bars.append(_bar("2025-02-02", 9.0, 12.1, 8.9, 12.0))
+        bars.append(_bar("2025-02-04", 12.0, 12.2, 11.8, 12.0))
+        other_bars = [_bar(d, 10.0, 10.0, 10.0, 10.0) for d in cal]
+        ds = {
+            "schema": "osc-research-input/v1",
+            "calendar": cal,
+            "deployment": {"start": "2025-02-01", "end": "2025-02-04"},
+            "fee": {"commission_rate": 0.0, "sell_stamp_rate": 0.0},
+            "slippage": 0.0,
+            "symbols": {
+                "688001.SH": {
+                    "quantity_rules": star_rules,
+                    "baseline_parameters": {"n": 10, "m": 10, "h": 1, "u": -0.5, "entry": 0.5, "a": 50.0, "b": 60.0, "stop": 50.0, "filtered": False},
+                    "bars": bars,
+                },
+                "000001.SZ": {
+                    "quantity_rules": main_rules,
+                    "baseline_parameters": {"n": 10, "m": 10, "h": 1, "u": -0.5, "entry": 99.0, "a": 50.0, "b": 60.0, "stop": 50.0, "filtered": False},
+                    "bars": other_bars,
+                },
+            },
+        }
+        sim_spec = {"max_positions": 2, "two_stage_tp": True, "entry_scale": 1.0, "use_inflection": False, "trend_slope_min": -0.5, "vol_ratio_max": 5.0}
+        r_v1 = _simulate_osc_portfolio(ds, sim_spec, eval_start="2025-02-01", eval_end="2025-02-04", engine_version="v1")
+        r_v2 = _simulate_osc_portfolio(ds, sim_spec, eval_start="2025-02-01", eval_end="2025-02-04", engine_version="v2")
+        eq_v1 = dict(r_v1["daily_equity"])
+        eq_v2 = dict(r_v2["daily_equity"])
+        # On 2025-02-03 (suspended day), v2 preserves 12.0 valuation while v1 dropped back to entry (9.0)
+        self.assertGreater(eq_v2["2025-02-03"], eq_v1["2025-02-03"])
+        self.assertAlmostEqual(eq_v2["2025-02-03"], eq_v2["2025-02-02"], places=2)
+
+    def test_contract_revision_audit_log_enforces_reason_and_hashes(self):
+        from collaboration.domain import CollaborationError
+
+        service = StudioService(self.store, REPO_ROOT)
+        q = service.create_quest(template_id="math_method")
+        qid = q["quest_id"]
+        frozen = service.freeze_quest(qid)
+        old_sha = frozen["contract_sha256"]
+        self.assertTrue(old_sha)
+
+        # Unfreezing a frozen quest without revision_reason must raise 422
+        with self.assertRaises(CollaborationError) as ctx:
+            service.update_quest(qid, {"unfreeze": True})
+        self.assertEqual(ctx.exception.status_code, 422)
+        self.assertEqual(ctx.exception.code, "revision_reason_required")
+
+        # Providing revision_reason unlocks and appends an audit revision record
+        unfrozen = service.update_quest(qid, {"unfreeze": True, "revision_reason": "附挂独立验证池并收紧门槛", "actor": "audit_test"})
+        self.assertEqual(unfrozen["status"], "draft")
+        self.assertEqual(len(unfrozen["contract_revisions"]), 1)
+        self.assertEqual(unfrozen["contract_revisions"][0]["prev_contract_sha256"], old_sha)
+        self.assertEqual(unfrozen["contract_revisions"][0]["reason"], "附挂独立验证池并收紧门槛")
+
+        # Updating objective and re-freezing stamps new_contract_sha256
+        service.update_quest(qid, {"objective": "修订后的目标：加入三池验证约束"})
+        refrozen = service.freeze_quest(qid)
+        self.assertEqual(refrozen["status"], "frozen")
+        self.assertNotEqual(refrozen["contract_sha256"], old_sha)
+        self.assertEqual(refrozen["contract_revisions"][-1]["new_contract_sha256"], refrozen["contract_sha256"])
+
+    def test_lineage_portfolio_evaluations_are_data_driven_without_hardcoded_ids(self):
+        from collaboration.lineage_graph import save_portfolio_evaluation
+
+        # Static guard: lineage_graph.py must have zero hardcoded scnd_ IDs
+        src_text = (REPO_ROOT / "collaboration" / "lineage_graph.py").read_text(encoding="utf-8")
+        self.assertNotIn("scnd_", src_text)
+
+        service = StudioService(self.store, REPO_ROOT)
+        q = service.create_quest(template_id="math_method")
+        qid = q["quest_id"]
+        service.freeze_quest(qid)
+        imp = service.import_proposals(
+            qid,
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "组合成分策略A",
+                            "cross_domain_lens": "数值分析",
+                            "hypothesis": "测试组合节点数据驱动连边",
+                            "mechanism": "alpha=0.1",
+                            "failure_conditions": "发散",
+                            "spec": {"alpha": 0.1},
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=False,
+        )
+        cid = imp["candidates"][0]["candidate_id"]
+        with self.store._connection() as conn:
+            save_portfolio_evaluation(
+                conn,
+                {
+                    "eval_id": "peval_test_holdout",
+                    "name": "双脑测试协同",
+                    "sample_tag": "HOLDOUT",
+                    "components": [{"candidate_id": cid, "quest_id": qid, "role": "测试成分", "weight": 0.5}],
+                    "metrics": {"net_1_5x": 55168.0, "max_drawdown": 0.1587, "calmar": 0.26, "corr_co_invested": 0.118},
+                    "summary": "测试数据驱动协同节点",
+                },
+            )
+        graph = service.get_lineage_graph(quest_id=qid, scope="all")
+        syn_nodes = [n for n in graph["nodes"] if n.get("kind") == "synergy"]
+        self.assertTrue(
+            any(n["id"] == "peval_test_holdout" and n["metrics"]["sample_tag"] == "HOLDOUT" for n in syn_nodes)
+        )
+        self.assertTrue(any(e["source"] == cid and e["target"] == "peval_test_holdout" for e in graph["edges"]))
 
     def test_lineage_graph_builds_multilayer_dag_and_http_endpoint(self):
         import os

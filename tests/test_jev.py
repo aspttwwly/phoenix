@@ -302,6 +302,27 @@ class JevHttpApiTests(unittest.TestCase):
         legacy_state, legacy_q = js.build_request(quest, item, [], version="v1")
         self.assertIn("spec_contradicts_prose", legacy_q)
 
+    def test_sentinel_v2_dispatches_platform_defaults_by_verifier_id(self):
+        from collaboration import jev_sentinel as js
+
+        right_quest = {
+            "domain": "strategy",
+            "verifier_id": "right_trend_v1",
+            "template_id": "right_trend_breakout",
+            "spec_schema_hint": {"entry_mode": "str", "breakout_window": "int"},
+            "hard_constraints": ["严禁前视偏差"],
+        }
+        item = {
+            "name": "55日突破测试",
+            "hypothesis": "海龟突破",
+            "mechanism": "breakout_window=55",
+            "spec": {"entry_mode": "breakout", "breakout_window": 55},
+        }
+        state, _ = js.build_request(right_quest, item, [])
+        self.assertIn("right_trend_v1", state)
+        self.assertNotIn("e2a2b1c", state)
+        self.assertNotIn("two_stage_tp", state)
+
 
 if __name__ == "__main__":
     unittest.main()

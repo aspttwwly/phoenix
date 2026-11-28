@@ -78,8 +78,17 @@ def build_shadow_dataset(base_dataset_path: str | Path, snapshot: dict[str, Any]
     }
 
 
-def _book(dataset: dict[str, Any], spec: dict[str, Any], signal_day: str, end_day: str) -> dict[str, Any]:
-    res = _simulate_osc_portfolio(dataset, spec, cost_multiplier=1.0, eval_start=signal_day, eval_end=end_day)
+def _book(
+    dataset: dict[str, Any],
+    spec: dict[str, Any],
+    signal_day: str,
+    end_day: str,
+    *,
+    engine_version: str = "v1",
+) -> dict[str, Any]:
+    res = _simulate_osc_portfolio(
+        dataset, spec, cost_multiplier=1.0, eval_start=signal_day, eval_end=end_day, engine_version=engine_version
+    )
     equity = res.get("daily_equity") or []
     return {
         "net_pnl": res["net_pnl"],
@@ -109,15 +118,24 @@ def refresh_track(track: dict[str, Any], base_dataset_path: str | Path, snapshot
     signal_day = prior[-1]
     last_day = calendar[-1]
     forward_days = [d for d in calendar if d >= start]
+    engine_ver = str(track.get("engine_version") or "v1")
     entries = []
     for e in track["entries"]:
         if spec_sha256(e["spec"]) != e["spec_sha256"]:
             raise RuntimeError(f"锁定 spec 哈希不一致：{e['name']}")
         merged = {**track["baseline_spec"], **e["spec"]}
-        entries.append({"candidate_id": e["candidate_id"], "name": e["name"], "role": e.get("role", "tracked"), **_book(dataset, merged, signal_day, last_day)})
-    baseline = {"name": "基线 e2a2b1c", **_book(dataset, track["baseline_spec"], signal_day, last_day)}
+        entries.append(
+            {
+                "candidate_id": e["candidate_id"],
+                "name": e["name"],
+                "role": e.get("role", "tracked"),
+                **_book(dataset, merged, signal_day, last_day, engine_version=engine_ver),
+            }
+        )
+    baseline = {"name": "基线 e2a2b1c", **_book(dataset, track["baseline_spec"], signal_day, last_day, engine_version=engine_ver)}
     return {
         "refreshed_at": datetime.now(timezone.utc).isoformat(),
+        "engine_version": engine_ver,
         "snapshot_date": snap["snapshot_date"],
         "snapshot_version": snap["version"],
         "signal_day": signal_day,

@@ -312,8 +312,14 @@ class StudioService:
         with self.store._connection() as conn:
             _ensure_schema(conn)
             quest = self._read_quest(conn, quest_id)
-            if quest["status"] == "frozen" and not updates.get("unfreeze"):
+            was_frozen = quest["status"] == "frozen"
+            prev_sha = quest.get("contract_sha256")
+            prev_rev = int(quest["revision"])
+            if was_frozen and not updates.get("unfreeze"):
                 raise _err("quest_frozen", "契约已冻结；如需修改约束请先解锁草稿或新建课题版本。", 409)
+            reason = str(updates.get("revision_reason") or "").strip()[:500]
+            if was_frozen and updates.get("unfreeze") and not reason:
+                raise _err("revision_reason_required", "解冻或修订已冻结契约必须填写 revision_reason（审计留痕要求）。", 422)
             for key in ("title", "objective", "domain", "verifier_id"):
                 if key in updates and updates[key] is not None:
                     quest[key] = str(updates[key]).strip()[:4000]
@@ -323,11 +329,29 @@ class StudioService:
             for key in ("verifier_config", "gates", "budget", "spec_schema_hint"):
                 if key in updates and isinstance(updates[key], dict):
                     quest[key] = {**quest.get(key, {}), **updates[key]}
+            if "lineage_stage_default" in updates and updates["lineage_stage_default"] is not None:
+                quest["lineage_stage_default"] = max(1, min(4, int(updates["lineage_stage_default"])))
             if updates.get("unfreeze"):
                 quest["status"] = "draft"
                 quest["contract_sha256"] = None
-            quest["revision"] = int(quest["revision"]) + 1
+            quest["revision"] = prev_rev + 1
             quest["updated_at"] = _now()
+            if was_frozen or reason:
+                revs = list(quest.get("contract_revisions") or [])
+                revs.append(
+                    {
+                        "from_revision": prev_rev,
+                        "to_revision": quest["revision"],
+                        "action": "unfreeze_amend" if was_frozen else "draft_update",
+                        "prev_contract_sha256": prev_sha,
+                        "new_contract_sha256": quest.get("contract_sha256"),
+                        "reason": reason or "草稿修订",
+                        "actor": str(updates.get("actor") or "local_owner")[:80],
+                        "updated_keys": sorted(k for k in updates.keys() if k not in {"unfreeze", "revision_reason", "actor"}),
+                        "recorded_at": quest["updated_at"],
+                    }
+                )
+                quest["contract_revisions"] = revs[-40:]
             conn.execute(
                 "UPDATE studio_quests SET domain=?, status=?, revision=?, updated_at=?, data_json=? WHERE quest_id=?",
                 (quest["domain"], quest["status"], quest["revision"], quest["updated_at"], json.dumps(quest, ensure_ascii=False), quest_id),
@@ -357,6 +381,11 @@ class StudioService:
             quest["revision"] = int(quest["revision"]) + 1
             quest["frozen_at"] = _now()
             quest["updated_at"] = quest["frozen_at"]
+            revs = list(quest.get("contract_revisions") or [])
+            if revs and not revs[-1].get("new_contract_sha256"):
+                revs[-1]["new_contract_sha256"] = quest["contract_sha256"]
+                revs[-1]["refrozen_at"] = quest["frozen_at"]
+                quest["contract_revisions"] = revs
             conn.execute(
                 "UPDATE studio_quests SET status=?, revision=?, updated_at=?, data_json=? WHERE quest_id=?",
                 (quest["status"], quest["revision"], quest["updated_at"], json.dumps(quest, ensure_ascii=False), quest_id),
@@ -930,6 +959,7 @@ class StudioService:
                 "edge_kind": str(raw_lineage.get("edge_kind") or "refine")[:32],
                 "edge_label": str(raw_lineage.get("edge_label") or "")[:60],
                 "branch_reason": str(raw_lineage.get("branch_reason") or "")[:400],
+                "source": str(raw_lineage.get("source") or "recorded")[:24],
             }
 
         record = {
@@ -1259,6 +1289,13 @@ class StudioService:
             _ensure_schema(conn)
             return build_lineage_graph(conn, quest_id=quest_id, scope=scope)
 
+    def save_portfolio_evaluation(self, record: dict[str, Any]) -> dict[str, Any]:
+        from .lineage_graph import save_portfolio_evaluation as _save_peval
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            return _save_peval(conn, record)
+
     # ── Forward Shadow Tracking (locked specs, forward-only paper book) ─
 
     def shadow_tracks(self, quest_id: str) -> list[dict[str, Any]]:
@@ -1318,6 +1355,7 @@ class StudioService:
             "start_date": start_date,
             "locked_at": now,
             "locked_by": actor,
+            "engine_version": "v2",
             "contract_sha256": quest.get("contract_sha256"),
             "baseline_spec": dict((quest.get("verifier_config") or {}).get("baseline_spec") or {}),
             "entries": entries,
@@ -1425,15 +1463,17 @@ class StudioService:
             raise _err("shadow_pull_invalid_output", f"行情拉取返回格式异常：{redact((proc.stdout or '')[:160])}", 502) from exc
 
         refreshed = self.shadow_refresh(quest_id, track_id)
-        # Also keep sibling active shadow tracks on this quest synchronized in one click
+        # Keep sibling active shadow tracks on this quest synchronized and explicitly report every outcome
+        sibling_refreshes: list[dict[str, Any]] = []
         for other in self.shadow_tracks(quest_id):
             oid = other.get("track_id")
             if oid and oid != track_id and other.get("status") == "active":
                 try:
                     self.shadow_refresh(quest_id, oid)
-                except Exception:
-                    pass
-        return {"pull": pull_meta, "track": refreshed}
+                    sibling_refreshes.append({"track_id": oid, "label": other.get("label") or oid, "ok": True, "error": ""})
+                except Exception as exc:
+                    sibling_refreshes.append({"track_id": oid, "label": other.get("label") or oid, "ok": False, "error": redact(str(exc))[:200]})
+        return {"pull": pull_meta, "track": refreshed, "sibling_refreshes": sibling_refreshes}
 
     def toggle_select_candidate(self, quest_id: str, candidate_id: str, *, selected: bool) -> dict[str, Any]:
         with self.store._connection() as conn:
@@ -1649,11 +1689,21 @@ class StudioService:
 
                 round_results = []
                 novel_count = 0
+                prior_parent_ids = [c["candidate_id"] for c in (detail.get("shortlist") or detail.get("candidates") or [])[:3]]
                 for item in items:
                     if not isinstance(item, dict):
                         continue
                     if len(self.get_quest_detail(quest_id)["candidates"]) >= max_candidates:
                         break
+                    item_with_lin = dict(item)
+                    if not isinstance(item_with_lin.get("lineage"), dict):
+                        item_with_lin["lineage"] = {
+                            "parent_ids": prior_parent_ids,
+                            "stage": 2 if (round_idx >= 2 or prior_parent_ids) else 1,
+                            "edge_kind": "refine" if prior_parent_ids else "diverge",
+                            "branch_reason": f"自动迭代第 {round_idx} 轮（基于前代优选候选演化）" if prior_parent_ids else f"自动迭代第 {round_idx} 轮发散",
+                            "source": "recorded",
+                        }
                     provenance = {
                         "source_kind": "auto_loop",
                         "run_id": run_id,
@@ -1667,7 +1717,7 @@ class StudioService:
                         "elapsed_seconds": receipt["elapsed_seconds"],
                     }
                     saved = self._save_candidate(
-                        quest, item, provenance=provenance, auto_verify=True, round_index=round_idx
+                        quest, item_with_lin, provenance=provenance, auto_verify=True, round_index=round_idx
                     )
                     if saved.get("_duplicate"):
                         continue
