@@ -72,10 +72,10 @@
     <p v-if="error" class="st-alert st-alert--error" role="alert">{{ error }}</p>
     <p v-if="notice" class="st-alert st-alert--ok" role="status" aria-live="polite">{{ notice }}</p>
 
-    <!-- 4-Template New Quest Picker Drawer -->
+    <!-- Template New Quest Picker Drawer -->
     <section v-if="templatePickerOpen" class="panel st-drawer">
       <div class="st-drawer-head">
-        <h3 class="st-h3">选择课题模板（4 类通用研究模式）</h3>
+        <h3 class="st-h3">选择课题模板（{{ templates.length }} 类研究模式 · 策略研发默认月度滚动寻优）</h3>
         <button type="button" class="st-link-btn" @click="templatePickerOpen = false">收起 ×</button>
       </div>
       <div class="st-template-grid">
@@ -84,11 +84,15 @@
           :key="tpl.template_id"
           type="button"
           class="st-template-card"
+          :class="{ 'is-default-protocol': tpl.is_default_strategy_protocol }"
           :disabled="!!busy"
           @click="createFromTemplate(tpl.template_id)"
         >
           <div class="st-tpl-top">
-            <span class="st-badge st-badge--info">{{ domainBadge(tpl.domain) }}</span>
+            <span class="st-tpl-badges">
+              <span class="st-badge st-badge--info">{{ domainBadge(tpl.domain) }}</span>
+              <span v-if="tpl.is_default_strategy_protocol" class="st-badge st-badge--ok">默认协议</span>
+            </span>
             <span class="st-sub">{{ tpl.verifier_id }}</span>
           </div>
           <strong class="st-tpl-title">{{ tpl.label }}</strong>
@@ -1386,7 +1390,10 @@ const metricRows = computed(() => {
   const inc = ev.increment || {}
   const labels = {
     net_pnl: '净损益',
+    net_pnl_1x: '1x 成本净利',
     net_return: '净收益率',
+    cagr_pct: '年化收益 (%)',
+    calmar: 'Calmar 收益回撤比',
     win_rate: '胜率',
     realized_payoff: '实现盈亏比',
     closed_expectancy: '已平仓期望',
@@ -1394,6 +1401,14 @@ const metricRows = computed(() => {
     closed_trades: '完整平仓数',
     stress_1_5x_net_pnl: '1.5x 成本净利',
     eval_days: '评估交易日数',
+    positive_years: '盈利年份数',
+    total_years: '评估总年份',
+    bear_20_24_net: '20-24 熊震期净利',
+    bull_24_26_net: '24-26 结构牛净利',
+    avg_pool_turnover: '月均换股率',
+    etf_hibernation_pct: '511260 休眠占比',
+    benchmark_511260_net: '纯持 511260 净利',
+    excess_vs_511260: '超额收益 vs 511260',
     top1_profit_share: 'Top1 单股利润占比',
     net_pnl_ex_top1: '剔除 Top1 后净利',
     positive_subwindows: '盈利子窗数',
@@ -1408,7 +1423,7 @@ const metricRows = computed(() => {
   }
   return Object.entries(m)
     .filter(([k, v]) => typeof v === 'number' || typeof v === 'boolean')
-    .slice(0, 12)
+    .slice(0, 18)
     .map(([k, v]) => {
       const d = inc[k]
       const deltaText = typeof d === 'number' ? (d > 0 ? `+${d}` : String(d)) : '—'
@@ -2068,7 +2083,7 @@ onUnmounted(() => {
 
 .st-drawer { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; animation: stFadeSlide 200ms ease-out both; }
 .st-drawer-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.st-template-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.st-template-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
 .st-template-card {
   display: flex;
   flex-direction: column;
@@ -2080,8 +2095,14 @@ onUnmounted(() => {
   border-radius: 7px;
   transition: background 160ms ease, border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
 }
+.st-template-card.is-default-protocol {
+  border-color: #2c7a4b;
+  background: linear-gradient(180deg, #f6fbf5 0%, #ffffff 100%);
+  box-shadow: 0 2px 10px -6px rgba(29, 138, 82, 0.35);
+}
 .st-template-card:hover { border-color: var(--ink); background: #f4f7e8; transform: translateY(-2px); box-shadow: 0 8px 18px -12px rgba(24, 28, 22, 0.25); }
 .st-tpl-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.st-tpl-badges { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .st-tpl-title { font-size: 14px; color: var(--ink); }
 
 .st-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--ink); padding-bottom: 0; }

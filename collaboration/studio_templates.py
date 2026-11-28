@@ -12,13 +12,98 @@ INVERSE_FACTORY_DB = INVERSE_PLATFORM_ROOT / "data" / "factory.sqlite3"
 INVERSE_OSC_DATA = INVERSE_PLATFORM_ROOT / "data" / "osc_integration" / "osc-research-202608-v2.json"
 # Extended 2020-01..2026-08 rebuild of the same 13 symbols (scripts/build_osc_extended_dataset.py)
 EXTENDED_OSC_DATA = Path(__file__).resolve().parents[1] / ".quant_v1" / "collaboration_data" / "osc_datasets" / "osc-extended-2020-202608.json"
+WFO_UNIVERSE120_DATA = Path(__file__).resolve().parents[1] / ".quant_v1" / "collaboration_data" / "osc_datasets" / "osc-wfo-universe120-2020-202608.json"
+SEALED_POOL3_DATA = Path(__file__).resolve().parents[1] / ".quant_v1" / "collaboration_data" / "osc_datasets" / "osc-b2-sealed60-2020-202608.json"
+
+DEFAULT_STRATEGY_TEMPLATE_ID = "wfo_monthly_adaptive"
+
+STRATEGY_MONTHLY_WFO_PROTOCOL: tuple[str, ...] = (
+    "【逐月滚动闭环】每个自然月 M 月末收盘后，仅读取 M 月末及之前滑动历史窗口重选股票池并寻优指标参数与最佳周期，锁定结果用于次月（M+1 月）交易信号计算，次月底（M+1 月末）再次重寻优。",
+    "【禁止一套参数打天下】除显式标注为对照组（如 WFO-0 静态对照基线）的方案外，严禁使用 pool_mode=static_all + opt_mode=static 在多年期上测试单一固定参数组。",
+    "【逐股寻优须配收缩防过拟合】优先在多指数加权合成 + 月度分板块换池 + 逐股贝叶斯收缩（WFO-3: opt_mode=per_stock_shrunk, shrinkage 0.35~0.55）与密集区取参框架内创新，避免无收缩单峰过拟合。",
+    "【空仓国债基准与三池隔离】空仓休眠期可泊入真实 511260.SH 国债 ETF（计 1.5x 成本），但必须考核相对同期纯持有 511260.SH 的真实超额 Alpha；封存终审池 Pool 3 (osc-b2-sealed60) 与 2026-09+ 严禁在日常迭代中碰触。",
+)
 
 
 STUDIO_TEMPLATES: tuple[dict[str, Any], ...] = (
     {
+        "template_id": "wfo_monthly_adaptive",
+        "domain": "strategy",
+        "is_default_strategy_protocol": True,
+        "label": "月度滚动前向寻优（默认策略协议 · 逐月寻优→次月交易）",
+        "short_desc": "平台固定策略协议：M月末滑动窗重选股池+逐股收缩寻优 → 锁定用于M+1月交易信号 → M+1月底再次重寻优，内置511260国债休眠。",
+        "title": "月度滚动前向寻优（逐月寻优 → 次月信号执行 → 次月底重寻优）",
+        "objective": (
+            "以平台固定的「月度滚动前向寻优（Walk-Forward）」协议推进策略研发：每月月末仅用此前滑动历史窗口"
+            "完成多指数合成选股、动态最佳周期识别与逐股/池级收缩寻优，锁定结果用于次月全月交易信号计算，次月底再次重寻优；"
+            "在 120 股广域池 72 个连续纯样本外月（2020-09..2026-08）上验证相对静态基线与 511260.SH 国债基准的真实超额 Alpha。"
+        ),
+        "acceptance_criteria": [
+            "100% 通过 T-1 滚动因果截断校验（月池选择 + 月末寻优 + 日线信号在截断日前比特级一致）",
+            "72 个纯样本外月 1.5x 成本净利 > 0，最大回撤 <= 18%，正收益年份 >= 4/6 年",
+            "剔除 Top1 单股后仍正收益（Top1 占比 <= 45%），且显著跑赢静态对照基线 WFO-0",
+            "若启用 511260.SH 空仓休眠，须跑赢同期纯持有 511260 基准以证明真实股票超额 Alpha",
+        ],
+        "hard_constraints": [
+            "【平台固定协议】严格逐月滚动前向寻优：M 月末仅用 M 月末及之前历史更新股池并寻优参数/周期，锁定用于 M+1 月交易信号，M+1 月底再次重寻优；除显式 WFO-0 对照外禁止一套固定参数跨年测试",
+            "遵循真实 A 股涨跌停、停牌沿用上日收盘估值、科创板 200 股起买与 1.5x 成本压力",
+            "封存终审池 Pool 3 (osc-b2-sealed60) 与 2026-09+ 数据持续锁封不碰",
+        ],
+        "freedom_space": [
+            "月度滚动自由度与收缩结构（opt_mode: pool_level / per_stock_shrunk / per_stock_free；pool_mode: monthly_balanced / monthly_top；仅对照组允许 static）",
+            "复合指数系数（w_mom / w_ma / w_vwap / w_quiet）与动态滑动训练窗（train_window_candidates / selector_window）",
+            "组合风控与国债休眠（breadth_entry_min / dd_throttle_pct / shrinkage / dropoff_policy / idle_etf_511260）",
+        ],
+        "cross_domain_lenses": ["贝叶斯经验收缩 / Empirical Bayes", "控制论 / 自适应增益调度", "信息论 / 多指标正交合成", "资产配置 / 股债休眠轮动"],
+        "verifier_id": "walk_forward_v1",
+        "verifier_config": {
+            "dataset_path": str(WFO_UNIVERSE120_DATA),
+            "eval_start": "2020-09-01",
+            "eval_end": "2026-08-31",
+            "sealed_pool_path": str(SEALED_POOL3_DATA),
+        },
+        "gates": {
+            "min_closed_trades": 45,
+            "max_drawdown": 0.18,
+            "min_positive_years": 4,
+            "max_top1_profit_share": 0.45,
+        },
+        "budget": {
+            "max_rounds": 4,
+            "max_candidates": 20,
+            "max_model_calls": 8,
+            "wall_seconds": 480,
+        },
+        "spec_schema_hint": {
+            "pool_mode": "str ('monthly_balanced' | 'monthly_top' | 仅WFO-0对照允许 'static_all')",
+            "opt_mode": "str ('per_stock_shrunk' 推荐 | 'pool_level' | 'per_stock_free' | 仅WFO-0对照允许 'static')",
+            "strategy_style": "str ('momentum' | 'oscillation')",
+            "pool_size": "int (6~60，每月精选股池大小，默认 21 = 主板7/创业7/科创7)",
+            "selector_window": "int (60~360，月度选股回看交易日数，默认 180)",
+            "train_window_days": "int (60~360，滑动寻优训练窗长度，默认 180)",
+            "train_window_candidates": "list[int] | null (动态最佳周期候选列表，如 [120, 180, 240])",
+            "shrinkage": "float (0.0~1.0，WFO-3 逐股参数向全池共识收缩系数，默认 0.45)",
+            "dropoff_policy": "str ('keep_until_exit' | 'force_exit'，月度踢出股旧持仓处理方式)",
+            "w_mom": "float (风险调整动量指数权重)",
+            "w_ma": "float (均线趋势排列指数权重)",
+            "w_vwap": "float (VWAP 偏离指数权重)",
+            "w_quiet": "float (缩量安静度/波动压缩指数权重)",
+            "cycle_window": "int (20 | 40 | 60，默认指标周期)",
+            "entry_threshold": "float (复合指数入场门槛)",
+            "trail_stop_pct": "float (移动止盈或目标止盈比例)",
+            "stop_loss_pct": "float (初始硬止损比例)",
+            "breadth_entry_min": "float (全市场广度入场总闸)",
+            "breadth_exit_min": "float | null (可选全市场广度清仓线)",
+            "dd_throttle_pct": "float | null (组合回撤半仓节流阈值)",
+            "vol_target_pos": "float (单槽波动率风险预算)",
+            "max_positions": "int (2~12，最大持仓槽位)",
+            "idle_etf_511260": "bool (是否在整腿完全空仓休眠期泊入真实 511260.SH 国债 ETF)",
+        },
+    },
+    {
         "template_id": "osc_inverse_design",
         "domain": "strategy",
-        "label": "震荡策略逆向设计（接力 e2a2b1c）",
+        "label": "震荡策略逆向设计（历史专项 · 固定池 e2a2b1c）",
         "short_desc": "锁死 T-1 因果、两段止盈与成本红线，释放入场状态鉴别与跨界滤波自由度。",
         "title": "1 号实战：震荡策略 e2a2b1c 逆向突破（入场鉴别与期望转正）",
         "objective": (
@@ -231,79 +316,6 @@ STUDIO_TEMPLATES: tuple[dict[str, Any], ...] = (
             "isomorphic_mapping": "str (精确变量与结构对应关系)",
             "failure_boundary": "str (该同构在什么边界条件下必然崩塌)",
             "transfer_test": "str (一道可检验是否真正理解的跨界迁移问题)",
-        },
-    },
-    {
-        "template_id": "wfo_monthly_adaptive",
-        "domain": "strategy",
-        "label": "月度滚动前向寻优（Walk-Forward 72月 + 511260）",
-        "short_desc": "对齐实操 SOP：每月滑动窗重选股池 + 逐股/池级密集区寻优 + 72 月纯样本外拼接，支持 511260 国债休眠。",
-        "title": "4 号实战：月度滚动前向寻优 Walk-Forward（WFO-0..WFO-4 同台盲测）",
-        "objective": (
-            "评测“多指数加权合成 + 每月脚本动态换池 + 滑动时间窗寻优参数与周期（逐股 vs 收缩 vs 池级 vs 静态）”"
-            "这套元策略在 120 股广域池 72 个连续纯样本外月（2020-09..2026-08）的真实表现，并在开启 511260.SH 国债休眠时"
-            "严格检验是否跑赢静态基线 WFO-0 与纯持有 511260 基准。"
-        ),
-        "acceptance_criteria": [
-            "100% 通过 T-1 滚动因果截断校验（月池选择 + 日线信号在截断日前比特级一致）",
-            "72 个纯样本外月 1.5x 成本净利 > 0，最大回撤 <= 18%，正收益年份 >= 4/6 年",
-            "剔除 Top1 单股后仍正收益（Top1 占比 <= 45%），且显著跑赢静态对照基线 WFO-0",
-            "若启用 511260.SH 空仓休眠，须跑赢同期纯持有 511260 基准以证明真实股票超额 Alpha",
-        ],
-        "hard_constraints": [
-            "严格 T-1 滚动因果：每月 M 选股与寻优只能读取 M-1 月末及之前历史，严禁未来泄漏",
-            "遵循真实 A 股涨跌停、停牌沿用上日收盘估值、科创板 200 股起买与 1.5x 成本压力",
-            "封存终审池 Pool 3 (osc-b2-sealed60) 与 2026-09+ 数据持续锁封不碰",
-        ],
-        "freedom_space": [
-            "自由度梯度（opt_mode / pool_mode）：WFO-0 静态对照 / WFO-1 仅月度换池 / WFO-2 池级滚动寻优 / WFO-3 逐股收缩寻优 / WFO-4 逐股全自由寻优",
-            "复合指数系数（w_mom / w_ma / w_vwap / w_quiet）与滑动窗口（train_window_candidates / selector_window）",
-            "组合风控与国债休眠（breadth_entry_min / dd_throttle_pct / shrinkage / dropoff_policy / idle_etf_511260）",
-        ],
-        "cross_domain_lenses": ["贝叶斯经验收缩 / Empirical Bayes", "控制论 / 自适应增益调度", "信息论 / 多指标正交合成", "资产配置 / 股债休眠轮动"],
-        "verifier_id": "walk_forward_v1",
-        "verifier_config": {
-            "dataset_path": str(Path(__file__).resolve().parents[1] / ".quant_v1" / "collaboration_data" / "osc_datasets" / "osc-wfo-universe120-2020-202608.json"),
-            "eval_start": "2020-09-01",
-            "eval_end": "2026-08-31",
-            "sealed_pool_path": str(Path(__file__).resolve().parents[1] / ".quant_v1" / "collaboration_data" / "osc_datasets" / "osc-b2-sealed60-2020-202608.json"),
-        },
-        "gates": {
-            "min_closed_trades": 45,
-            "max_drawdown": 0.18,
-            "min_positive_years": 4,
-            "max_top1_profit_share": 0.45,
-        },
-        "budget": {
-            "max_rounds": 4,
-            "max_candidates": 20,
-            "max_model_calls": 8,
-            "wall_seconds": 480,
-        },
-        "spec_schema_hint": {
-            "pool_mode": "str ('static_all' | 'monthly_balanced' | 'monthly_top')",
-            "opt_mode": "str ('static' | 'pool_level' | 'per_stock_shrunk' | 'per_stock_free')",
-            "strategy_style": "str ('momentum' | 'oscillation')",
-            "pool_size": "int (6~60，每月精选股池大小，默认 21 = 主板7/创业7/科创7)",
-            "selector_window": "int (60~360，月度选股回看交易日数，默认 180)",
-            "train_window_days": "int (60~360，滑动寻优训练窗长度，默认 180)",
-            "train_window_candidates": "list[int] | null (动态最佳周期候选列表，如 [120, 180, 240])",
-            "shrinkage": "float (0.0~1.0，WFO-3 逐股参数向全池共识收缩系数，默认 0.45)",
-            "dropoff_policy": "str ('keep_until_exit' | 'force_exit'，月度踢出股旧持仓处理方式)",
-            "w_mom": "float (风险调整动量指数权重)",
-            "w_ma": "float (均线趋势排列指数权重)",
-            "w_vwap": "float (VWAP 偏离指数权重)",
-            "w_quiet": "float (缩量安静度/波动压缩指数权重)",
-            "cycle_window": "int (20 | 40 | 60，默认指标周期)",
-            "entry_threshold": "float (复合指数入场门槛)",
-            "trail_stop_pct": "float (移动止盈或目标止盈比例)",
-            "stop_loss_pct": "float (初始硬止损比例)",
-            "breadth_entry_min": "float (全市场广度入场总闸)",
-            "breadth_exit_min": "float | null (可选全市场广度清仓线)",
-            "dd_throttle_pct": "float | null (组合回撤半仓节流阈值)",
-            "vol_target_pos": "float (单槽波动率风险预算)",
-            "max_positions": "int (2~12，最大持仓槽位)",
-            "idle_etf_511260": "bool (是否在整腿完全空仓休眠期泊入真实 511260.SH 国债 ETF)",
         },
     },
 )

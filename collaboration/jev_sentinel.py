@@ -53,9 +53,10 @@ PLATFORM_DEFAULTS_BY_VERIFIER: dict[str, list[str]] = {
         "time_stop_days (failed-breakout time exit), and dd_throttle_pct (halve new slot size when portfolio drawdown exceeds threshold).",
     ],
     "walk_forward_v1": [
+        "PERMANENT PLATFORM STRATEGY PROTOCOL: At every month-end M close, using ONLY trailing bars <= M month-end, re-select the monthly pool and re-optimize parameters/cycle; lock the optimized parameters to generate month M+1 trading signals, then re-optimize again at M+1 month-end.",
+        "Testing one static parameter set across all stocks and multiple years (pool_mode=static_all + opt_mode=static) is forbidden for new strategy candidates unless explicitly labeled as a control baseline (e.g. WFO-0).",
         "Strictly T-1 causal monthly rolling Walk-Forward Optimization across 72 consecutive OOS months (2020-09..2026-08) on a 120-stock universe (0 overlap with sealed Pool 3).",
-        "At each month-end close, using ONLY trailing bars <= month-end: selects monthly pool (static_all / monthly_balanced / monthly_top) and optimizes cycle_window / entry_threshold / trail_stop_pct via Weighted Multi-Objective Dense-Region scoring.",
-        "opt_mode controls degrees of freedom: static (WFO-0/1), pool_level (WFO-2), per_stock_shrunk with Empirical Bayes shrinkage toward pool consensus (WFO-3), or per_stock_free (WFO-4).",
+        "opt_mode controls degrees of freedom: pool_level (WFO-2), per_stock_shrunk with Empirical Bayes shrinkage toward pool consensus (WFO-3, recommended), per_stock_free (WFO-4), or static (WFO-0/1 control only).",
         "Composite index blends normalized momentum (w_mom), MA trend (w_ma), VWAP deviation (w_vwap) and quietness (w_quiet). Optional idle_etf_511260 parks confirmed flat-cash days in real 511260.SH with 1.5x ETF cost and checks excess alpha vs passive 511260.SH.",
     ],
 }
@@ -66,8 +67,10 @@ def platform_defaults_for_quest(quest: dict[str, Any]) -> list[str]:
     vid = str(quest.get("verifier_id") or "").strip()
     if vid in PLATFORM_DEFAULTS_BY_VERIFIER:
         return PLATFORM_DEFAULTS_BY_VERIFIER[vid]
-    if quest.get("domain") == "strategy":
+    if quest.get("template_id") == "osc_inverse_design":
         return PLATFORM_DEFAULTS_BY_VERIFIER["osc_e2a2b1c_lab"]
+    if quest.get("domain") == "strategy":
+        return PLATFORM_DEFAULTS_BY_VERIFIER["walk_forward_v1"]
     return []
 
 
@@ -208,6 +211,9 @@ def _p(answers: dict[str, Any], key: str) -> float:
     return float((answers.get(key) or {}).get("noul") or 0.0)
 
 
+_WFO_CONTROL_MARKERS = ("wfo-0", "wfo0", "对照", "静态基线", "基线对照", "control", "baseline", "benchmark", "ablation", "消融")
+
+
 def deterministic_checks(quest: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
     """Cheap rule checks that do not need JEV: unknown spec fields and hard-constraint breaches."""
     spec = item.get("spec") if isinstance(item.get("spec"), dict) else {}
@@ -216,8 +222,22 @@ def deterministic_checks(quest: dict[str, Any], item: dict[str, Any]) -> dict[st
     }
     unknown = sorted(k for k in spec if known and k not in known)
     breaches = []
-    if quest.get("domain") == "strategy" and quest.get("verifier_id") != "right_trend_v1" and spec.get("two_stage_tp") is False:
+    vid = str(quest.get("verifier_id") or "").strip()
+    is_osc = vid == "osc_e2a2b1c_lab" or (not vid and quest.get("template_id") == "osc_inverse_design")
+    if quest.get("domain") == "strategy" and is_osc and spec.get("two_stage_tp") is False:
         breaches.append("two_stage_tp=false 违反两段止盈硬约束")
+    if vid == "walk_forward_v1":
+        pool_mode = str(spec.get("pool_mode") or "monthly_balanced").strip().lower()
+        opt_mode = str(spec.get("opt_mode") or "per_stock_shrunk").strip().lower()
+        if pool_mode == "static_all" and opt_mode == "static":
+            prose = " ".join(
+                str(item.get(k) or "") for k in ("name", "title", "hypothesis", "mechanism")
+            ).lower()
+            if not any(marker in prose for marker in _WFO_CONTROL_MARKERS):
+                breaches.append(
+                    "违反平台月度滚动前向寻优协议：非对照候选禁止使用 pool_mode=static_all + opt_mode=static "
+                    "固定统一参数跨年测试，请改用月度动态换池与月末滚动寻优（推荐 opt_mode=per_stock_shrunk）"
+                )
     return {"unknown_fields": unknown, "hard_constraint_breaches": breaches}
 
 

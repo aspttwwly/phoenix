@@ -27,8 +27,10 @@ from .quant_tasks import QuantTaskService
 from .redaction import redact
 from .store import CollaborationStore, _id, _now
 from .studio_templates import (
+    DEFAULT_STRATEGY_TEMPLATE_ID,
     INVERSE_FACTORY_DB,
     INVERSE_PLATFORM_ROOT,
+    STRATEGY_MONTHLY_WFO_PROTOCOL,
     STUDIO_TEMPLATES,
     get_template,
     load_inverse_platform_memories,
@@ -267,6 +269,10 @@ class StudioService:
         actor: str = "local_owner",
     ) -> dict[str, Any]:
         tpl = get_template(template_id) if template_id else None
+        effective_domain = str(domain or (tpl["domain"] if tpl else "general"))
+        if tpl is None and effective_domain == "strategy" and not verifier_id:
+            # Platform standard: all new strategy quests default to Monthly Rolling Walk-Forward Optimization.
+            tpl = get_template(DEFAULT_STRATEGY_TEMPLATE_ID)
         quest_id = _id("qst")
         now = _now()
         chosen_budget = dict(tpl["budget"] if tpl else {"max_rounds": 3, "max_candidates": 8, "max_model_calls": 6, "wall_seconds": 300})
@@ -280,7 +286,7 @@ class StudioService:
         record = {
             "quest_id": quest_id,
             "template_id": tpl["template_id"] if tpl else "custom",
-            "domain": str(domain or (tpl["domain"] if tpl else "general")),
+            "domain": effective_domain,
             "status": "draft",
             "revision": 1,
             "title": normalize_text(title or (tpl["title"] if tpl else "新研究课题"), "title", max_length=200),
@@ -638,10 +644,19 @@ class StudioService:
             f"## 研究目标\n{quest['objective']}",
             "## 验收标准\n" + ("\n".join(f"- {x}" for x in quest.get("acceptance_criteria") or []) or "- 见目标"),
             "## 不可违背硬约束（红线）\n" + ("\n".join(f"- {x}" for x in quest.get("hard_constraints") or []) or "- 无"),
-            "## 允许探索的自由空间\n" + ("\n".join(f"- {x}" for x in quest.get("freedom_space") or []) or "- 自由探索"),
-            "## 推荐跨界视角\n" + ("、".join(quest.get("cross_domain_lenses") or []) or "控制论、信息论、博弈论、数学建模"),
-            f"## 绑定验证器与门槛\nverifier_id: {quest['verifier_id']}\ngates: {json.dumps(quest.get('gates', {}), ensure_ascii=False)}\nspec 结构提示: {json.dumps(quest.get('spec_schema_hint', {}), ensure_ascii=False)}",
         ]
+        if quest.get("domain") == "strategy" and quest.get("verifier_id") == "walk_forward_v1":
+            sections.append(
+                "## 平台固定策略研发协议（月度滚动前向寻优 · 严禁退回静态统一参数）\n"
+                + "\n".join(f"- {rule}" for rule in STRATEGY_MONTHLY_WFO_PROTOCOL)
+            )
+        sections.extend(
+            [
+                "## 允许探索的自由空间\n" + ("\n".join(f"- {x}" for x in quest.get("freedom_space") or []) or "- 自由探索"),
+                "## 推荐跨界视角\n" + ("、".join(quest.get("cross_domain_lenses") or []) or "控制论、信息论、博弈论、数学建模"),
+                f"## 绑定验证器与门槛\nverifier_id: {quest['verifier_id']}\ngates: {json.dumps(quest.get('gates', {}), ensure_ascii=False)}\nspec 结构提示: {json.dumps(quest.get('spec_schema_hint', {}), ensure_ascii=False)}",
+            ]
+        )
         if focus_note.strip():
             sections.append(f"## 所有者本轮聚焦提示\n{focus_note.strip()}")
         if prior_lines:

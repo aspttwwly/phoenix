@@ -858,6 +858,26 @@ class StudioServiceTests(unittest.TestCase):
         self.assertIn("yearly_returns", wfo3["metrics"])
         self.assertIn(wfo3["verdict"], {"GO", "RE_ESTIMATE", "NO_EFFECT"})
 
+    def test_strategy_quests_default_to_monthly_walk_forward_protocol(self):
+        from collaboration.studio_templates import DEFAULT_STRATEGY_TEMPLATE_ID, STUDIO_TEMPLATES
+
+        self.assertEqual(STUDIO_TEMPLATES[0]["template_id"], DEFAULT_STRATEGY_TEMPLATE_ID)
+        self.assertTrue(STUDIO_TEMPLATES[0].get("is_default_strategy_protocol"))
+
+        service = StudioService(self.store, REPO_ROOT)
+        # Creating a strategy quest without explicit template/verifier MUST default to walk_forward_v1
+        q = service.create_quest(domain="strategy", title="新策略探索：月度自适应")
+        self.assertEqual(q["template_id"], "wfo_monthly_adaptive")
+        self.assertEqual(q["verifier_id"], "walk_forward_v1")
+        self.assertIn("opt_mode", q["spec_schema_hint"])
+        self.assertIn("idle_etf_511260", q["spec_schema_hint"])
+
+        prompt = service.build_guidance_prompt(q)
+        self.assertIn("平台固定策略研发协议", prompt)
+        self.assertIn("次月", prompt)
+        self.assertIn("次月底", prompt)
+        self.assertIn("per_stock_shrunk", prompt)
+
     def test_lineage_graph_builds_multilayer_dag_and_http_endpoint(self):
         import os
         from unittest.mock import patch

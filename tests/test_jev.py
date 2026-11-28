@@ -323,6 +323,49 @@ class JevHttpApiTests(unittest.TestCase):
         self.assertNotIn("e2a2b1c", state)
         self.assertNotIn("two_stage_tp", state)
 
+    def test_sentinel_enforces_monthly_wfo_protocol_and_allows_explicit_control(self):
+        from collaboration import jev_sentinel as js
+
+        wfo_quest = {
+            "domain": "strategy",
+            "verifier_id": "walk_forward_v1",
+            "template_id": "wfo_monthly_adaptive",
+            "hard_constraints": ["严格逐月滚动前向寻优"],
+        }
+        # Non-control static candidate must be flagged by deterministic protocol check
+        bad_static = {
+            "name": "统一参数全池回测",
+            "hypothesis": "用一套固定参数直接跑六年",
+            "mechanism": "pool_mode=static_all, opt_mode=static",
+            "spec": {"pool_mode": "static_all", "opt_mode": "static", "idle_etf_511260": False},
+        }
+        det_bad = js.deterministic_checks(wfo_quest, bad_static)
+        self.assertTrue(det_bad["hard_constraint_breaches"])
+        self.assertIn("月度滚动前向寻优协议", det_bad["hard_constraint_breaches"][0])
+        low = {"numeric_mismatch": {"noul": 0.05}, "unimplemented_rule": {"noul": 0.05}, "repeats_known_failure": {"noul": 0.05}}
+        self.assertEqual(js.score_answers(low, deterministic=det_bad)["verdict_tag"], "WARN_REPEAT")
+
+        # Explicit WFO-0 control baseline is permitted
+        ctrl = {
+            "name": "WFO-0 静态对照基线",
+            "hypothesis": "建立静态对照基线衡量月度寻优增量",
+            "mechanism": "pool_mode=static_all, opt_mode=static",
+            "spec": {"pool_mode": "static_all", "opt_mode": "static", "idle_etf_511260": False},
+        }
+        self.assertEqual(js.deterministic_checks(wfo_quest, ctrl)["hard_constraint_breaches"], [])
+
+        # Monthly rolling shrunk candidate passes cleanly
+        good_wfo = {
+            "name": "WFO-3 逐股贝叶斯收缩",
+            "hypothesis": "月末滑动窗重寻优+收缩后用于次月交易",
+            "mechanism": "pool_mode=monthly_balanced, opt_mode=per_stock_shrunk",
+            "spec": {"pool_mode": "monthly_balanced", "opt_mode": "per_stock_shrunk", "shrinkage": 0.45, "idle_etf_511260": True},
+        }
+        self.assertEqual(js.deterministic_checks(wfo_quest, good_wfo)["hard_constraint_breaches"], [])
+        state, _ = js.build_request(wfo_quest, good_wfo, [])
+        self.assertIn("PERMANENT PLATFORM STRATEGY PROTOCOL", state)
+        self.assertIn("month M+1", state)
+
 
 if __name__ == "__main__":
     unittest.main()
