@@ -441,6 +441,7 @@ class StudioService:
             "exams": exams,
             "shadow_tracks": self.shadow_tracks(quest_id),
             "model_governance": self.get_model_governance(quest_id=quest_id),
+            "factory": self.get_factory_overview(quest_id),
             "routes": self.routes(),
         }
 
@@ -654,6 +655,18 @@ class StudioService:
                 + "\n\n### 理论论证默认指标周期表（严禁在理论论证阶段随意魔改周期）\n"
                 + ind_lines
             )
+        if quest.get("domain") == "strategy":
+            try:
+                from .strategy_factory import build_factory_overview, format_factory_prompt_section
+
+                with self.store._connection() as conn:
+                    _ensure_schema(conn)
+                    factory_ov = build_factory_overview(conn, quest=quest, candidates=cands)
+                factory_sec = format_factory_prompt_section(factory_ov)
+                if factory_sec:
+                    sections.append(factory_sec)
+            except Exception:
+                pass
         sections.extend(
             [
                 "## 允许探索的自由空间\n" + ("\n".join(f"- {x}" for x in quest.get("freedom_space") or []) or "- 自由探索"),
@@ -915,6 +928,7 @@ class StudioService:
         spec = raw_spec if isinstance(raw_spec, dict) else {}
         spec_hash = _digest(spec)
 
+        existing_candidates: list[dict[str, Any]] = []
         with self.store._connection() as conn:
             _ensure_schema(conn)
             existing_rows = conn.execute(
@@ -922,6 +936,7 @@ class StudioService:
             ).fetchall()
             for row in existing_rows:
                 old = json.loads(row[0])
+                existing_candidates.append(old)
                 if old.get("spec_sha256") == spec_hash and old.get("name") == name:
                     return {**old, "_duplicate": True}
 
@@ -968,7 +983,19 @@ class StudioService:
                 status = "failed_validation"
             else:
                 try:
-                    evaluation = self._verify_spec(quest, spec)
+                    raw_evaluation = self._verify_spec(quest, spec)
+                    from .strategy_factory import apply_factory_gates
+
+                    with self.store._connection() as conn:
+                        _ensure_schema(conn)
+                        evaluation, _ = apply_factory_gates(
+                            conn,
+                            quest=quest,
+                            candidate_id=candidate_id,
+                            evaluation=raw_evaluation,
+                            existing_candidates=existing_candidates,
+                        )
+                        conn.commit()
                     verdict = str(evaluation.get("verdict") or "RE_ESTIMATE")
                     score = float(evaluation.get("score") or 0.0)
                     status = "verified" if verdict == "GO" else ("shortlisted" if verdict == "RE_ESTIMATE" else "rejected")
@@ -1192,17 +1219,31 @@ class StudioService:
             if not row:
                 raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
             cand = json.loads(row[0])
+            other_rows = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id!=?",
+                (quest_id, candidate_id),
+            ).fetchall()
+            other_candidates = [json.loads(r[0]) for r in other_rows]
 
-        evaluation = self._verify_spec(quest, cand.get("spec") or {})
-        verdict = str(evaluation.get("verdict") or "RE_ESTIMATE")
-        score = float(evaluation.get("score") or 0.0)
-        cand["evaluation"] = evaluation
-        cand["verdict"] = verdict
-        cand["score"] = score
-        cand["status"] = "verified" if verdict == "GO" else ("shortlisted" if verdict == "RE_ESTIMATE" else "rejected")
-        cand["updated_at"] = _now()
+        raw_evaluation = self._verify_spec(quest, cand.get("spec") or {})
+        from .strategy_factory import apply_factory_gates
 
         with self.store._connection() as conn:
+            _ensure_schema(conn)
+            evaluation, _ = apply_factory_gates(
+                conn,
+                quest=quest,
+                candidate_id=candidate_id,
+                evaluation=raw_evaluation,
+                existing_candidates=other_candidates,
+            )
+            verdict = str(evaluation.get("verdict") or "RE_ESTIMATE")
+            score = float(evaluation.get("score") or 0.0)
+            cand["evaluation"] = evaluation
+            cand["verdict"] = verdict
+            cand["score"] = score
+            cand["status"] = "verified" if verdict == "GO" else ("shortlisted" if verdict == "RE_ESTIMATE" else "rejected")
+            cand["updated_at"] = _now()
             conn.execute(
                 "UPDATE studio_candidates SET status=?, verdict=?, score=?, data_json=? WHERE candidate_id=?",
                 (cand["status"], verdict, score, json.dumps(cand, ensure_ascii=False), candidate_id),
@@ -1340,6 +1381,183 @@ class StudioService:
         with self.store._connection() as conn:
             _ensure_schema(conn)
             return _save_peval(conn, record)
+
+    # ── Strategy Factory (Orthogonality, Trial Budget, 3-Stage Pipeline) ─
+
+    def get_factory_overview(self, quest_id: str) -> dict[str, Any]:
+        from .strategy_factory import build_factory_overview
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            cand_rows = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? ORDER BY score DESC", (quest_id,)
+            ).fetchall()
+            candidates = [json.loads(r[0]) for r in cand_rows]
+            return build_factory_overview(conn, quest=quest, candidates=candidates)
+
+    def backfill_factory_returns(self, quest_id: str, *, max_candidates: int = 12) -> dict[str, Any]:
+        """Re-compute daily return series for historical champions lacking stored curves (read-only on verdicts)."""
+        from .strategy_factory import (
+            ensure_factory_schema,
+            is_strategy_quest,
+            load_quest_returns,
+            save_candidate_returns,
+        )
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            ensure_factory_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            if not is_strategy_quest(quest):
+                raise _err("not_strategy_quest", "当前课题不是策略课题，无需补算日收益相关矩阵。", 422)
+            cand_rows = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? ORDER BY score DESC", (quest_id,)
+            ).fetchall()
+            candidates = [json.loads(r[0]) for r in cand_rows]
+            stored = load_quest_returns(conn, quest_id)
+
+        targets = [
+            c
+            for c in candidates
+            if (c.get("verdict") == "GO" or c.get("selected_for_delivery"))
+            and (c["candidate_id"] not in stored or stored[c["candidate_id"]].get("points_count", 0) < 20)
+        ][: max(1, min(20, int(max_candidates)))]
+
+        indexed: list[str] = []
+        errors: list[dict[str, str]] = []
+        for cand in targets:
+            cid = cand["candidate_id"]
+            try:
+                ev = self._verify_spec(quest, cand.get("spec") or {})
+                dr = ev.get("daily_returns")
+                with self.store._connection() as conn:
+                    ensure_factory_schema(conn)
+                    pts = save_candidate_returns(
+                        conn,
+                        candidate_id=cid,
+                        quest_id=quest_id,
+                        verifier_id=str(quest.get("verifier_id") or ""),
+                        eval_window=str(ev.get("eval_window") or ""),
+                        daily_returns=dr,
+                    )
+                    conn.commit()
+                if pts >= 20:
+                    indexed.append(cid)
+            except Exception as exc:
+                errors.append({"candidate_id": cid, "name": cand.get("name") or cid, "error": redact(str(exc))[:200]})
+
+        return {
+            "quest_id": quest_id,
+            "indexed_count": len(indexed),
+            "indexed_ids": indexed,
+            "errors": errors,
+            "factory": self.get_factory_overview(quest_id),
+        }
+
+    def record_factory_pipeline_stage(
+        self,
+        quest_id: str,
+        candidate_id: str,
+        *,
+        stage: str,
+        payload: dict[str, Any],
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        from .strategy_factory import record_pipeline_stage
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
+            cand = json.loads(row[0])
+            item = record_pipeline_stage(conn, quest=quest, candidate=cand, stage=stage, payload=payload, actor=actor)
+            conn.commit()
+        return {"item": item, "factory": self.get_factory_overview(quest_id)}
+
+    def promote_factory_candidate(
+        self,
+        quest_id: str,
+        candidate_id: str,
+        *,
+        promote: bool = True,
+        note: str = "",
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        from .strategy_factory import promote_pipeline_candidate
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
+            cand = json.loads(row[0])
+            item = promote_pipeline_candidate(
+                conn, quest=quest, candidate=cand, promote=promote, note=note, actor=actor
+            )
+            conn.commit()
+        return {"item": item, "factory": self.get_factory_overview(quest_id)}
+
+    def export_candidate_handoff(self, quest_id: str, candidate_id: str) -> dict[str, Any]:
+        """Export a single prototype's structured optimizer handoff JSON package."""
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
+            cand = json.loads(row[0])
+
+        overview = self.get_factory_overview(quest_id)
+        pipe_item = next((x for x in overview["pipeline"]["items"] if x["candidate_id"] == candidate_id), None)
+        vcfg = quest.get("verifier_config") or {}
+        return {
+            "schema": "phoenix-strategy-handoff/v2",
+            "exported_at": _now(),
+            "quest_id": quest_id,
+            "quest_title": quest.get("title"),
+            "verifier_id": quest.get("verifier_id"),
+            "candidate": {
+                "candidate_id": candidate_id,
+                "name": cand.get("name"),
+                "verdict": cand.get("verdict"),
+                "score": cand.get("score"),
+                "cross_domain_lens": cand.get("cross_domain_lens"),
+                "hypothesis": cand.get("hypothesis"),
+                "mechanism": cand.get("mechanism"),
+                "failure_conditions": cand.get("failure_conditions"),
+                "spec": cand.get("spec") or {},
+            },
+            "wfo_protocol": {
+                "data_start": vcfg.get("data_start") or "2023-01-01",
+                "eval_start": vcfg.get("eval_start") or "2025-01-01",
+                "lookback_windows_months": vcfg.get("lookback_windows_months") or [12, 18, 24],
+                "reopt_step_months": int(vcfg.get("reopt_step_months") or 3),
+                "allow_partial_tail_step": bool(vcfg.get("allow_partial_tail_step", True)),
+                "opt_objective_default": str(vcfg.get("opt_objective") or "sharpe"),
+                "opt_objectives_supported": ["sharpe", "return", "drawdown"],
+                "medium_freq_indicator_cycles": vcfg.get("cycle_candidates") or [10, 20, 60, 90],
+            },
+            "stage1_raw_baseline": (pipe_item or {}).get("stage1_raw") or {},
+            "factory_guardrails": {
+                "trial_budget": overview["trial_budget"],
+                "max_champion_corr": overview["orthogonality"]["threshold"],
+                "blind_decay_limit": 0.35,
+                "sealed_pool_one_shot_rule": "封存池仅允许一次性最终盲测，严禁反哺调参。",
+            },
+        }
 
     # ── Forward Shadow Tracking (locked specs, forward-only paper book) ─
 

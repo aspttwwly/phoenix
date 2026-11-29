@@ -156,6 +156,36 @@ class StudioJevEvaluateRequest(CollaborationRequest):
     timeout_seconds: float = Field(default=25.0, ge=3.0, le=60.0)
 
 
+class StudioFactoryBackfillRequest(CollaborationRequest):
+    max_candidates: int = Field(default=12, ge=1, le=20)
+
+
+class StudioFactoryStageRequest(CollaborationRequest):
+    stage: Literal["optimized", "blind"]
+    optimizer_engine: str | None = Field(default=None, max_length=80)
+    sealed_pool_name: str | None = Field(default=None, max_length=80)
+    sealed_pool_sha256: str | None = Field(default=None, max_length=80)
+    eval_window: str | None = Field(default=None, max_length=80)
+    lookback_windows: str | None = Field(default=None, max_length=60)
+    opt_objective: str | None = Field(default=None, max_length=24)
+    cagr_pct: float | None = None
+    sharpe: float | None = None
+    max_drawdown: float | None = None
+    calmar: float | None = None
+    net_pnl_1_5x: float | None = None
+    closed_trades: int | None = Field(default=None, ge=0)
+    param_dof: int | None = Field(default=None, ge=0, le=50)
+    artifact_ref: str | None = Field(default=None, max_length=300)
+    notes: str | None = Field(default=None, max_length=1000)
+    allow_audit_override: bool = False
+    override_reason: str | None = Field(default=None, max_length=300)
+
+
+class StudioFactoryPromoteRequest(CollaborationRequest):
+    promote: bool = True
+    note: str = Field(default="", max_length=400)
+
+
 @router.get("/bootstrap")
 async def studio_bootstrap(
     _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
@@ -461,6 +491,73 @@ async def export_studio_blueprint(
     service: Any = Depends(get_studio_service),
 ) -> dict[str, Any]:
     return collaboration_call(service.export_blueprint, quest_id)
+
+
+@router.get("/quests/{quest_id}/factory")
+async def get_studio_factory_overview(
+    quest_id: str,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"factory": collaboration_call(service.get_factory_overview, quest_id)}
+
+
+@router.post("/quests/{quest_id}/factory/backfill-returns")
+async def backfill_studio_factory_returns(
+    quest_id: str,
+    request: StudioFactoryBackfillRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.backfill_factory_returns, quest_id, max_candidates=request.max_candidates)
+
+
+@router.post("/quests/{quest_id}/factory/pipeline/{candidate_id}/stage")
+async def record_studio_factory_stage(
+    quest_id: str,
+    candidate_id: str,
+    request: StudioFactoryStageRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    payload = request.model_dump(exclude_none=True)
+    stage = payload.pop("stage")
+    return collaboration_call(
+        service.record_factory_pipeline_stage,
+        quest_id,
+        candidate_id,
+        stage=stage,
+        payload=payload,
+        actor=context.actor,
+    )
+
+
+@router.post("/quests/{quest_id}/factory/pipeline/{candidate_id}/promote")
+async def promote_studio_factory_candidate(
+    quest_id: str,
+    candidate_id: str,
+    request: StudioFactoryPromoteRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.promote_factory_candidate,
+        quest_id,
+        candidate_id,
+        promote=request.promote,
+        note=request.note,
+        actor=context.actor,
+    )
+
+
+@router.get("/quests/{quest_id}/factory/pipeline/{candidate_id}/handoff")
+async def export_studio_factory_handoff(
+    quest_id: str,
+    candidate_id: str,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.export_candidate_handoff, quest_id, candidate_id)
 
 
 @router.get("/memories")

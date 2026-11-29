@@ -1641,6 +1641,8 @@ def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]
     base_metrics = {k: v for k, v in base_15.items() if k not in skip_k}
     base_metrics["stress_1_5x_net_pnl"] = base_15["net_pnl"]
 
+    from .strategy_factory import equity_to_daily_returns
+
     return {
         "schema": SCHEMA,
         "verifier_id": "walk_forward_v1",
@@ -1659,6 +1661,7 @@ def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]
         "metrics": cand_metrics,
         "baseline_metrics": base_metrics,
         "increment": {"net_pnl": delta_vs_static, "stress_1_5x_net_pnl": delta_vs_static},
+        "daily_returns": equity_to_daily_returns(cand_15.get("daily_equity") or []),
         "subwindows": paired_subs,
         "window_comparison": window_comparison,
         "monthly_audit": cand_15["monthly_audit"],

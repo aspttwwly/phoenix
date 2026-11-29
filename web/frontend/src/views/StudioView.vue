@@ -114,11 +114,17 @@
       <pre class="st-output">{{ blueprintData.markdown }}</pre>
     </section>
 
-    <!-- Main 3-Tab Studio Navigation -->
+    <!-- Main 4-Tab Studio Navigation -->
     <nav v-if="quest" class="st-tabs" role="tablist" aria-label="研究工作室主视图">
       <button type="button" role="tab" class="st-tab" :class="{ 'is-active': activeTab === 'lab' }" :aria-selected="activeTab === 'lab'" @click="activeTab = 'lab'">
         自动推演实验室
         <span class="st-tab-badge">{{ shortlist.length }}/{{ candidates.length }}</span>
+      </button>
+      <button type="button" role="tab" class="st-tab" :class="{ 'is-active': activeTab === 'factory' }" :aria-selected="activeTab === 'factory'" @click="activeTab = 'factory'">
+        策略工厂闭环
+        <span class="st-tab-badge" :class="factory?.trial_budget?.budget_status === 'exhausted' ? 'st-badge--error' : ''">
+          {{ factory?.pipeline?.paper_live_pool_count || 0 }}/{{ factory?.pipeline?.total_prototypes || 0 }}
+        </span>
       </button>
       <button type="button" role="tab" class="st-tab" :class="{ 'is-active': activeTab === 'contract' }" :aria-selected="activeTab === 'contract'" @click="activeTab = 'contract'">
         课题与契约
@@ -513,6 +519,14 @@
                 >
                   {{ cand.jev_sentinel.verdict_tag === 'PASS' ? '⚡JEV✓' : '⚡JEV!' }}
                 </span>
+                <span
+                  v-if="factoryOrthoTag(cand)"
+                  class="st-factory-mini"
+                  :class="factoryOrthoTone(cand)"
+                  :title="cand.evaluation?.factory_gates?.orthogonality?.summary || ''"
+                >
+                  {{ factoryOrthoTag(cand) }}
+                </span>
                 <span v-if="cand.selected_for_delivery" class="st-star" title="已选入交付蓝图">★</span>
                 <span class="st-score">{{ Number(cand.score || 0).toFixed(1) }}</span>
               </div>
@@ -646,6 +660,30 @@
                 <span v-if="selectedCandidate.jev_sentinel.latency_ms" class="st-sub">
                   {{ selectedCandidate.jev_sentinel.latency_ms }}ms
                 </span>
+              </div>
+
+              <!-- Strategy Factory Guardrail Telemetry Strip (Orthogonality + Trial Budget) -->
+              <div
+                v-if="selectedCandidate.evaluation?.factory_gates?.orthogonality?.applicable || selectedCandidate.evaluation?.factory_gates?.trial_budget?.applicable"
+                class="st-factory-bar"
+                :class="selectedCandidate.evaluation?.factory_gates?.downgraded_from_go ? 'is-warn' : 'is-ok'"
+              >
+                <span class="st-oos-tag">FACTORY GUARDRAILS</span>
+                <span v-if="selectedCandidate.evaluation.factory_gates.orthogonality?.max_corr !== null && selectedCandidate.evaluation.factory_gates.orthogonality?.max_corr !== undefined" class="st-sub">
+                  正交度：<strong>max r={{ Number(selectedCandidate.evaluation.factory_gates.orthogonality.max_corr).toFixed(2) }}</strong>
+                  （{{ selectedCandidate.evaluation.factory_gates.orthogonality.status }}）
+                </span>
+                <span v-else-if="selectedCandidate.evaluation.factory_gates.orthogonality?.status === 'SEED_CHAMPION'" class="st-sub">
+                  正交度：<strong>开山种子家族</strong>
+                </span>
+                <span v-if="selectedCandidate.evaluation.factory_gates.trial_budget?.effective_trial_index" class="st-sub">
+                  · 第 <strong>{{ selectedCandidate.evaluation.factory_gates.trial_budget.effective_trial_index }}</strong> 次试验
+                  <template v-if="selectedCandidate.evaluation.factory_gates.trial_budget.deflated_sharpe !== null && selectedCandidate.evaluation.factory_gates.trial_budget.deflated_sharpe !== undefined">
+                    · 校正夏普 <strong>{{ Number(selectedCandidate.evaluation.factory_gates.trial_budget.deflated_sharpe).toFixed(2) }}</strong>
+                    （扣减 -{{ Number(selectedCandidate.evaluation.factory_gates.trial_budget.sharpe_haircut || 0).toFixed(2) }}）
+                  </template>
+                </span>
+                <button type="button" class="st-link-btn ml-auto" @click="activeTab = 'factory'">打开工厂闭环看板 →</button>
               </div>
 
               <p v-if="selectedCandidate.evaluation?.summary" class="st-summary-box">
@@ -1098,6 +1136,17 @@
       </section>
       </div>
     </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <!-- TAB 4: STRATEGY FACTORY CLOSED-LOOP & GUARDRAIL BOARD           -->
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <StudioFactoryPanel
+      v-if="quest && activeTab === 'factory'"
+      :quest="quest"
+      :factory="factory"
+      @updated="refreshAll"
+      @jump-candidate="jumpToCandidate"
+    />
   </div>
 </template>
 
@@ -1111,6 +1160,7 @@ import StudioBlueprintCanvas from '../components/StudioBlueprintCanvas.vue'
 import StudioLoomCanvas from '../components/StudioLoomCanvas.vue'
 import StudioJevPanel from '../components/StudioJevPanel.vue'
 import StudioModelGovPanel from '../components/StudioModelGovPanel.vue'
+import StudioFactoryPanel from '../components/StudioFactoryPanel.vue'
 
 const loading = ref(false)
 const busy = ref('')
@@ -1204,6 +1254,23 @@ const exams = computed(() => detail.value?.exams || [])
 const shadowTracks = computed(() => detail.value?.shadow_tracks || [])
 const selectedShadowTrackId = ref('')
 const modelGovernance = computed(() => detail.value?.model_governance || null)
+const factory = computed(() => detail.value?.factory || null)
+
+const factoryOrthoTag = (cand) => {
+  const ortho = cand?.evaluation?.factory_gates?.orthogonality
+  if (!ortho || !ortho.applicable) return ''
+  if (ortho.status === 'ORTHOGONAL_NEW_FAMILY' && typeof ortho.max_corr === 'number') return `正交 r=${ortho.max_corr.toFixed(2)}`
+  if (ortho.status === 'SAME_FAMILY_UPGRADE' && typeof ortho.max_corr === 'number') return `同族升级 r=${ortho.max_corr.toFixed(2)}`
+  if (ortho.status === 'REDUNDANT_CORRELATED' && typeof ortho.max_corr === 'number') return `高相关拦截 r=${ortho.max_corr.toFixed(2)}`
+  if (ortho.status === 'SEED_CHAMPION') return '种子家族'
+  return ''
+}
+const factoryOrthoTone = (cand) => {
+  const st = cand?.evaluation?.factory_gates?.orthogonality?.status
+  if (st === 'REDUNDANT_CORRELATED') return 'is-err'
+  if (st === 'SAME_FAMILY_UPGRADE') return 'is-info'
+  return 'is-ok'
+}
 const retiredModelKeys = computed(() =>
   new Set((modelGovernance.value?.models || []).filter((m) => m.status === 'retired').map((m) => m.model_key)),
 )
@@ -2288,6 +2355,12 @@ onUnmounted(() => {
 .st-robust-bar.is-robust { border-color: #6ab58d; background: #eef7f1; }
 .st-robust-bar.is-partial { border-color: #deb168; background: #fdf6e9; }
 .st-robust-bar.is-fragile { border-color: #dc8a84; background: #fdf0ee; }
+.st-factory-mini { font: 10px var(--mono); font-weight: 700; padding: 1px 5px; border-radius: 4px; border: 1px solid; }
+.st-factory-mini.is-ok { background: #e6f5ec; border-color: #93c9a6; color: #165630; }
+.st-factory-mini.is-info { background: #e6f0fb; border-color: #9fbce2; color: #1d4a80; }
+.st-factory-mini.is-err { background: #fde9e8; border-color: #e2a4a0; color: #96221c; }
+.st-factory-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 7px; border: 1px solid #cfd3c9; background: #f5f8f5; }
+.st-factory-bar.is-warn { border-color: #df9e99; background: #fdf2f1; }
 .st-shadow-panel { display: flex; flex-direction: column; gap: 10px; border-left: 4px solid #1b7a48; }
 .st-shadow-base-row { background: #f4f5ef; }
 

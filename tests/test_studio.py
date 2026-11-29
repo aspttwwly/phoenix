@@ -1049,6 +1049,295 @@ class StudioServiceTests(unittest.TestCase):
             self.assertGreaterEqual(body["counts"]["nodes"], 2)
             self.assertEqual(len(body["stages"]), 5)
 
+    def test_strategy_factory_orthogonality_gate_blocks_clones_and_accepts_complementary_family(self):
+        import math as _m
+        from collaboration.strategy_factory import (
+            apply_factory_gates,
+            build_correlation_matrix,
+            ensure_factory_schema,
+        )
+
+        service = StudioService(self.store, REPO_ROOT)
+        q = service.create_quest(
+            domain="strategy",
+            title="工厂正交门控测试",
+            gates={"max_champion_corr": 0.60, "same_family_replace_margin": 5.0, "min_deflated_sharpe": 0.20},
+        )
+        qid = q["quest_id"]
+        dates = [f"2025-{(i // 22) + 1:02d}-{(i % 22) + 1:02d}" for i in range(80)]
+        rets_trend = [round(0.002 + 0.012 * _m.sin(i / 4.0), 6) for i in range(80)]
+        rets_clone = [round(0.002 + 0.012 * _m.sin(i / 4.0) + 0.0005 * _m.cos(i), 6) for i in range(80)]
+        rets_ortho = [round(0.002 + 0.012 * _m.cos(i / 4.0), 6) for i in range(80)]  # sin vs cos => near 0 corr!
+
+        def _mk_eval(score: float, sharpe: float, rets: list[float]) -> dict:
+            return {
+                "schema": "phoenix-studio-verifier/v1",
+                "verifier_id": "walk_forward_v1",
+                "data_source": "real_dev_pool",
+                "eval_window": "2025-01-01..2025-05-01",
+                "passed": True,
+                "verdict": "GO",
+                "score": score,
+                "summary": "mock verified",
+                "metrics": {"cagr_pct": 9.5, "sharpe": sharpe, "max_drawdown": 0.10, "calmar": 0.95, "closed_trades": 45},
+                "gates": [],
+                "failure_reasons": [],
+                "daily_returns": {"dates": dates, "values": rets},
+            }
+
+        # 1) Seed champion enters cleanly
+        c1_id = "scnd_seed_trend"
+        with self.store._connection() as conn:
+            ensure_factory_schema(conn)
+            ev1, _ = apply_factory_gates(
+                conn, quest=q, candidate_id=c1_id, evaluation=_mk_eval(90.0, 1.05, rets_trend), existing_candidates=[]
+            )
+            conn.commit()
+        self.assertEqual(ev1["verdict"], "GO")
+        self.assertEqual(ev1["factory_gates"]["orthogonality"]["status"], "SEED_CHAMPION")
+        self.assertNotIn("daily_returns", ev1)  # stripped to keep candidate JSON compact
+        cand1 = {"candidate_id": c1_id, "name": "趋势种子", "verdict": "GO", "score": 90.0, "evaluation": ev1}
+
+        # 2) Near-clone with similar score MUST be blocked (downgraded from GO -> RE_ESTIMATE)
+        c2_id = "scnd_clone_blocked"
+        with self.store._connection() as conn:
+            ev2, _ = apply_factory_gates(
+                conn, quest=q, candidate_id=c2_id, evaluation=_mk_eval(91.0, 1.06, rets_clone), existing_candidates=[cand1]
+            )
+            conn.commit()
+        self.assertEqual(ev2["verdict"], "RE_ESTIMATE")
+        self.assertEqual(ev2["factory_gates"]["orthogonality"]["status"], "REDUNDANT_CORRELATED")
+        self.assertGreater(ev2["factory_gates"]["orthogonality"]["max_corr"], 0.90)
+        self.assertTrue(ev2["factory_gates"]["downgraded_from_go"])
+
+        # 3) Same-family strong upgrade (far above score margin + trial penalty) allowed as SAME_FAMILY_UPGRADE
+        c3_id = "scnd_same_upgrade"
+        with self.store._connection() as conn:
+            ev3, _ = apply_factory_gates(
+                conn, quest=q, candidate_id=c3_id, evaluation=_mk_eval(105.0, 1.25, rets_clone), existing_candidates=[cand1]
+            )
+            conn.commit()
+        self.assertEqual(ev3["verdict"], "GO")
+        self.assertEqual(ev3["factory_gates"]["orthogonality"]["status"], "SAME_FAMILY_UPGRADE")
+
+        # 4) Genuinely orthogonal strategy (r ~ 0) passes as ORTHOGONAL_NEW_FAMILY
+        c4_id = "scnd_ortho_new"
+        with self.store._connection() as conn:
+            ev4, _ = apply_factory_gates(
+                conn, quest=q, candidate_id=c4_id, evaluation=_mk_eval(88.0, 0.98, rets_ortho), existing_candidates=[cand1]
+            )
+            cand4 = {"candidate_id": c4_id, "name": "正交反转家族", "verdict": "GO", "score": 88.0, "evaluation": ev4}
+            mat = build_correlation_matrix(conn, quest=q, candidates=[cand1, cand4])
+            conn.commit()
+        self.assertEqual(ev4["verdict"], "GO")
+        self.assertEqual(ev4["factory_gates"]["orthogonality"]["status"], "ORTHOGONAL_NEW_FAMILY")
+        self.assertLess(abs(ev4["factory_gates"]["orthogonality"]["max_corr"]), 0.25)
+        self.assertEqual(mat["independent_family_count"], 2)
+
+    def test_strategy_factory_trial_budget_deflates_sharpe_and_injects_prompt(self):
+        from collaboration.strategy_factory import apply_factory_gates, ensure_factory_schema, get_trial_budget_state
+
+        service = StudioService(self.store, REPO_ROOT)
+        q = service.create_quest(
+            domain="strategy",
+            title="试验预算防刷榜测试",
+            budget={"trial_soft_cap": 15, "trial_hard_cap": 30},
+            gates={"min_deflated_sharpe": 0.25, "enforce_orthogonality_gate": False},
+        )
+        # Simulate 25 historical evaluated trials on the same dev pool -> warning zone
+        fake_hist = [
+            {"candidate_id": f"scnd_h{i}", "name": f"H{i}", "verdict": "NO_EFFECT", "score": 10.0, "evaluation": {"metrics": {"net_pnl": 100}}}
+            for i in range(25)
+        ]
+        with self.store._connection() as conn:
+            ensure_factory_schema(conn)
+            tb = get_trial_budget_state(conn, quest=q, candidates=fake_hist)
+            self.assertEqual(tb["trials_used"], 25)
+            self.assertEqual(tb["budget_status"], "warning")
+            self.assertGreater(tb["sharpe_haircut"], 0.18)
+            self.assertGreater(tb["score_penalty"], 7.0)
+
+            # Marginal raw Sharpe 0.35 - haircut (~0.20) = 0.15 < 0.25 -> downgraded from GO!
+            marginal_eval = {
+                "schema": "phoenix-studio-verifier/v1",
+                "verifier_id": "walk_forward_v1",
+                "data_source": "real_dev_pool",
+                "passed": True,
+                "verdict": "GO",
+                "score": 55.0,
+                "summary": "marginal",
+                "metrics": {"cagr_pct": 4.2, "sharpe": 0.35, "max_drawdown": 0.11},
+                "gates": [],
+                "failure_reasons": [],
+            }
+            ev_low, _ = apply_factory_gates(conn, quest=q, candidate_id="scnd_marginal", evaluation=marginal_eval, existing_candidates=fake_hist)
+            # Strong raw Sharpe 0.95 - haircut (~0.20) = 0.75 >= 0.25 -> survives!
+            strong_eval = {**marginal_eval, "score": 92.0, "metrics": {"cagr_pct": 9.8, "sharpe": 0.95, "max_drawdown": 0.11}}
+            ev_hi, _ = apply_factory_gates(conn, quest=q, candidate_id="scnd_strong", evaluation=strong_eval, existing_candidates=fake_hist)
+            conn.commit()
+
+        self.assertEqual(ev_low["verdict"], "RE_ESTIMATE")
+        self.assertFalse(ev_low["factory_gates"]["trial_budget"]["passed"])
+        self.assertEqual(ev_hi["verdict"], "GO")
+        self.assertTrue(ev_hi["factory_gates"]["trial_budget"]["passed"])
+
+        prompt = service.build_guidance_prompt(q, candidates=fake_hist)
+        self.assertIn("策略工厂护栏", prompt)
+        self.assertIn("试验预算", prompt)
+        self.assertIn("正交性/低相关家族门控", prompt)
+
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "optional FastAPI dependency")
+    def test_strategy_factory_three_stage_pipeline_decay_one_shot_seal_and_http_api(self):
+        import os
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+
+        service = StudioService(self.store, REPO_ROOT)
+        q = service.create_quest(domain="strategy", title="三阶段闭环与盲测锁测试")
+        qid = q["quest_id"]
+        service.freeze_quest(qid)
+
+        # Register 2 prototype candidates directly (without invoking full market backtest)
+        imp = service.import_proposals(
+            qid,
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "稳健胚子A",
+                            "cross_domain_lens": "贝叶斯收缩",
+                            "hypothesis": "低衰减候选",
+                            "mechanism": "per_stock_shrunk",
+                            "failure_conditions": "衰减>35%",
+                            "spec": {"pool_mode": "monthly_balanced", "opt_mode": "per_stock_shrunk", "shrinkage": 0.45},
+                        },
+                        {
+                            "name": "过拟合胚子B",
+                            "cross_domain_lens": "高频追涨",
+                            "hypothesis": "高衰减候选",
+                            "mechanism": "per_stock_free",
+                            "failure_conditions": "衰减>35%",
+                            "spec": {"pool_mode": "monthly_balanced", "opt_mode": "per_stock_free"},
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=False,
+        )
+        cid_a, cid_b = imp["candidates"][0]["candidate_id"], imp["candidates"][1]["candidate_id"]
+        # Stamp realistic Stage 1 raw metrics & GO verdict
+        with self.store._connection() as conn:
+            for cid, sh, cg in ((cid_a, 0.91, 7.98), (cid_b, 0.88, 8.10)):
+                row = json.loads(conn.execute("SELECT data_json FROM studio_candidates WHERE candidate_id=?", (cid,)).fetchone()[0])
+                row["verdict"] = "GO"
+                row["status"] = "verified"
+                row["score"] = 92.0
+                row["evaluation"] = {
+                    "verdict": "GO",
+                    "score": 92.0,
+                    "eval_window": "2020-09-01..2026-08-31",
+                    "metrics": {"cagr_pct": cg, "sharpe": sh, "max_drawdown": 0.13, "calmar": 0.62, "stress_1_5x_net_pnl": 116000, "closed_trades": 400},
+                }
+                conn.execute("UPDATE studio_candidates SET verdict='GO', status='verified', score=92.0, data_json=? WHERE candidate_id=?", (json.dumps(row, ensure_ascii=False), cid))
+            conn.commit()
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            sess = client.get("/api/collaboration/session").json()
+            csrf = sess["csrf_token"]
+            _idem_n = 0
+
+            def _hdr() -> dict[str, str]:
+                nonlocal _idem_n
+                _idem_n += 1
+                return {"X-Phoenix-CSRF": csrf, "Idempotency-Key": f"factory-test-{_idem_n}"}
+
+            # 1) Initial factory overview shows 2 PROTOTYPE items
+            r0 = client.get(f"/api/collaboration/studio/quests/{qid}/factory")
+            self.assertEqual(r0.status_code, 200, r0.text)
+            self.assertEqual(r0.json()["factory"]["pipeline"]["counts"]["PROTOTYPE"], 2)
+
+            # 2) Candidate A: Stage 2 optimized (sharpe 1.10, cagr 10.5%) -> OPTIMIZED
+            r2 = client.post(
+                f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_a}/stage",
+                json={"stage": "optimized", "cagr_pct": 10.5, "sharpe": 1.10, "max_drawdown": 0.11, "param_dof": 4, "optimizer_engine": "optuna_wfo_v1"},
+                headers=_hdr(),
+            )
+            self.assertEqual(r2.status_code, 200, r2.text)
+            self.assertEqual(r2.json()["item"]["lifecycle_stage"], "OPTIMIZED")
+
+            # 3) Candidate A: Stage 3 one-shot blind test (sharpe 0.92, cagr 8.8% => decay ~16.4% <= 35%) -> PAPER_LIVE_READY
+            r3 = client.post(
+                f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_a}/stage",
+                json={"stage": "blind", "cagr_pct": 8.8, "sharpe": 0.92, "max_drawdown": 0.12, "sealed_pool_name": "osc-b2-sealed60"},
+                headers=_hdr(),
+            )
+            self.assertEqual(r3.status_code, 200, r3.text)
+            item_a = r3.json()["item"]
+            self.assertEqual(item_a["lifecycle_stage"], "PAPER_LIVE_READY")
+            self.assertAlmostEqual(item_a["decay"]["blind_vs_opt_sharpe_decay"], round(1 - 0.92 / 1.10, 4), places=3)
+
+            # 4) Anti-snooping one-shot lock blocks second blind test without explicit override
+            r3_dup = client.post(
+                f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_a}/stage",
+                json={"stage": "blind", "cagr_pct": 9.5, "sharpe": 1.0, "max_drawdown": 0.10},
+                headers=_hdr(),
+            )
+            self.assertEqual(r3_dup.status_code, 409)
+
+            # 5) Promote Candidate A into Paper/Live pool
+            rp = client.post(
+                f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_a}/promote",
+                json={"promote": True, "note": "低衰减达标，入模拟盘"},
+                headers=_hdr(),
+            )
+            self.assertEqual(rp.status_code, 200, rp.text)
+            self.assertEqual(rp.json()["item"]["lifecycle_stage"], "PAPER_LIVE_PROMOTED")
+
+            # 6) Candidate B: high blind decay (opt sharpe 1.20 -> blind 0.50 => 58.3% decay > 35%) -> DECAY_REJECTED & cannot promote
+            client.post(
+                f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_b}/stage",
+                json={"stage": "optimized", "cagr_pct": 12.0, "sharpe": 1.20, "max_drawdown": 0.10, "param_dof": 8},
+                headers=_hdr(),
+            )
+            rb = client.post(
+                f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_b}/stage",
+                json={"stage": "blind", "cagr_pct": 3.0, "sharpe": 0.50, "max_drawdown": 0.14},
+                headers=_hdr(),
+            )
+            self.assertEqual(rb.status_code, 200)
+            self.assertEqual(rb.json()["item"]["lifecycle_stage"], "DECAY_REJECTED")
+            self.assertTrue(rb.json()["item"]["decay"]["overfit_stretch_alert"])
+            rb_prom = client.post(
+                f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_b}/promote",
+                json={"promote": True},
+                headers=_hdr(),
+            )
+            self.assertEqual(rb_prom.status_code, 409)
+
+            # 7) Export structured handoff JSON for Candidate A
+            rh = client.get(f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_a}/handoff")
+            self.assertEqual(rh.status_code, 200, rh.text)
+            self.assertEqual(rh.json()["schema"], "phoenix-strategy-handoff/v2")
+            self.assertEqual(rh.json()["wfo_protocol"]["medium_freq_indicator_cycles"], [10, 20, 60, 90])
+
+            # 8) Explicit audit override on Candidate A permanently marks contaminated & revokes promotion
+            r_ov = client.post(
+                f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_a}/stage",
+                json={"stage": "blind", "cagr_pct": 9.1, "sharpe": 0.95, "max_drawdown": 0.11, "allow_audit_override": True, "override_reason": "事后审计核对"},
+                headers=_hdr(),
+            )
+            self.assertEqual(r_ov.status_code, 200, r_ov.text)
+            self.assertTrue(r_ov.json()["item"]["contaminated"])
+            self.assertFalse(r_ov.json()["item"]["paper_live_promoted"])
+            self.assertEqual(r_ov.json()["item"]["lifecycle_stage"], "DECAY_REJECTED")
+
 
 if __name__ == "__main__":
     unittest.main()

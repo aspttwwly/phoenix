@@ -1292,6 +1292,9 @@ def verify_osc_e2a2b1c(candidate_spec: dict[str, Any], contract: dict[str, Any])
         if (holdout_block and holdout_block.get("status") == "ok")
         else ""
     )
+    from .strategy_factory import equity_to_daily_returns
+
+    osc_eq = stress_res.get("daily_equity") or cand_res.get("daily_equity") or []
     return {
         "schema": SCHEMA,
         "verifier_id": "osc_e2a2b1c_lab",
@@ -1320,6 +1323,7 @@ def verify_osc_e2a2b1c(candidate_spec: dict[str, Any], contract: dict[str, Any])
             "win_rate": win_delta,
             "stress_1_5x_net_pnl": stress_delta,
         },
+        "daily_returns": equity_to_daily_returns(osc_eq),
         "subwindows": [
             {**cw, "baseline_net_pnl": bw["net_pnl"], "beat_baseline": (cw["net_pnl"] or 0.0) > (bw["net_pnl"] or 0.0)}
             for cw, bw in zip(cand_subs, base_subs)
@@ -2425,6 +2429,9 @@ def verify_right_trend(candidate_spec: dict[str, Any], contract: dict[str, Any])
         + (f" ｜ 设计池20-24 {oos_block['stress_1_5x_net_pnl']:+.0f}（DD {oos_block['max_drawdown']*100:.1f}%）" if oos_block else "")
         + (f" ｜ 独立验证池6年 {holdout_block['stress_1_5x_net_pnl']:+.0f}（DD {holdout_block['max_drawdown']*100:.1f}% · 20-24 {holdout_block['oos_20_24_1_5x']:+.0f} · {'通过' if holdout_block['passed'] else '未达标'}）" if holdout_block else " ｜ 缺独立验证池")
     )
+    from .strategy_factory import equity_to_daily_returns
+
+    rt_eq = stress.get("daily_equity") or cand.get("daily_equity") or []
     return {
         "schema": SCHEMA,
         "verifier_id": "right_trend_v1",
@@ -2450,6 +2457,7 @@ def verify_right_trend(candidate_spec: dict[str, Any], contract: dict[str, Any])
             "closed_expectancy": base["closed_expectancy"],
         },
         "increment": {"delta_net_pnl": delta_net, "delta_expectancy": delta_exp},
+        "daily_returns": equity_to_daily_returns(rt_eq),
         "subwindows": paired_subs,
         "oos_validation": oos_block,
         "holdout_validation": holdout_block,
