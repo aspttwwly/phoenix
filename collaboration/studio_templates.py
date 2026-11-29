@@ -17,11 +17,20 @@ SEALED_POOL3_DATA = Path(__file__).resolve().parents[1] / ".quant_v1" / "collabo
 
 DEFAULT_STRATEGY_TEMPLATE_ID = "wfo_monthly_adaptive"
 
+DEFAULT_INDICATOR_PERIODS: dict[str, str] = {
+    "sma_ema_medium_freq": "短 10 日（超短 5 日）/ 中 20 日 / 长 60 日、90 日（中频弃用偏钝化的 120 日；常用快慢对 10/20、20/60、60/90）",
+    "rolling_vwap_vwma": "短 10 日 / 默认主力 20 日（月度筹码成本）/ 长 60 日、90 日（常用配对 10/20 或 20/60；含成交额优先用 Rolling VWAP）",
+    "atr_volatility": "ATR 默认 14 日；收益标准差 std20（20 日）；波动压缩比 ATR(10)/ATR(40) 或 std10/std40",
+    "bollinger_bands": "中轨 20 日 · ±2.0 倍标准差",
+    "momentum_channel": "动量/通道突破 20 / 60 / 90 日；RSI 默认 14 日（70/30）；量比 Vol / MA_Vol(20) 或 5/20",
+}
+
 STRATEGY_MONTHLY_WFO_PROTOCOL: tuple[str, ...] = (
-    "【逐月滚动闭环】每个自然月 M 月末收盘后，仅读取 M 月末及之前滑动历史窗口重选股票池并寻优指标参数与最佳周期，锁定结果用于次月（M+1 月）交易信号计算，次月底（M+1 月末）再次重寻优。",
-    "【禁止一套参数打天下】除显式标注为对照组（如 WFO-0 静态对照基线）的方案外，严禁使用 pool_mode=static_all + opt_mode=static 在多年期上测试单一固定参数组。",
-    "【逐股寻优须配收缩防过拟合】优先在多指数加权合成 + 月度分板块换池 + 逐股贝叶斯收缩（WFO-3: opt_mode=per_stock_shrunk, shrinkage 0.35~0.55）与密集区取参框架内创新，避免无收缩单峰过拟合。",
-    "【空仓国债基准与三池隔离】空仓休眠期可泊入真实 511260.SH 国债 ETF（计 1.5x 成本），但必须考核相对同期纯持有 511260.SH 的真实超额 Alpha；封存终审池 Pool 3 (osc-b2-sealed60) 与 2026-09+ 严禁在日常迭代中碰触。",
+    "【三窗 Walk-Forward · 步长 3 个月 · 逐股重训】数据起点 2023-01-01，分别以回看 12 / 18 / 24 个月三个窗口、步长 3 个月向前滑动（首个对齐验证期 2025-01-01..2025-03-31 使用 2023-01-01..2024-12-31 两年训练窗）；每 3 个月重新训练一次且每只股票生成各自最优参数，锁定用于下一期（次季度/次月）交易信号计算；近端不足一个完整步长（如不足 3 个月）默认保留计算不中断，直到最新可用数据。",
+    "【三大寻优评判标准（默认夏普优先）】最优参数评判标准仅限三类：sharpe（夏普优先，除非特殊说明一律默认）、return（收益优先）、drawdown（控回撤优先）；逐股寻优推荐配贝叶斯收缩（per_stock_shrunk, λ≈0.45~0.55）并取密集区高原中位数防过拟合。",
+    "【严防未来数据泄露（6 条铁律）】每期训练与选股严格只读切分日前最后交易日（<= cut_day）历史；日线收盘出信号次日开盘成交（T-1/T+1）；窗口内局部复权与标准化；强制中点截断验证（期池 + 逐股参数锁 + 日线信号 100% 比特级一致）；封存终审池 Pool 3 与 2026-09+ 严禁碰触。",
+    "【中频理论论证默认指标周期（10 / 20 / 60 / 90 日）】理论论证阶段固定行业默认周期防过拟合：均线/VWAP/VWMA 分档采用 10 / 20 / 60 / 90 日（弃用 120 日，VWAP/VWMA 单指标默认 20 日，长短对 10/20 或 20/60），ATR 14 日，布林带 20 日 ±2σ，RSI 14 日。",
+    "【禁止一套参数打天下与国债基准考核】除显式标注为 WFO-0 静态对照组外，严禁使用 pool_mode=static_all + opt_mode=static 跨年测试；空仓休眠可泊入真实 511260.SH（计 1.5x 成本），但必须跑赢同期纯持 511260.SH 以证明真股票 Alpha。",
 )
 
 
@@ -30,42 +39,50 @@ STUDIO_TEMPLATES: tuple[dict[str, Any], ...] = (
         "template_id": "wfo_monthly_adaptive",
         "domain": "strategy",
         "is_default_strategy_protocol": True,
-        "label": "月度滚动前向寻优（默认策略协议 · 逐月寻优→次月交易）",
-        "short_desc": "平台固定策略协议：M月末滑动窗重选股池+逐股收缩寻优 → 锁定用于M+1月交易信号 → M+1月底再次重寻优，内置511260国债休眠。",
-        "title": "月度滚动前向寻优（逐月寻优 → 次月信号执行 → 次月底重寻优）",
+        "label": "Walk-Forward 滚动寻优（默认策略协议 · 12/18/24月三窗 · 步长3月）",
+        "short_desc": "中频策略默认协议：数据起 2023-01-01，12/18/24月三窗步长3月逐股重训（默认夏普优先、接受近端不足步长尾期），指标默认 10/20/60/90 日。",
+        "title": "Walk-Forward 滚动前向寻优（12/18/24月三窗 · 步长3月 · 默认夏普优先）",
         "objective": (
-            "以平台固定的「月度滚动前向寻优（Walk-Forward）」协议推进策略研发：每月月末仅用此前滑动历史窗口"
-            "完成多指数合成选股、动态最佳周期识别与逐股/池级收缩寻优，锁定结果用于次月全月交易信号计算，次月底再次重寻优；"
-            "在 120 股广域池 72 个连续纯样本外月（2020-09..2026-08）上验证相对静态基线与 511260.SH 国债基准的真实超额 Alpha。"
+            "遵循平台固定中频策略论证规则：数据起点 2023-01-01，在 12 / 18 / 24 个月三个回看窗口上以步长 3 个月滑动推进"
+            "（首验证期 2025-01-01..2025-03-31，近端不足 3 个月尾期默认接受不中断），每期为每只股票独立重训最优参数"
+            "（评判标准支持夏普优先/收益优先/控回撤优先，默认夏普优先），理论论证统一采用 10/20/60/90 日中频默认周期体系并严防未来数据泄露。"
         ),
         "acceptance_criteria": [
-            "100% 通过 T-1 滚动因果截断校验（月池选择 + 月末寻优 + 日线信号在截断日前比特级一致）",
-            "72 个纯样本外月 1.5x 成本净利 > 0，最大回撤 <= 18%，正收益年份 >= 4/6 年",
-            "剔除 Top1 单股后仍正收益（Top1 占比 <= 45%），且显著跑赢静态对照基线 WFO-0",
+            "100% 通过 T-1 滚动因果截断校验（截断日前每期股票池 + 每股锁定参数 + 全部日线信号比特级一致，零未来泄露）",
+            "12 / 18 / 24 个月三窗对齐验证（2025-01-01..最新可用，步长 3 月含近端尾期）至少 2/3 窗口 1.5x 净利 > 0，主窗（24M）夏普与净利达标",
+            "最大回撤 <= 18%，单股 Top1 占比 <= 45% 且剔除 Top1 后仍正收益，显著跑赢静态对照 WFO-0",
             "若启用 511260.SH 空仓休眠，须跑赢同期纯持有 511260 基准以证明真实股票超额 Alpha",
         ],
         "hard_constraints": [
-            "【平台固定协议】严格逐月滚动前向寻优：M 月末仅用 M 月末及之前历史更新股池并寻优参数/周期，锁定用于 M+1 月交易信号，M+1 月底再次重寻优；除显式 WFO-0 对照外禁止一套固定参数跨年测试",
-            "遵循真实 A 股涨跌停、停牌沿用上日收盘估值、科创板 200 股起买与 1.5x 成本压力",
-            "封存终审池 Pool 3 (osc-b2-sealed60) 与 2026-09+ 数据持续锁封不碰",
+            "【平台固定协议】数据起点 2023-01-01，12/18/24 月回看、步长 3 个月逐股滚动重训（近端不足步长继续计算），默认夏普优先（可选 return/drawdown）；除显式 WFO-0 对照外禁止一套固定参数跨期测试",
+            "【防未来泄露 & 中频默认周期】严格 <= 切分日前历史，T-1 信号 T+1 开盘执行；理论论证指标固定采用 10/20/60/90 日（均线/VWAP/VWMA，弃用 120 日）、ATR 14 日、布林带 20 日 ±2σ",
+            "遵循真实 A 股涨跌停、停牌沿用上日收盘估值、科创板 200 股起买与 1.5x 成本压力；封存池 Pool 3 (osc-b2-sealed60) 严禁碰触",
         ],
         "freedom_space": [
-            "月度滚动自由度与收缩结构（opt_mode: pool_level / per_stock_shrunk / per_stock_free；pool_mode: monthly_balanced / monthly_top；仅对照组允许 static）",
-            "复合指数系数（w_mom / w_ma / w_vwap / w_quiet）与动态滑动训练窗（train_window_candidates / selector_window）",
-            "组合风控与国债休眠（breadth_entry_min / dd_throttle_pct / shrinkage / dropoff_policy / idle_etf_511260）",
+            "逐股重训自由度与收缩结构（opt_mode: per_stock_shrunk 推荐 / per_stock_free / pool_level；opt_objective: sharpe 默认 / return / drawdown）",
+            "多指数正交合成权重（w_mom / w_ma / w_vwap / w_quiet）与中频周期集合（10 / 20 / 60 / 90 日）",
+            "组合广度闸门与 511260.SH 空仓休眠（breadth_entry_min / breadth_exit_min / shrinkage / dropoff_policy / idle_etf_511260）",
         ],
         "cross_domain_lenses": ["贝叶斯经验收缩 / Empirical Bayes", "控制论 / 自适应增益调度", "信息论 / 多指标正交合成", "资产配置 / 股债休眠轮动"],
         "verifier_id": "walk_forward_v1",
         "verifier_config": {
             "dataset_path": str(WFO_UNIVERSE120_DATA),
-            "eval_start": "2020-09-01",
-            "eval_end": "2026-08-31",
+            "data_start": "2023-01-01",
+            "eval_start": "2025-01-01",
+            "allow_latest_data": True,
+            "lookback_windows_months": [12, 18, 24],
+            "primary_lookback_months": 24,
+            "reopt_step_months": 3,
+            "allow_partial_tail_step": True,
+            "opt_objective": "sharpe",
+            "cycle_candidates": [10, 20, 60, 90],
             "sealed_pool_path": str(SEALED_POOL3_DATA),
         },
         "gates": {
-            "min_closed_trades": 45,
+            "min_closed_trades": 20,
             "max_drawdown": 0.18,
-            "min_positive_years": 4,
+            "min_positive_years": 1,
+            "min_positive_windows": 2,
             "max_top1_profit_share": 0.45,
         },
         "budget": {
@@ -76,25 +93,30 @@ STUDIO_TEMPLATES: tuple[dict[str, Any], ...] = (
         },
         "spec_schema_hint": {
             "pool_mode": "str ('monthly_balanced' | 'monthly_top' | 仅WFO-0对照允许 'static_all')",
-            "opt_mode": "str ('per_stock_shrunk' 推荐 | 'pool_level' | 'per_stock_free' | 仅WFO-0对照允许 'static')",
+            "opt_mode": "str ('per_stock_shrunk' 推荐 | 'per_stock_free' | 'pool_level' | 仅WFO-0对照允许 'static')",
+            "opt_objective": "str ('sharpe' 默认夏普优先 | 'return' 收益优先 | 'drawdown' 控回撤优先)",
+            "lookback_months": "int (主回看月数：12 | 18 | 24，默认 24；验证器同时并评 12/18/24 三窗)",
+            "reopt_step_months": "int (重训推进步长月数，默认 3；近端不足步长自动保留)",
+            "allow_partial_tail_step": "bool (近端数据不足一个步长时是否继续计算，默认 true)",
+            "cycle_candidates": "list[int] (中频默认周期集合，默认 [10, 20, 60, 90]，弃用 120 日)",
             "strategy_style": "str ('momentum' | 'oscillation')",
-            "pool_size": "int (6~60，每月精选股池大小，默认 21 = 主板7/创业7/科创7)",
-            "selector_window": "int (60~360，月度选股回看交易日数，默认 180)",
-            "train_window_days": "int (60~360，滑动寻优训练窗长度，默认 180)",
-            "train_window_candidates": "list[int] | null (动态最佳周期候选列表，如 [120, 180, 240])",
-            "shrinkage": "float (0.0~1.0，WFO-3 逐股参数向全池共识收缩系数，默认 0.45)",
-            "dropoff_policy": "str ('keep_until_exit' | 'force_exit'，月度踢出股旧持仓处理方式)",
+            "pool_size": "int (6~60，每期精选股池大小，默认 21 = 主板7/创业7/科创7)",
+            "selector_window": "int (60~360，选股回看交易日数，默认 180)",
+            "train_window_days": "int (兼容字段；当 lookback_months 生效时以精确自然月回看为准)",
+            "train_window_candidates": "list[int] | null (兼容字段)",
+            "shrinkage": "float (0.0~1.0，逐股参数向全池共识收缩系数，默认 0.45)",
+            "dropoff_policy": "str ('keep_until_exit' | 'force_exit'，落选股旧持仓处理方式)",
             "w_mom": "float (风险调整动量指数权重)",
             "w_ma": "float (均线趋势排列指数权重)",
             "w_vwap": "float (VWAP 偏离指数权重)",
             "w_quiet": "float (缩量安静度/波动压缩指数权重)",
-            "cycle_window": "int (20 | 40 | 60，默认指标周期)",
+            "cycle_window": "int (10 | 20 | 60 | 90，默认 20)",
             "entry_threshold": "float (复合指数入场门槛)",
             "trail_stop_pct": "float (移动止盈或目标止盈比例)",
             "stop_loss_pct": "float (初始硬止损比例)",
             "breadth_entry_min": "float (全市场广度入场总闸)",
             "breadth_exit_min": "float | null (可选全市场广度清仓线)",
-            "dd_throttle_pct": "float | null (可选回撤半仓节流阈值；注意离散阶跃悬崖，算法寻优建议改连续斜坡或设 null)",
+            "dd_throttle_pct": "float | null (可选回撤节流阈值；建议 null 防离散阶跃悬崖)",
             "vol_target_pos": "float (单槽波动率风险预算)",
             "max_positions": "int (2~12，最大持仓槽位)",
             "cooldown_days": "int (0~30，触发止损后单股冷却交易日数，默认 5)",

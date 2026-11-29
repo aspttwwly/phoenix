@@ -373,7 +373,10 @@ class JevHttpApiTests(unittest.TestCase):
 
         state, _ = js.build_request(wfo_quest, good_wfo, [])
         self.assertIn("PERMANENT PLATFORM STRATEGY PROTOCOL", state)
-        self.assertIn("month M+1", state)
+        self.assertIn("12/18/24-month", state)
+        self.assertIn("3-month", state)
+        self.assertIn("10 / 20 / 60 / 90", state)
+        self.assertIn("'sharpe' (DEFAULT", state)
         self.assertIn("cooldown_days", state)
 
 

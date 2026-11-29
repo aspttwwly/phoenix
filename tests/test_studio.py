@@ -874,10 +874,20 @@ class StudioServiceTests(unittest.TestCase):
 
         prompt = service.build_guidance_prompt(q)
         self.assertIn("平台固定策略研发协议", prompt)
-        self.assertIn("次月", prompt)
-        self.assertIn("次月底", prompt)
+        self.assertIn("2023-01-01", prompt)
+        self.assertIn("12 / 18 / 24", prompt)
+        self.assertIn("步长 3 个月", prompt)
+        self.assertIn("夏普优先", prompt)
+        self.assertIn("10 / 20 / 60 / 90", prompt)
         self.assertIn("per_stock_shrunk", prompt)
         self.assertIn("cooldown_days", q["spec_schema_hint"])
+        self.assertEqual(q["verifier_config"]["data_start"], "2023-01-01")
+        self.assertEqual(q["verifier_config"]["eval_start"], "2025-01-01")
+        self.assertEqual(q["verifier_config"]["lookback_windows_months"], [12, 18, 24])
+        self.assertEqual(q["verifier_config"]["reopt_step_months"], 3)
+        self.assertTrue(q["verifier_config"]["allow_partial_tail_step"])
+        self.assertEqual(q["verifier_config"]["opt_objective"], "sharpe")
+        self.assertEqual(q["verifier_config"]["cycle_candidates"], [10, 20, 60, 90])
 
         # Empty spec {} on walk_forward_v1 must FAIL_CLOSED instead of silently running static WFO-0
         service.freeze_quest(q["quest_id"])
@@ -903,6 +913,66 @@ class StudioServiceTests(unittest.TestCase):
         cand = imp["candidates"][0]
         self.assertEqual(cand["verdict"], "FAIL_CLOSED")
         self.assertIn("空 spec", cand["evaluation"]["summary"])
+
+    def test_walk_forward_quarterly_3window_partial_tail_and_objectives(self):
+        from collaboration.walk_forward_verifier import _add_months_iso, _build_wfo_folds, WFO_DEFAULT_DATA
+
+        self.assertEqual(_add_months_iso("2025-01-01", -24), "2023-01-01")
+        self.assertEqual(_add_months_iso("2025-01-01", -18), "2023-07-01")
+        self.assertEqual(_add_months_iso("2025-01-01", -12), "2024-01-01")
+        self.assertEqual(_add_months_iso("2025-01-01", 3), "2025-04-01")
+
+        # Simulate 2025-01-02..2026-08-31 trading days: 6 full 3-month folds + 1 partial 2-month tail fold (2026-07..08)
+        sample_days = [f"{y:04d}-{m:02d}-15" for y in (2025, 2026) for m in range(1, 13) if (y == 2025 or m <= 8)]
+        folds_keep = _build_wfo_folds(sample_days, eval_start="2025-01-01", step_months=3, allow_partial_tail=True)
+        self.assertEqual(len(folds_keep), 7)
+        self.assertFalse(folds_keep[0]["is_partial_tail"])
+        self.assertTrue(folds_keep[-1]["is_partial_tail"])
+        self.assertEqual(folds_keep[-1]["months_covered"], 2)
+        folds_drop = _build_wfo_folds(sample_days, eval_start="2025-01-01", step_months=3, allow_partial_tail=False)
+        self.assertEqual(len(folds_drop), 6)
+
+        if not WFO_DEFAULT_DATA.is_file():
+            self.skipTest("osc-wfo-universe120 dataset not available")
+        contract = {
+            "verifier_config": {
+                "dataset_path": str(WFO_DEFAULT_DATA),
+                "data_start": "2023-01-01",
+                "eval_start": "2025-01-01",
+                "allow_latest_data": True,
+                "lookback_windows_months": [12, 18, 24],
+                "primary_lookback_months": 24,
+                "reopt_step_months": 3,
+                "allow_partial_tail_step": True,
+                "opt_objective": "sharpe",
+                "cycle_candidates": [10, 20, 60, 90],
+            },
+            "gates": {"min_closed_trades": 10, "max_drawdown": 0.25, "min_positive_years": 1, "min_positive_windows": 2},
+        }
+        base_cand = {
+            "pool_mode": "monthly_balanced",
+            "opt_mode": "per_stock_shrunk",
+            "shrinkage": 0.45,
+            "w_mom": 0.38,
+            "w_ma": 0.28,
+            "w_vwap": 0.13,
+            "w_quiet": 0.21,
+            "dd_throttle_pct": None,
+            "idle_etf_511260": True,
+        }
+        res_sharpe = run_verifier("walk_forward_v1", base_cand, contract)
+        self.assertEqual(res_sharpe["yardstick_version"], "wfo_3win_qstep_v2")
+        self.assertTrue(res_sharpe["checks"][0]["passed"])  # Zero future leakage (pool + per-stock params + signals!)
+        self.assertEqual(res_sharpe["metrics"]["reopt_folds"], 7)
+        self.assertGreater(res_sharpe["metrics"]["partial_tail_days"], 0)
+        self.assertEqual([w["lookback_months"] for w in res_sharpe["window_comparison"]], [12, 18, 24])
+        self.assertIn("sharpe", res_sharpe["metrics"])
+
+        # Verify return & drawdown objectives also execute causally
+        for obj in ("return", "drawdown"):
+            r_obj = run_verifier("walk_forward_v1", {**base_cand, "opt_objective": obj}, contract)
+            self.assertTrue(r_obj["checks"][0]["passed"])
+            self.assertIn(f"· {obj}]", r_obj["summary"])
 
     def test_lineage_graph_builds_multilayer_dag_and_http_endpoint(self):
         import os

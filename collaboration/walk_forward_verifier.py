@@ -18,6 +18,7 @@ Mirrors the user's real-world monthly quant workflow (D:\\quant_stock):
 
 from __future__ import annotations
 
+import calendar as _cal_mod
 import json
 import math
 from pathlib import Path
@@ -34,10 +35,65 @@ WFO_DEFAULT_DATA = (
     / "osc-wfo-universe120-2020-202608.json"
 )
 CANDIDATE_CYCLES = (20, 40, 60)
+ALL_SUPPORTED_CYCLES = (10, 20, 40, 60, 90)
+MF_DEFAULT_CYCLES = (10, 20, 60, 90)
+VALID_OPT_OBJECTIVES = ("sharpe", "return", "drawdown", "balanced")
 
 _WFO_DS_CACHE: dict[tuple[str, float, int], dict[str, Any]] = {}
-_WFO_FEAT_CACHE: dict[tuple[int, str | None], dict[str, Any]] = {}
+_WFO_FEAT_CACHE: dict[tuple[int, str | None, str | None], dict[str, Any]] = {}
 _WFO_OPT_CACHE: dict[tuple[Any, ...], tuple[dict[str, dict[str, Any]], dict[str, Any]]] = {}
+
+
+def _add_months_iso(iso_date: str, delta_months: int) -> str:
+    """Shift an ISO date string ``YYYY-MM-DD`` by exact calendar months (clamping day to month end)."""
+    parts = iso_date.split("-")
+    y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+    total = (y * 12 + (m - 1)) + int(delta_months)
+    ny, nm = divmod(total, 12)
+    nm += 1
+    max_d = _cal_mod.monthrange(ny, nm)[1]
+    return f"{ny:04d}-{nm:02d}-{min(d, max_d):02d}"
+
+
+def _build_wfo_folds(
+    days: list[str],
+    *,
+    eval_start: str,
+    step_months: int,
+    allow_partial_tail: bool = True,
+) -> list[dict[str, Any]]:
+    """Partition ``days`` into consecutive ``step_months`` calendar folds; keep trailing partial fold by default."""
+    if not days:
+        return []
+    step = max(1, int(step_months))
+    anchor_ym = (eval_start or days[0])[:7]
+    fold_start = f"{anchor_ym}-01"
+    last_day = days[-1]
+    folds: list[dict[str, Any]] = []
+    idx = 0
+    while fold_start <= last_day:
+        next_start = _add_months_iso(fold_start, step)
+        fold_days = [d for d in days if fold_start <= d < next_start]
+        if fold_days:
+            distinct_months = len({d[:7] for d in fold_days})
+            is_partial = (fold_days[-1] == last_day) and (distinct_months < step) and (next_start > last_day)
+            if is_partial and not allow_partial_tail:
+                break
+            folds.append(
+                {
+                    "fold_index": idx + 1,
+                    "fold_start": fold_start,
+                    "fold_end_excl": next_start,
+                    "first_day": fold_days[0],
+                    "last_day": fold_days[-1],
+                    "days": fold_days,
+                    "months_covered": distinct_months,
+                    "is_partial_tail": is_partial,
+                }
+            )
+            idx += 1
+        fold_start = next_start
+    return folds
 
 
 def _round(v: float | None, digits: int = 4) -> float | None:
@@ -161,20 +217,33 @@ def _rolling_std_np(arr: np.ndarray, w: int) -> np.ndarray:
     return out
 
 
-def _precompute_wfo_features(dataset: dict[str, Any], truncate_before: str | None) -> dict[str, Any]:
-    """Precompute strictly causal per-symbol arrays up to ``truncate_before`` (cached by dataset id)."""
-    ck = (id(dataset), truncate_before)
+def _precompute_wfo_features(
+    dataset: dict[str, Any],
+    truncate_before: str | None,
+    data_start: str | None = None,
+) -> dict[str, Any]:
+    """Precompute strictly causal per-symbol arrays in ``[data_start .. truncate_before]``."""
+    ck = (id(dataset), truncate_before, data_start)
     cached = _WFO_FEAT_CACHE.get(ck)
     if cached is not None:
         return cached
 
-    cal = [str(d) for d in dataset["calendar"] if truncate_before is None or str(d) <= truncate_before]
+    cal = [
+        str(d)
+        for d in dataset["calendar"]
+        if (data_start is None or str(d) >= data_start) and (truncate_before is None or str(d) <= truncate_before)
+    ]
     cal_idx = {d: i for i, d in enumerate(cal)}
     n_cal = len(cal)
 
     sym_feats: dict[str, dict[str, Any]] = {}
     for sym, pack in dataset["symbols"].items():
-        bars = [b for b in pack["bars"] if truncate_before is None or str(b["trade_date"]) <= truncate_before]
+        bars = [
+            b
+            for b in pack["bars"]
+            if (data_start is None or str(b["trade_date"]) >= data_start)
+            and (truncate_before is None or str(b["trade_date"]) <= truncate_before)
+        ]
         bars.sort(key=lambda b: str(b["trade_date"]))
         if len(bars) < 30:
             continue
@@ -199,6 +268,7 @@ def _precompute_wfo_features(dataset: dict[str, Any], truncate_before: str | Non
         ma10 = _rolling_mean_np(ac, 10)
         ma20 = _rolling_mean_np(ac, 20)
         ma60 = _rolling_mean_np(ac, 60)
+        ma90 = _rolling_mean_np(ac, 90)
         vol_ma10 = _rolling_mean_np(vols, 10)
 
         # Quietness / volatility-compression index (strictly causal)
@@ -206,12 +276,12 @@ def _precompute_wfo_features(dataset: dict[str, Any], truncate_before: str | Non
         vs_arr = np.where((std40 > 1e-9) & np.isfinite(std40) & np.isfinite(std10), std10 / np.where(std40 > 1e-9, std40, 1.0), 1.0)
         i_quiet = np.clip((1.0 - vr_arr) * 0.6 + (1.0 - vs_arr) * 0.8, -2.5, 2.5)
 
-        # Cycle-dependent sub-indicators for CANDIDATE_CYCLES = (20, 40, 60)
+        # Cycle-dependent sub-indicators for ALL_SUPPORTED_CYCLES = (10, 20, 40, 60, 90)
         by_cycle: dict[int, dict[str, np.ndarray]] = {}
         cs_amt = np.cumsum(np.insert(amts * 10.0 * adjs, 0, 0.0))
         cs_vol = np.cumsum(np.insert(vols, 0, 0.0))
-        for cw in CANDIDATE_CYCLES:
-            fast_w = max(8, cw // 2)
+        for cw in ALL_SUPPORTED_CYCLES:
+            fast_w = max(5, cw // 2)
             ma_f = _rolling_mean_np(ac, fast_w)
             ma_s = _rolling_mean_np(ac, cw)
             s20_safe = np.where(np.isfinite(std20) & (std20 > 1e-4), std20, 0.025)
@@ -227,7 +297,7 @@ def _precompute_wfo_features(dataset: dict[str, Any], truncate_before: str | Non
                 mom[cw:] = np.where(ok_p, ac[cw:] / np.where(ok_p, base_p, 1.0) - 1.0, 0.0)
             i_mom = np.clip(mom / (s20_safe * math.sqrt(float(cw))), -3.5, 3.5)
 
-            # VWAP deviation over cw//2 window
+            # VWAP deviation over cw//2 window (min 10d for medium-frequency stability)
             vw = max(10, cw // 2)
             vwap = np.full(n, np.nan, dtype=np.float64)
             if n >= vw:
@@ -262,6 +332,7 @@ def _precompute_wfo_features(dataset: dict[str, Any], truncate_before: str | Non
             "ma10": ma10,
             "ma20": ma20,
             "ma60": ma60,
+            "ma90": ma90,
             "std20": std20,
             "i_quiet": i_quiet,
             "by_cycle": by_cycle,
@@ -323,12 +394,29 @@ def _fast_stock_window_score(
     trail_stop: float,
     weights: tuple[float, float, float, float],
     style: str,
+    *,
+    train_start_date: str | None = None,
+    opt_objective: str = "balanced",
 ) -> tuple[float, int]:
-    """Fast strictly-causal single-stock sliding-window backtest score (Calmar + AnnRet + R^2 + HitRate).
+    """Fast strictly-causal single-stock sliding-window backtest score.
 
-    Evaluates ONLY bars in [start_i .. end_i] (strictly <= month-end cutoff!).
+    Evaluates ONLY bars in ``[start_i .. end_i]`` (strictly ``<= cut_day``!).
+    Supports ``opt_objective`` in ``('sharpe', 'return', 'drawdown', 'balanced')``.
     """
-    start_i = max(cycle_w + 5, end_i - train_days + 1)
+    if train_start_date is not None:
+        # Exact calendar-date lookback lower bound (e.g. fold_start - 12/18/24 months)
+        dates = sf["dates"]
+        lo = 0
+        hi = end_i + 1
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if dates[mid] < train_start_date:
+                lo = mid + 1
+            else:
+                hi = mid
+        start_i = max(cycle_w + 5, lo)
+    else:
+        start_i = max(cycle_w + 5, end_i - train_days + 1)
     if end_i - start_i < 45:
         return -9.0, 0
     cyc = sf["by_cycle"][cycle_w]
@@ -396,6 +484,9 @@ def _fast_stock_window_score(
     ann_ret = (eq ** (243.0 / max(20, n))) - 1.0
     calmar = (ann_ret / max(0.03, max_dd)) if ann_ret > 0 else (ann_ret * 2.0)
     hit = (wins / trades) if trades > 0 else 0.0
+    eq_rets = np.diff(eq_curve) / np.maximum(1e-9, eq_curve[:-1])
+    std_r = float(np.std(eq_rets)) if len(eq_rets) > 5 else 0.0
+    sharpe = (float(np.mean(eq_rets)) / std_r * math.sqrt(243.0)) if std_r > 1e-8 else 0.0
     # Equity curve linearity R^2 (mirrors optimization_scoring.py M_r_squared)
     x = np.arange(n, dtype=np.float64)
     y = np.log(np.maximum(1e-6, eq_curve))
@@ -406,13 +497,39 @@ def _fast_stock_window_score(
     else:
         r2 = 0.0
     trade_pen = -0.35 if trades < 2 else (-0.12 if trades < 3 else 0.0)
-    score = (
-        0.35 * math.tanh(calmar / 2.5)
-        + 0.25 * math.tanh(ann_ret / 0.30)
-        + 0.20 * r2
-        + 0.15 * (hit - 0.45)
-        + trade_pen
-    )
+    obj = str(opt_objective or "sharpe").strip().lower()
+    if obj == "sharpe":
+        score = (
+            0.55 * math.tanh(sharpe / 2.0)
+            + 0.20 * math.tanh(calmar / 2.5)
+            + 0.15 * r2
+            + 0.10 * (hit - 0.45)
+            + trade_pen
+        )
+    elif obj == "return":
+        score = (
+            0.55 * math.tanh(ann_ret / 0.35)
+            + 0.20 * math.tanh(sharpe / 2.0)
+            + 0.15 * r2
+            + 0.10 * (hit - 0.45)
+            + trade_pen
+        )
+    elif obj == "drawdown":
+        score = (
+            0.50 * math.tanh(calmar / 2.5)
+            + 0.25 * (1.0 - min(1.0, max_dd / 0.20))
+            + 0.15 * r2
+            + 0.10 * math.tanh(sharpe / 2.0)
+            + trade_pen
+        )
+    else:
+        score = (
+            0.35 * math.tanh(calmar / 2.5)
+            + 0.25 * math.tanh(ann_ret / 0.30)
+            + 0.20 * r2
+            + 0.15 * (hit - 0.45)
+            + trade_pen
+        )
     return float(score), trades
 
 
@@ -501,6 +618,9 @@ def _optimize_month_params(
     default_params: dict[str, Any],
     shrinkage: float,
     style: str,
+    cycle_candidates: tuple[int, ...] = CANDIDATE_CYCLES,
+    train_start_dates: list[str | None] | None = None,
+    opt_objective: str = "balanced",
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Run strictly T-1 sliding-window Dense-Region optimization on ``pool_syms`` up to ``cut_day``."""
     base_weights = (
@@ -512,6 +632,7 @@ def _optimize_month_params(
     if opt_mode == "static":
         return {s: dict(default_params) for s in pool_syms}, {
             "mode": "static",
+            "opt_objective": opt_objective,
             "pool_cycle": default_params["cycle_w"],
             "pool_entry_th": default_params["entry_th"],
             "pool_trail": default_params["trail_stop"],
@@ -519,19 +640,26 @@ def _optimize_month_params(
         }
 
     # Structured compact parameter grid (mirrors multi-cycle + threshold + trail plateau search)
+    cycles = tuple(c for c in cycle_candidates if c in ALL_SUPPORTED_CYCLES) or CANDIDATE_CYCLES
     th_grid = (0.55, 0.85, 1.15) if style != "oscillation" else (0.50, 0.80, 1.10)
     tr_grid = (0.10, 0.14) if style != "oscillation" else (0.07, 0.10)
     grid: list[tuple[int, float, float]] = [
-        (cw, th, tr) for cw in CANDIDATE_CYCLES for th in th_grid for tr in tr_grid
+        (cw, th, tr) for cw in cycles for th in th_grid for tr in tr_grid
     ]
 
     # Step 1: Evaluate dense-region score across pool & candidate train windows to find pool consensus
     best_pool_score = -1e9
     best_pool_cfg = (int(default_params["cycle_w"]), float(default_params["entry_th"]), float(default_params["trail_stop"]))
     best_tw = int(train_windows[0])
+    best_ts_date: str | None = train_start_dates[0] if train_start_dates else None
     per_sym_scores: dict[str, list[tuple[float, int]]] = {}
 
-    for tw in train_windows:
+    win_pairs: list[tuple[int, str | None]] = (
+        [(int(tw), ts) for tw, ts in zip(train_windows, train_start_dates)]
+        if train_start_dates
+        else [(int(tw), None) for tw in train_windows]
+    )
+    for tw, ts_date in win_pairs:
         grid_avg = []
         sym_grid_res: dict[str, list[tuple[float, int]]] = {}
         for g_idx, (cw, th, tr) in enumerate(grid):
@@ -543,7 +671,18 @@ def _optimize_month_params(
                 si = sf["idx"].get(cut_day)
                 if si is None:
                     continue
-                sc, n_tr = _fast_stock_window_score(sf, si, tw, cw, th, tr, base_weights, style)
+                sc, n_tr = _fast_stock_window_score(
+                    sf,
+                    si,
+                    tw,
+                    cw,
+                    th,
+                    tr,
+                    base_weights,
+                    style,
+                    train_start_date=ts_date,
+                    opt_objective=opt_objective,
+                )
                 vals.append(sc)
                 sym_grid_res.setdefault(sym, []).append((sc, n_tr))
             grid_avg.append(sum(vals) / len(vals) if vals else -9.0)
@@ -555,7 +694,7 @@ def _optimize_month_params(
             nbrs = [
                 grid_avg[j]
                 for j, (cw1, th1, tr1) in enumerate(grid)
-                if abs(cw1 - cw0) <= 20 and abs(th1 - th0) <= 0.35 and abs(tr1 - tr0) <= 0.05
+                if abs(cw1 - cw0) <= 30 and abs(th1 - th0) <= 0.35 and abs(tr1 - tr0) <= 0.05
             ]
             dense_avg.append(0.80 * g_sc + 0.20 * (sum(nbrs) / len(nbrs)))
 
@@ -564,6 +703,7 @@ def _optimize_month_params(
             best_pool_score = dense_avg[best_idx]
             best_pool_cfg = grid[best_idx]
             best_tw = tw
+            best_ts_date = ts_date
             per_sym_scores = sym_grid_res
 
     pool_cw, pool_th, pool_tr = best_pool_cfg
@@ -575,10 +715,12 @@ def _optimize_month_params(
     }
     meta = {
         "mode": opt_mode,
+        "opt_objective": opt_objective,
         "pool_cycle": pool_cw,
         "pool_entry_th": pool_th,
         "pool_trail": pool_tr,
         "train_win": best_tw,
+        "train_start": best_ts_date,
     }
     if opt_mode == "pool_level":
         return {s: dict(pool_locked) for s in pool_syms}, meta
@@ -600,7 +742,7 @@ def _optimize_month_params(
             nbrs = [
                 s_scores[j][0]
                 for j, (cw1, th1, tr1) in enumerate(grid)
-                if abs(cw1 - cw0) <= 20 and abs(th1 - th0) <= 0.35 and abs(tr1 - tr0) <= 0.05
+                if abs(cw1 - cw0) <= 30 and abs(th1 - th0) <= 0.35 and abs(tr1 - tr0) <= 0.05
             ]
             d_sc = 0.80 * sc + 0.20 * (sum(nbrs) / len(nbrs))
             if d_sc > best_sv:
@@ -647,29 +789,40 @@ def _simulate_walk_forward(
     truncate_before: str | None = None,
     eval_start: str | None = None,
     eval_end: str | None = None,
+    data_start: str | None = None,
+    lookback_months: int | None = None,
+    reopt_step_months: int | None = None,
+    allow_partial_tail: bool = True,
+    opt_objective: str | None = None,
+    cycle_candidates: tuple[int, ...] | None = None,
 ) -> dict[str, Any]:
-    """Run strictly T-1 causal monthly rolling Walk-Forward portfolio simulation."""
-    feats = _precompute_wfo_features(dataset, truncate_before)
+    """Run strictly T-1 causal Walk-Forward portfolio simulation.
+
+    Supports both legacy monthly (``reopt_step_months=1``) and the standardized
+    quarterly-step multi-lookback WFO protocol (``data_start='2023-01-01'``,
+    ``lookback_months in (12, 18, 24)``, ``reopt_step_months=3``, partial tail accepted,
+    ``opt_objective in ('sharpe', 'return', 'drawdown')`` with ``'sharpe'`` default).
+    """
+    eff_data_start = str(data_start or spec.get("data_start") or "").strip() or None
+    feats = _precompute_wfo_features(dataset, truncate_before, eff_data_start)
     cal = feats["calendar"]
-    start = eval_start or str(dataset.get("deployment", {}).get("start") or cal[min(160, len(cal) // 2)])
-    end = eval_end or str(dataset.get("deployment", {}).get("end") or cal[-1])
-    if truncate_before is not None and truncate_before < end:
-        end = truncate_before
-    days = [d for d in cal if start <= d <= end]
-    if len(days) < 10:
+    if not cal:
         return {
             "net_pnl": 0.0,
             "net_return": 0.0,
             "cagr_pct": 0.0,
+            "sharpe": 0.0,
             "max_drawdown": 0.0,
             "calmar": 0.0,
             "closed_trades": 0,
             "win_rate": 0.0,
             "realized_payoff": 0.0,
             "closed_expectancy": 0.0,
-            "eval_days": len(days),
-            "eval_start": start,
-            "eval_end": end,
+            "eval_days": 0,
+            "eval_start": eval_start or "",
+            "eval_end": eval_end or "",
+            "reopt_folds": 0,
+            "partial_tail_days": 0,
             "top1_symbol": "",
             "top1_profit_share": 0.0,
             "net_pnl_ex_top1": 0.0,
@@ -680,6 +833,48 @@ def _simulate_walk_forward(
             "subwindows": [],
             "signal_days": [],
             "monthly_pools_sig": [],
+            "fold_params_sig": [],
+            "avg_pool_turnover": 0.0,
+            "etf_hibernation_pct": 0.0,
+            "benchmark_511260_net": 0.0,
+            "excess_vs_511260": 0.0,
+            "daily_equity": [],
+            "monthly_audit": [],
+        }
+
+    start = eval_start or str(dataset.get("deployment", {}).get("start") or cal[min(160, len(cal) // 2)])
+    end = eval_end or str(cal[-1])
+    if truncate_before is not None and truncate_before < end:
+        end = truncate_before
+    days = [d for d in cal if start <= d <= end]
+    if len(days) < 10:
+        return {
+            "net_pnl": 0.0,
+            "net_return": 0.0,
+            "cagr_pct": 0.0,
+            "sharpe": 0.0,
+            "max_drawdown": 0.0,
+            "calmar": 0.0,
+            "closed_trades": 0,
+            "win_rate": 0.0,
+            "realized_payoff": 0.0,
+            "closed_expectancy": 0.0,
+            "eval_days": len(days),
+            "eval_start": start,
+            "eval_end": end,
+            "reopt_folds": 0,
+            "partial_tail_days": 0,
+            "top1_symbol": "",
+            "top1_profit_share": 0.0,
+            "net_pnl_ex_top1": 0.0,
+            "blocked_fills": 0,
+            "positive_years": 0,
+            "total_years": 0,
+            "yearly_returns": {},
+            "subwindows": [],
+            "signal_days": [],
+            "monthly_pools_sig": [],
+            "fold_params_sig": [],
             "avg_pool_turnover": 0.0,
             "etf_hibernation_pct": 0.0,
             "benchmark_511260_net": 0.0,
@@ -692,12 +887,38 @@ def _simulate_walk_forward(
     opt_mode = str(spec.get("opt_mode") or "per_stock_shrunk").strip().lower()
     style = str(spec.get("strategy_style") or "momentum").strip().lower()
     pool_size = max(6, min(120, int(spec.get("pool_size", 21))))
-    selector_win = max(60, min(360, int(spec.get("selector_window", 180))))
-    raw_tws = spec.get("train_window_candidates")
-    if isinstance(raw_tws, list) and raw_tws:
-        train_windows = [max(60, min(360, int(x))) for x in raw_tws[:3]]
+    selector_win = max(60, min(500, int(spec.get("selector_window", 180))))
+
+    eff_lookback = lookback_months if lookback_months is not None else spec.get("lookback_months")
+    eff_lookback_int = max(3, min(48, int(eff_lookback))) if eff_lookback is not None else None
+    eff_step = int(
+        reopt_step_months
+        if reopt_step_months is not None
+        else (spec.get("reopt_step_months") or (3 if eff_lookback_int is not None else 1))
+    )
+    eff_step = max(1, min(12, eff_step))
+    eff_partial = bool(spec.get("allow_partial_tail_step", allow_partial_tail))
+
+    raw_obj = opt_objective or spec.get("opt_objective") or ("sharpe" if eff_lookback_int is not None else "balanced")
+    eff_obj = str(raw_obj).strip().lower()
+    if eff_obj not in VALID_OPT_OBJECTIVES:
+        eff_obj = "sharpe"
+
+    raw_cc = cycle_candidates or spec.get("cycle_candidates")
+    if isinstance(raw_cc, (list, tuple)) and raw_cc:
+        eff_cycles = tuple(int(c) for c in raw_cc if int(c) in ALL_SUPPORTED_CYCLES) or MF_DEFAULT_CYCLES
+    elif eff_lookback_int is not None:
+        eff_cycles = MF_DEFAULT_CYCLES
     else:
-        train_windows = [max(60, min(360, int(spec.get("train_window_days", 180))))]
+        eff_cycles = CANDIDATE_CYCLES
+
+    raw_tws = spec.get("train_window_candidates")
+    if eff_lookback_int is not None:
+        train_windows = [max(60, int(round(eff_lookback_int * 20.25)))]
+    elif isinstance(raw_tws, list) and raw_tws:
+        train_windows = [max(60, min(500, int(x))) for x in raw_tws[:3]]
+    else:
+        train_windows = [max(60, min(500, int(spec.get("train_window_days", 180))))]
     shrinkage = float(spec.get("shrinkage", 0.45))
     dropoff_policy = str(spec.get("dropoff_policy") or "keep_until_exit").strip().lower()
     max_positions = max(2, min(12, int(spec.get("max_positions", 7))))
@@ -709,8 +930,9 @@ def _simulate_walk_forward(
     cooldown_days = max(0, min(30, int(spec.get("cooldown_days", 5))))
     idle_etf_511260 = bool(spec.get("idle_etf_511260", False))
 
+    raw_cw = int(spec.get("cycle_window", 20 if eff_lookback_int is not None else 40))
     default_params = {
-        "cycle_w": int(spec.get("cycle_window", 40)) if int(spec.get("cycle_window", 40)) in CANDIDATE_CYCLES else 40,
+        "cycle_w": raw_cw if raw_cw in ALL_SUPPORTED_CYCLES else (20 if eff_lookback_int is not None else 40),
         "entry_th": float(spec.get("entry_threshold", 0.85)),
         "trail_stop": float(spec.get("trail_stop_pct", 0.14 if style != "oscillation" else 0.08)),
         "stop_loss": float(spec.get("stop_loss_pct", 0.07)),
@@ -719,6 +941,50 @@ def _simulate_walk_forward(
         "w_vwap": float(spec.get("w_vwap", 0.10 if style != "oscillation" else -0.55)),
         "w_quiet": float(spec.get("w_quiet", 0.10 if style != "oscillation" else 0.30)),
     }
+
+    folds = _build_wfo_folds(days, eval_start=start, step_months=eff_step, allow_partial_tail=eff_partial)
+    day_to_fold: dict[str, dict[str, Any]] = {}
+    exec_days: list[str] = []
+    for fld in folds:
+        for fd in fld["days"]:
+            day_to_fold[fd] = fld
+            exec_days.append(fd)
+    days = exec_days
+    if len(days) < 5:
+        return {
+            "net_pnl": 0.0,
+            "net_return": 0.0,
+            "cagr_pct": 0.0,
+            "sharpe": 0.0,
+            "max_drawdown": 0.0,
+            "calmar": 0.0,
+            "closed_trades": 0,
+            "win_rate": 0.0,
+            "realized_payoff": 0.0,
+            "closed_expectancy": 0.0,
+            "eval_days": len(days),
+            "eval_start": start,
+            "eval_end": end,
+            "reopt_folds": len(folds),
+            "partial_tail_days": 0,
+            "top1_symbol": "",
+            "top1_profit_share": 0.0,
+            "net_pnl_ex_top1": 0.0,
+            "blocked_fills": 0,
+            "positive_years": 0,
+            "total_years": 0,
+            "yearly_returns": {},
+            "subwindows": [],
+            "signal_days": [],
+            "monthly_pools_sig": [],
+            "fold_params_sig": [],
+            "avg_pool_turnover": 0.0,
+            "etf_hibernation_pct": 0.0,
+            "benchmark_511260_net": 0.0,
+            "excess_vs_511260": 0.0,
+            "daily_equity": [],
+            "monthly_audit": [],
+        }
 
     initial_cash = 200000.0
     cap_slot = initial_cash / max_positions
@@ -735,6 +1001,7 @@ def _simulate_walk_forward(
     pnl_by_symbol: dict[str, float] = {}
     signal_events: list[tuple[str, str]] = []
     monthly_pools_sig: list[tuple[str, tuple[str, ...]]] = []
+    fold_params_sig: list[tuple[str, tuple[tuple[str, int, float, float], ...]]] = []
     monthly_audit: list[dict[str, Any]] = []
     daily_equity: list[tuple[str, float]] = []
     peak_eq = initial_cash
@@ -752,7 +1019,7 @@ def _simulate_walk_forward(
         else None
     )
 
-    cur_month = ""
+    cur_fold_key = ""
     active_pool: list[str] = []
     active_pool_set: set[str] = set()
     param_by_sym: dict[str, dict[str, Any]] = {}
@@ -765,11 +1032,18 @@ def _simulate_walk_forward(
     etf_ret = feats["etf_ret"]
 
     for day_idx, day in enumerate(days):
-        ym = day[:7]
-        if ym != cur_month:
-            # Strictly causal month-end cutoff: last trading day STRICTLY BEFORE this month's first day!
+        fld = day_to_fold[day]
+        fold_key = fld["fold_start"]
+        if fold_key != cur_fold_key:
+            # Strictly causal fold cutoff: last trading day STRICTLY BEFORE this fold's first day!
             prev_cal_idx = feats["cal_idx"][day] - 1
             cut_day = cal[prev_cal_idx] if prev_cal_idx >= 0 else day
+            train_start_dates: list[str | None] | None = None
+            if eff_lookback_int is not None:
+                lb_start = _add_months_iso(fold_key, -eff_lookback_int)
+                if eff_data_start and lb_start < eff_data_start:
+                    lb_start = eff_data_start
+                train_start_dates = [lb_start]
             prev_set = set(active_pool_set)
             active_pool = _select_monthly_pool(
                 feats,
@@ -783,14 +1057,18 @@ def _simulate_walk_forward(
             active_pool_set = set(active_pool)
             if prev_set:
                 turnovers.append(len(active_pool_set - prev_set) / max(1, len(active_pool_set)))
-            monthly_pools_sig.append((ym, tuple(sorted(active_pool))))
+            monthly_pools_sig.append((fold_key, tuple(sorted(active_pool))))
             opt_ck = (
                 id(dataset),
                 truncate_before,
+                eff_data_start,
                 cut_day,
                 tuple(active_pool),
                 opt_mode,
+                eff_obj,
+                eff_cycles,
                 tuple(train_windows),
+                tuple(train_start_dates) if train_start_dates else None,
                 round(shrinkage, 4),
                 style,
                 default_params["w_mom"],
@@ -814,18 +1092,40 @@ def _simulate_walk_forward(
                     default_params=default_params,
                     shrinkage=shrinkage,
                     style=style,
+                    cycle_candidates=eff_cycles,
+                    train_start_dates=train_start_dates,
+                    opt_objective=eff_obj,
                 )
                 if len(_WFO_OPT_CACHE) >= 2400:
                     _WFO_OPT_CACHE.clear()
                 _WFO_OPT_CACHE[opt_ck] = (param_by_sym, opt_meta)
-            # Optional force-exit on dropped stocks at start of new month
+            fold_params_sig.append(
+                (
+                    fold_key,
+                    tuple(
+                        (s, int(param_by_sym[s]["cycle_w"]), float(param_by_sym[s]["entry_th"]), float(param_by_sym[s]["trail_stop"]))
+                        for s in sorted(param_by_sym.keys())
+                    ),
+                )
+            )
+            # Optional force-exit on dropped stocks at start of new fold
             if dropoff_policy == "force_exit" and prev_set:
                 for held_sym in list(holdings.keys()):
                     if held_sym not in active_pool_set and not any(p[0] == held_sym and p[1] == "sell" for p in pending):
                         pending.append((held_sym, "sell", False))
             if len(monthly_audit) < 72:
-                monthly_audit.append({"month": ym, "cut_day": cut_day, "pool_n": len(active_pool), **opt_meta})
-            cur_month = ym
+                monthly_audit.append(
+                    {
+                        "fold": fld["fold_index"],
+                        "period": f"{fld['first_day']}..{fld['last_day']}",
+                        "month": fold_key[:7],
+                        "cut_day": cut_day,
+                        "pool_n": len(active_pool),
+                        "is_partial_tail": fld["is_partial_tail"],
+                        **opt_meta,
+                    }
+                )
+            cur_fold_key = fold_key
 
         # 511260.SH hibernation return on confirmed flat-cash days (strictly T-1)
         is_flat_morning = (not holdings) and (not any(side == "buy" for _, side, _ in pending))
@@ -1004,6 +1304,11 @@ def _simulate_walk_forward(
     years_f = max(0.25, len(days) / 243.0)
     cagr_pct = ((end_eq / initial_cash) ** (1.0 / years_f) - 1.0) * 100.0 if end_eq > 0 else -100.0
     calmar = (cagr_pct / (max_dd * 100.0)) if max_dd > 1e-9 else 0.0
+    eq_vals = np.array([e for _, e in daily_equity], dtype=np.float64)
+    eq_rets = np.diff(eq_vals) / np.maximum(1e-9, eq_vals[:-1]) if len(eq_vals) > 2 else np.zeros(0)
+    eq_std = float(np.std(eq_rets)) if len(eq_rets) > 5 else 0.0
+    sharpe = (float(np.mean(eq_rets)) / eq_std * math.sqrt(243.0)) if eq_std > 1e-8 else 0.0
+    partial_tail_days = sum(len(f["days"]) for f in folds if f["is_partial_tail"])
 
     pnls = [t["pnl"] for t in closed_trades_log]
     wins = [p for p in pnls if p > 0]
@@ -1077,6 +1382,7 @@ def _simulate_walk_forward(
         "net_pnl": _round(net_pnl, 2),
         "net_return": _round(net_pnl / initial_cash, 4),
         "cagr_pct": _round(cagr_pct, 2),
+        "sharpe": _round(sharpe, 2),
         "max_drawdown": _round(max_dd, 4),
         "calmar": _round(calmar, 2),
         "closed_trades": closed_n,
@@ -1086,6 +1392,8 @@ def _simulate_walk_forward(
         "eval_days": len(days),
         "eval_start": days[0],
         "eval_end": days[-1],
+        "reopt_folds": len(folds),
+        "partial_tail_days": partial_tail_days,
         "top1_symbol": top1_sym,
         "top1_profit_share": _round(top1_share, 4),
         "net_pnl_ex_top1": _round(net_ex_top1, 2),
@@ -1098,6 +1406,7 @@ def _simulate_walk_forward(
         "subwindows": subwindows,
         "signal_days": signal_events,
         "monthly_pools_sig": monthly_pools_sig,
+        "fold_params_sig": fold_params_sig,
         "avg_pool_turnover": _round(sum(turnovers) / len(turnovers), 4) if turnovers else 0.0,
         "etf_hibernation_pct": _round((etf_days / max(1, len(days))) * 100.0, 1),
         "benchmark_511260_net": _round(bh_net, 2),
@@ -1108,15 +1417,41 @@ def _simulate_walk_forward(
 
 
 def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]) -> dict[str, Any]:
-    """Run strictly T-1 causal 72-month Walk-Forward evaluation against WFO-0 static control & 511260 benchmark."""
+    """Run strictly T-1 causal Walk-Forward evaluation (supports 12/18/24M 3-month-step & legacy 72M monthly)."""
     vcfg = contract.get("verifier_config") or {}
     gates_cfg = contract.get("gates") or {}
     dataset, source_label = load_wfo_dataset(vcfg.get("dataset_path"))
     is_synth = dataset.get("_source") == "synthetic_fixture"
 
     cal = dataset["calendar"]
+    data_start = str(vcfg.get("data_start") or "").strip() or None
+    if is_synth and data_start and data_start > cal[len(cal) // 2]:
+        data_start = None
     eval_start = str(vcfg.get("eval_start") or dataset.get("deployment", {}).get("start") or cal[len(cal) // 3])
-    eval_end = min(str(vcfg.get("eval_end") or "2026-08-31"), "2026-08-31") if not is_synth else cal[-1]
+    if is_synth and eval_start > cal[-20]:
+        eval_start = str(dataset.get("deployment", {}).get("start") or cal[len(cal) // 3])
+    allow_latest = bool(vcfg.get("allow_latest_data", False))
+    if is_synth or allow_latest:
+        eval_end = str(vcfg.get("eval_end") or cal[-1])
+    else:
+        eval_end = min(str(vcfg.get("eval_end") or "2026-08-31"), "2026-08-31")
+
+    raw_lb_wins = vcfg.get("lookback_windows_months")
+    lb_windows: list[int] = (
+        [max(3, min(48, int(w))) for w in raw_lb_wins]
+        if isinstance(raw_lb_wins, (list, tuple)) and raw_lb_wins and not is_synth
+        else []
+    )
+    reopt_step = vcfg.get("reopt_step_months")
+    reopt_step_int = int(reopt_step) if reopt_step is not None else (3 if lb_windows else None)
+    allow_partial = bool(vcfg.get("allow_partial_tail_step", True))
+    default_obj = str(vcfg.get("opt_objective") or ("sharpe" if lb_windows else "balanced")).strip().lower()
+    raw_cycles = vcfg.get("cycle_candidates")
+    default_cycles = (
+        tuple(int(c) for c in raw_cycles if int(c) in ALL_SUPPORTED_CYCLES)
+        if isinstance(raw_cycles, (list, tuple)) and raw_cycles
+        else (MF_DEFAULT_CYCLES if lb_windows else CANDIDATE_CYCLES)
+    )
 
     base_spec = dict(
         vcfg.get("baseline_spec")
@@ -1125,33 +1460,83 @@ def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]
             "opt_mode": "static",
             "strategy_style": "momentum",
             "pool_size": 21,
-            "cycle_window": 40,
+            "cycle_window": 20 if lb_windows else 40,
             "entry_threshold": 0.85,
             "trail_stop_pct": 0.14,
             "stop_loss_pct": 0.07,
             "breadth_entry_min": 0.45,
             "breadth_exit_min": 0.30,
-            "dd_throttle_pct": 0.10,
+            "dd_throttle_pct": None if lb_windows else 0.10,
             "max_positions": 7,
             "idle_etf_511260": False,
         }
     )
     cand_spec = {**base_spec, **(candidate_spec or {})}
+    eff_obj = str(cand_spec.get("opt_objective") or default_obj).strip().lower()
+    if eff_obj not in VALID_OPT_OBJECTIVES:
+        eff_obj = "sharpe"
+    primary_lb = (
+        int(cand_spec.get("lookback_months") or vcfg.get("primary_lookback_months") or max(lb_windows))
+        if lb_windows
+        else (int(cand_spec["lookback_months"]) if cand_spec.get("lookback_months") is not None else None)
+    )
+    sim_kw: dict[str, Any] = {
+        "eval_start": eval_start,
+        "eval_end": eval_end,
+        "data_start": data_start,
+        "lookback_months": primary_lb,
+        "reopt_step_months": reopt_step_int,
+        "allow_partial_tail": allow_partial,
+        "opt_objective": eff_obj,
+        "cycle_candidates": default_cycles,
+    }
 
     # Control baseline (WFO-0 static) at 1.5x cost
-    base_15 = _simulate_walk_forward(dataset, base_spec, cost_multiplier=1.5, eval_start=eval_start, eval_end=eval_end)
-    cand_10 = _simulate_walk_forward(dataset, cand_spec, cost_multiplier=1.0, eval_start=eval_start, eval_end=eval_end)
-    cand_15 = _simulate_walk_forward(dataset, cand_spec, cost_multiplier=1.5, eval_start=eval_start, eval_end=eval_end)
+    base_15 = _simulate_walk_forward(dataset, base_spec, cost_multiplier=1.5, **sim_kw)
+    cand_10 = _simulate_walk_forward(dataset, cand_spec, cost_multiplier=1.0, **sim_kw)
+    cand_15 = _simulate_walk_forward(dataset, cand_spec, cost_multiplier=1.5, **sim_kw)
 
-    # Witness 1: Strictly causal T-1 Walk-Forward midpoint truncation (both monthly pools & daily signals must match!)
+    # Multi-window 12 / 18 / 24 month aligned evaluation when configured
+    window_comparison: list[dict[str, Any]] = []
+    if lb_windows:
+        for lb_m in lb_windows:
+            if lb_m == primary_lb:
+                w15, w10 = cand_15, cand_10
+            else:
+                w_kw = {**sim_kw, "lookback_months": lb_m}
+                w15 = _simulate_walk_forward(dataset, cand_spec, cost_multiplier=1.5, **w_kw)
+                w10 = _simulate_walk_forward(dataset, cand_spec, cost_multiplier=1.0, **w_kw)
+            window_comparison.append(
+                {
+                    "lookback_months": lb_m,
+                    "net_pnl_1_5x": w15["net_pnl"],
+                    "net_pnl_1x": w10["net_pnl"],
+                    "cagr_pct": w15["cagr_pct"],
+                    "sharpe": w15["sharpe"],
+                    "max_drawdown": w15["max_drawdown"],
+                    "calmar": w15["calmar"],
+                    "closed_trades": w15["closed_trades"],
+                    "reopt_folds": w15["reopt_folds"],
+                    "partial_tail_days": w15["partial_tail_days"],
+                    "excess_vs_511260": w15["excess_vs_511260"],
+                    "passed_positive": (w15["net_pnl"] or 0.0) > 0.0,
+                }
+            )
+
+    # Witness 1: Strictly causal T-1 Walk-Forward midpoint truncation (fold pools + per-stock params + daily signals!)
     eval_days = [d for d in cal if eval_start <= d <= eval_end]
     mid_day = eval_days[len(eval_days) // 2] if len(eval_days) >= 10 else eval_days[-1]
-    trunc = _simulate_walk_forward(dataset, cand_spec, cost_multiplier=1.0, truncate_before=mid_day, eval_start=eval_start, eval_end=eval_end)
+    trunc = _simulate_walk_forward(dataset, cand_spec, cost_multiplier=1.0, truncate_before=mid_day, **sim_kw)
     full_sig_prefix = [s for s in cand_10["signal_days"] if s[0] <= mid_day]
-    mid_ym = mid_day[:7]
-    full_pool_prefix = [p for p in cand_10["monthly_pools_sig"] if p[0] <= mid_ym]
-    trunc_pool_prefix = [p for p in trunc["monthly_pools_sig"] if p[0] <= mid_ym]
-    causality_ok = (full_sig_prefix == trunc["signal_days"]) and (full_pool_prefix == trunc_pool_prefix)
+    full_pool_prefix = [p for p in cand_10["monthly_pools_sig"] if p[0] <= mid_day]
+    trunc_pool_prefix = [p for p in trunc["monthly_pools_sig"] if p[0] <= mid_day]
+    full_param_prefix = [p for p in cand_10["fold_params_sig"] if p[0] <= mid_day]
+    trunc_param_prefix = [p for p in trunc["fold_params_sig"] if p[0] <= mid_day]
+    causality_ok = (
+        (full_sig_prefix == trunc["signal_days"])
+        and (full_pool_prefix == trunc_pool_prefix)
+        and (full_param_prefix == trunc_param_prefix)
+    )
 
     # Witness 2: Parameter sensitivity guard (perturb breadth_entry_min which affects all opt_modes)
     cur_br = float(cand_spec.get("breadth_entry_min", 0.45))
@@ -1160,14 +1545,14 @@ def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]
         dataset,
         {**cand_spec, "breadth_entry_min": pert_br},
         cost_multiplier=1.5,
-        eval_start=eval_start,
-        eval_end=eval_end,
+        **sim_kw,
     )
     sensitivity_ok = (len(cand_15["signal_days"]) == 0) or (pert["signal_days"] != cand_15["signal_days"])
 
-    min_trades = int(gates_cfg.get("min_closed_trades", 5 if is_synth else 45))
+    min_trades = int(gates_cfg.get("min_closed_trades", 5 if is_synth else (20 if lb_windows else 45)))
     max_dd = float(gates_cfg.get("max_drawdown", 0.35 if is_synth else 0.18))
-    min_pos_years = int(gates_cfg.get("min_positive_years", 1 if is_synth else 4))
+    default_min_pos_y = 1 if (is_synth or (cand_15["total_years"] <= 2)) else 4
+    min_pos_years = min(int(gates_cfg.get("min_positive_years", default_min_pos_y)), max(1, cand_15["total_years"]))
     max_top1 = float(gates_cfg.get("max_top1_profit_share", 0.90 if is_synth else 0.45))
 
     delta_vs_static = _round((cand_15["net_pnl"] or 0.0) - (base_15["net_pnl"] or 0.0), 2)
@@ -1175,16 +1560,29 @@ def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]
     beat_static = True if is_self_control else ((delta_vs_static or 0.0) > 0.0)
     uses_etf = bool(cand_spec.get("idle_etf_511260"))
     beats_bond = (cand_15["excess_vs_511260"] or 0.0) > 0.0
+    pos_lb_wins = sum(1 for w in window_comparison if w["passed_positive"])
+    min_pos_wins = int(gates_cfg.get("min_positive_windows", 2)) if lb_windows else 0
 
+    window_label = f"{primary_lb}月回看/步长{reopt_step_int or 1}月" if lb_windows else "72月样本外"
     gates = [
-        {"name": "T-1 滚动因果截断校验", "passed": causality_ok, "actual": f"截断日 {mid_day} 月池+信号完全一致" if causality_ok else "检测到未来函数泄漏", "threshold": "100%一致"},
-        {"name": "72月样本外 1.5x 净利", "passed": (cand_15["net_pnl"] or 0.0) > 0.0, "actual": f"{cand_15['net_pnl']:+.0f} (CAGR {cand_15['cagr_pct']}%)", "threshold": "> 0"},
+        {"name": "T-1 滚动因果截断校验", "passed": causality_ok, "actual": f"截断日 {mid_day} 池+逐股参数+信号完全一致" if causality_ok else "检测到未来函数泄漏", "threshold": "100%一致"},
+        {"name": f"{window_label} 1.5x 净利", "passed": (cand_15["net_pnl"] or 0.0) > 0.0, "actual": f"{cand_15['net_pnl']:+.0f} (CAGR {cand_15['cagr_pct']}% · Sharpe {cand_15['sharpe']})", "threshold": "> 0"},
         {"name": "已平仓样本数", "passed": cand_15["closed_trades"] >= min_trades, "actual": cand_15["closed_trades"], "threshold": f">= {min_trades}"},
         {"name": "最大回撤上限", "passed": (cand_15["max_drawdown"] or 0.0) <= max_dd, "actual": f"{(cand_15['max_drawdown'] or 0)*100:.1f}%", "threshold": f"<= {max_dd*100:.0f}%"},
         {"name": "年度正收益覆盖", "passed": cand_15["positive_years"] >= min_pos_years, "actual": f"{cand_15['positive_years']}/{cand_15['total_years']} 年", "threshold": f">= {min_pos_years} 年"},
         {"name": "单股集中度护栏", "passed": (cand_15["top1_profit_share"] or 0.0) <= max_top1 and (cand_15["net_pnl_ex_top1"] or 0.0) > 0.0, "actual": f"Top1 {(cand_15['top1_profit_share'] or 0)*100:.1f}% / 剔Top1 {cand_15['net_pnl_ex_top1']:+.0f}", "threshold": f"<={max_top1*100:.0f}% 且剔Top1>0"},
         {"name": "跑赢静态对照 (WFO-0)", "passed": beat_static, "actual": f"Δ静态 {delta_vs_static:+.0f} (静态基线 {base_15['net_pnl']:+.0f})", "threshold": "> 0"},
     ]
+    if lb_windows:
+        win_brief = " / ".join(f"{w['lookback_months']}M:{w['net_pnl_1_5x']:+.0f}" for w in window_comparison)
+        gates.append(
+            {
+                "name": "三窗滚动稳定性 (12/18/24月)",
+                "passed": pos_lb_wins >= min_pos_wins,
+                "actual": f"{pos_lb_wins}/{len(window_comparison)} 窗正收益 ({win_brief})",
+                "threshold": f">= {min_pos_wins}/{len(window_comparison)} 窗 > 0",
+            }
+        )
     if uses_etf and not is_synth:
         gates.append(
             {
@@ -1209,7 +1607,9 @@ def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]
     score = _round(
         (float(cand_15["net_pnl"] or 0.0) / 2500.0)
         + (float(cand_15["calmar"] or 0.0) * 35.0)
+        + (float(cand_15["sharpe"] or 0.0) * 12.0 if lb_windows else 0.0)
         + (cand_15["positive_years"] * 5.0)
+        + (pos_lb_wins * 4.0 if lb_windows else 0.0)
         - (float(cand_15["max_drawdown"] or 0.0) * 90.0)
         + (15.0 if all_passed else 0.0)
         - (100.0 if not witness_ok else 0.0),
@@ -1220,27 +1620,38 @@ def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]
         for cw, bw in zip(cand_15["subwindows"], base_15["subwindows"])
     ]
     etf_note = f" ｜ 511260休眠 {cand_15['etf_hibernation_pct']}%（超额国债 {cand_15['excess_vs_511260']:+.0f}）" if uses_etf else ""
+    win_parts = [f"{w['lookback_months']}M:{w['net_pnl_1_5x']:+.0f}" for w in window_comparison]
+    win_note = f" ｜ 三窗 {'/'.join(win_parts)}" if win_parts else ""
     summary = (
-        f"[{verdict} · {cand_spec['pool_mode']}/{cand_spec['opt_mode']}] "
-        f"72月样本外 1.5x {cand_15['net_pnl']:+.0f}（CAGR {cand_15['cagr_pct']}% · DD {(cand_15['max_drawdown'] or 0)*100:.1f}% · "
-        f"Calmar {cand_15['calmar']} · {cand_15['closed_trades']}笔 · 胜率 {(cand_15['win_rate'] or 0)*100:.1f}% · "
-        f"正年 {cand_15['positive_years']}/{cand_15['total_years']} · 20-24 {cand_15['bear_20_24_net']:+.0f} / 24-26 {cand_15['bull_24_26_net']:+.0f}）"
-        f" ｜ Δ静态WFO-0 {delta_vs_static:+.0f}{etf_note}"
+        f"[{verdict} · {cand_spec['pool_mode']}/{cand_spec['opt_mode']} · {eff_obj}] "
+        f"{window_label} 1.5x {cand_15['net_pnl']:+.0f}（CAGR {cand_15['cagr_pct']}% · Sharpe {cand_15['sharpe']} · DD {(cand_15['max_drawdown'] or 0)*100:.1f}% · "
+        f"Calmar {cand_15['calmar']} · {cand_15['closed_trades']}笔 · {cand_15['reopt_folds']}期滚动 · 胜率 {(cand_15['win_rate'] or 0)*100:.1f}% · "
+        f"正年 {cand_15['positive_years']}/{cand_15['total_years']}）"
+        f" ｜ Δ静态WFO-0 {delta_vs_static:+.0f}{win_note}{etf_note}"
     )
 
-    skip_k = {"signal_days", "monthly_pools_sig", "daily_equity", "subwindows", "monthly_audit"}
+    skip_k = {"signal_days", "monthly_pools_sig", "fold_params_sig", "daily_equity", "subwindows", "monthly_audit"}
     cand_metrics = {k: v for k, v in cand_15.items() if k not in skip_k}
     cand_metrics["stress_1_5x_net_pnl"] = cand_15["net_pnl"]
     cand_metrics["net_pnl_1x"] = cand_10["net_pnl"]
+    if window_comparison:
+        cand_metrics["positive_lookback_windows"] = pos_lb_wins
+        for w in window_comparison:
+            cand_metrics[f"wfo_{w['lookback_months']}m_net"] = w["net_pnl_1_5x"]
     base_metrics = {k: v for k, v in base_15.items() if k not in skip_k}
     base_metrics["stress_1_5x_net_pnl"] = base_15["net_pnl"]
 
     return {
         "schema": SCHEMA,
         "verifier_id": "walk_forward_v1",
-        "yardstick_version": "wfo_72m_v1",
+        "yardstick_version": "wfo_3win_qstep_v2" if lb_windows else "wfo_72m_v1",
         "data_source": source_label,
-        "eval_window": f"{cand_15['eval_start']}..{cand_15['eval_end']} ({cand_15['eval_days']} 交易日 · {len(cand_15['monthly_pools_sig'])} 月滚动)",
+        "eval_window": (
+            f"{cand_15['eval_start']}..{cand_15['eval_end']} ({cand_15['eval_days']} 交易日 · "
+            f"{cand_15['reopt_folds']} 期滚动/步长{reopt_step_int or 1}月"
+            + (f" · 尾期{cand_15['partial_tail_days']}日" if cand_15["partial_tail_days"] else "")
+            + ")"
+        ),
         "passed": all_passed,
         "verdict": verdict,
         "score": score,
@@ -1249,10 +1660,11 @@ def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]
         "baseline_metrics": base_metrics,
         "increment": {"net_pnl": delta_vs_static, "stress_1_5x_net_pnl": delta_vs_static},
         "subwindows": paired_subs,
+        "window_comparison": window_comparison,
         "monthly_audit": cand_15["monthly_audit"],
         "checks": [
-            {"name": "T-1 滚动因果截断校验", "passed": causality_ok, "detail": f"截断日 {mid_day} 前 {len(full_pool_prefix)} 个月池与 {len(full_sig_prefix)} 条信号 100% 一致" if causality_ok else "发现前视泄漏"},
-            {"name": "参数敏感性防错", "passed": sensitivity_ok, "detail": f"非静态硬编码（阻断涨跌停/停牌 {cand_15['blocked_fills']} 次 · 月均换手 {(cand_15['avg_pool_turnover'] or 0)*100:.1f}%）"},
+            {"name": "T-1 滚动因果截断校验", "passed": causality_ok, "detail": f"截断日 {mid_day} 前 {len(full_pool_prefix)} 期池+逐股参数锁与 {len(full_sig_prefix)} 条信号 100% 一致" if causality_ok else "发现前视泄漏"},
+            {"name": "参数敏感性防错", "passed": sensitivity_ok, "detail": f"非静态硬编码（阻断涨跌停/停牌 {cand_15['blocked_fills']} 次 · 期均换手 {(cand_15['avg_pool_turnover'] or 0)*100:.1f}%）"},
             {"name": "1.5x 成本压力与 511260 对照", "passed": (cand_15["net_pnl"] or 0.0) > 0.0, "detail": f"1.5x 净利 {cand_15['net_pnl']:+.0f} · 纯511260基准 {cand_15['benchmark_511260_net']:+.0f}"},
         ],
         "gates": gates,

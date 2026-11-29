@@ -27,6 +27,7 @@ from .quant_tasks import QuantTaskService
 from .redaction import redact
 from .store import CollaborationStore, _id, _now
 from .studio_templates import (
+    DEFAULT_INDICATOR_PERIODS,
     DEFAULT_STRATEGY_TEMPLATE_ID,
     INVERSE_FACTORY_DB,
     INVERSE_PLATFORM_ROOT,
@@ -646,9 +647,12 @@ class StudioService:
             "## 不可违背硬约束（红线）\n" + ("\n".join(f"- {x}" for x in quest.get("hard_constraints") or []) or "- 无"),
         ]
         if quest.get("domain") == "strategy" and quest.get("verifier_id") == "walk_forward_v1":
+            ind_lines = "\n".join(f"- {k}: {v}" for k, v in DEFAULT_INDICATOR_PERIODS.items())
             sections.append(
-                "## 平台固定策略研发协议（月度滚动前向寻优 · 严禁退回静态统一参数）\n"
+                "## 平台固定策略研发协议（Walk-Forward 三窗滚动 · 防泄露 · 中频 10/20/60/90 默认周期）\n"
                 + "\n".join(f"- {rule}" for rule in STRATEGY_MONTHLY_WFO_PROTOCOL)
+                + "\n\n### 理论论证默认指标周期表（严禁在理论论证阶段随意魔改周期）\n"
+                + ind_lines
             )
         sections.extend(
             [

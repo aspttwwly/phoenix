@@ -1393,6 +1393,7 @@ const metricRows = computed(() => {
     net_pnl_1x: '1x 成本净利',
     net_return: '净收益率',
     cagr_pct: '年化收益 (%)',
+    sharpe: '夏普比率',
     calmar: 'Calmar 收益回撤比',
     win_rate: '胜率',
     realized_payoff: '实现盈亏比',
@@ -1401,6 +1402,12 @@ const metricRows = computed(() => {
     closed_trades: '完整平仓数',
     stress_1_5x_net_pnl: '1.5x 成本净利',
     eval_days: '评估交易日数',
+    reopt_folds: '滚动重训期数',
+    partial_tail_days: '近端尾期交易日',
+    positive_lookback_windows: '三窗正收益数',
+    wfo_12m_net: '12月回看净利',
+    wfo_18m_net: '18月回看净利',
+    wfo_24m_net: '24月回看净利',
     positive_years: '盈利年份数',
     total_years: '评估总年份',
     bear_20_24_net: '20-24 熊震期净利',
@@ -1423,7 +1430,7 @@ const metricRows = computed(() => {
   }
   return Object.entries(m)
     .filter(([k, v]) => typeof v === 'number' || typeof v === 'boolean')
-    .slice(0, 18)
+    .slice(0, 24)
     .map(([k, v]) => {
       const d = inc[k]
       const deltaText = typeof d === 'number' ? (d > 0 ? `+${d}` : String(d)) : '—'
