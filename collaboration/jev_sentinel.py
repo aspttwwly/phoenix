@@ -58,6 +58,7 @@ PLATFORM_DEFAULTS_BY_VERIFIER: dict[str, list[str]] = {
         "Strictly T-1 causal monthly rolling Walk-Forward Optimization across 72 consecutive OOS months (2020-09..2026-08) on a 120-stock universe (0 overlap with sealed Pool 3).",
         "opt_mode controls degrees of freedom: pool_level (WFO-2), per_stock_shrunk with Empirical Bayes shrinkage toward pool consensus (WFO-3, recommended), per_stock_free (WFO-4), or static (WFO-0/1 control only).",
         "Composite index blends normalized momentum (w_mom), MA trend (w_ma), VWAP deviation (w_vwap) and quietness (w_quiet). Optional idle_etf_511260 parks confirmed flat-cash days in real 511260.SH with 1.5x ETF cost and checks excess alpha vs passive 511260.SH.",
+        "Post-stop single-stock cooldown is controlled by cooldown_days (trading days, default 5); A-share board lot rules (STAR min 200 step 1, Main/ChiNext lot 100), limit-up/down open blocks, suspended last-close valuation and 1.5x stress cost are built into the verifier.",
     ],
 }
 PLATFORM_DEFAULTS = PLATFORM_DEFAULTS_BY_VERIFIER["osc_e2a2b1c_lab"]
@@ -227,17 +228,20 @@ def deterministic_checks(quest: dict[str, Any], item: dict[str, Any]) -> dict[st
     if quest.get("domain") == "strategy" and is_osc and spec.get("two_stage_tp") is False:
         breaches.append("two_stage_tp=false 违反两段止盈硬约束")
     if vid == "walk_forward_v1":
-        pool_mode = str(spec.get("pool_mode") or "monthly_balanced").strip().lower()
-        opt_mode = str(spec.get("opt_mode") or "per_stock_shrunk").strip().lower()
-        if pool_mode == "static_all" and opt_mode == "static":
-            prose = " ".join(
-                str(item.get(k) or "") for k in ("name", "title", "hypothesis", "mechanism")
-            ).lower()
-            if not any(marker in prose for marker in _WFO_CONTROL_MARKERS):
-                breaches.append(
-                    "违反平台月度滚动前向寻优协议：非对照候选禁止使用 pool_mode=static_all + opt_mode=static "
-                    "固定统一参数跨年测试，请改用月度动态换池与月末滚动寻优（推荐 opt_mode=per_stock_shrunk）"
-                )
+        if not spec:
+            breaches.append("spec 为空对象 {}：缺少可执行的月度滚动参数，禁止静默回退至静态默认基线")
+        else:
+            pool_mode = str(spec.get("pool_mode") or "monthly_balanced").strip().lower()
+            opt_mode = str(spec.get("opt_mode") or "per_stock_shrunk").strip().lower()
+            if pool_mode == "static_all" and opt_mode == "static":
+                prose = " ".join(
+                    str(item.get(k) or "") for k in ("name", "title", "hypothesis", "mechanism")
+                ).lower()
+                if not any(marker in prose for marker in _WFO_CONTROL_MARKERS):
+                    breaches.append(
+                        "违反平台月度滚动前向寻优协议：非对照候选禁止使用 pool_mode=static_all + opt_mode=static "
+                        "固定统一参数跨年测试，请改用月度动态换池与月末滚动寻优（推荐 opt_mode=per_stock_shrunk）"
+                    )
     return {"unknown_fields": unknown, "hard_constraint_breaches": breaches}
 
 

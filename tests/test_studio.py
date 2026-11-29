@@ -877,6 +877,32 @@ class StudioServiceTests(unittest.TestCase):
         self.assertIn("次月", prompt)
         self.assertIn("次月底", prompt)
         self.assertIn("per_stock_shrunk", prompt)
+        self.assertIn("cooldown_days", q["spec_schema_hint"])
+
+        # Empty spec {} on walk_forward_v1 must FAIL_CLOSED instead of silently running static WFO-0
+        service.freeze_quest(q["quest_id"])
+        imp = service.import_proposals(
+            q["quest_id"],
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "缺失spec测试",
+                            "cross_domain_lens": "测试",
+                            "hypothesis": "测试空spec拦截",
+                            "mechanism": "空spec不应静默回退WFO-0",
+                            "failure_conditions": "拦截",
+                            "spec": {},
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=True,
+        )
+        cand = imp["candidates"][0]
+        self.assertEqual(cand["verdict"], "FAIL_CLOSED")
+        self.assertIn("空 spec", cand["evaluation"]["summary"])
 
     def test_lineage_graph_builds_multilayer_dag_and_http_endpoint(self):
         import os

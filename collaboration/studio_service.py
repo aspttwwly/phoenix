@@ -901,7 +901,14 @@ class StudioService:
         mechanism = str(item.get("mechanism") or hypothesis or "").strip()[:3000]
         failure_conditions = str(item.get("failure_conditions") or "").strip()[:1000]
         cross_domain_lens = str(item.get("cross_domain_lens") or "").strip()[:300]
-        spec = item.get("spec") if isinstance(item.get("spec"), dict) else {}
+        raw_spec = item.get("spec")
+        if isinstance(raw_spec, str) and raw_spec.strip().startswith("{"):
+            try:
+                parsed_spec = json.loads(raw_spec)
+                raw_spec = parsed_spec if isinstance(parsed_spec, dict) else {}
+            except ValueError:
+                raw_spec = {}
+        spec = raw_spec if isinstance(raw_spec, dict) else {}
         spec_hash = _digest(spec)
 
         with self.store._connection() as conn:
@@ -937,29 +944,48 @@ class StudioService:
         )
 
         if auto_verify:
-            try:
-                evaluation = self._verify_spec(quest, spec)
-                verdict = str(evaluation.get("verdict") or "RE_ESTIMATE")
-                score = float(evaluation.get("score") or 0.0)
-                status = "verified" if verdict == "GO" else ("shortlisted" if verdict == "RE_ESTIMATE" else "rejected")
-            except Exception as exc:
+            if quest.get("verifier_id") == "walk_forward_v1" and not spec:
                 evaluation = {
                     "schema": "phoenix-studio-verifier/v1",
                     "verifier_id": quest["verifier_id"],
                     "passed": False,
                     "verdict": "FAIL_CLOSED",
                     "score": -100.0,
-                    "summary": f"验证器执行失败：{exc}",
+                    "summary": "拦截空 spec={}：模型输出缺少可执行月度滚动参数，拒绝静默回退至静态对照基线 WFO-0。",
                     "metrics": {},
                     "baseline_metrics": {},
                     "increment": {},
-                    "gates": [],
-                    "checks": [{"name": "验证器运行", "passed": False, "detail": str(exc)}],
-                    "failure_reasons": [str(exc)],
+                    "gates": [{"name": "可执行 spec 非空校验", "passed": False, "actual": "spec={}", "threshold": "非空参数字典"}],
+                    "checks": [{"name": "可执行 spec 非空校验", "passed": False, "detail": "模型返回的 spec 为空对象 {}，已拦截以防静默运行静态基线 WFO-0"}],
+                    "failure_reasons": ["模型返回的 spec 为空对象 {}，缺少可执行月度滚动参数"],
                 }
                 verdict = "FAIL_CLOSED"
                 score = -100.0
                 status = "failed_validation"
+            else:
+                try:
+                    evaluation = self._verify_spec(quest, spec)
+                    verdict = str(evaluation.get("verdict") or "RE_ESTIMATE")
+                    score = float(evaluation.get("score") or 0.0)
+                    status = "verified" if verdict == "GO" else ("shortlisted" if verdict == "RE_ESTIMATE" else "rejected")
+                except Exception as exc:
+                    evaluation = {
+                        "schema": "phoenix-studio-verifier/v1",
+                        "verifier_id": quest["verifier_id"],
+                        "passed": False,
+                        "verdict": "FAIL_CLOSED",
+                        "score": -100.0,
+                        "summary": f"验证器执行失败：{exc}",
+                        "metrics": {},
+                        "baseline_metrics": {},
+                        "increment": {},
+                        "gates": [],
+                        "checks": [{"name": "验证器运行", "passed": False, "detail": str(exc)}],
+                        "failure_reasons": [str(exc)],
+                    }
+                    verdict = "FAIL_CLOSED"
+                    score = -100.0
+                    status = "failed_validation"
 
         from .model_governance import resolve_model_snapshot
 

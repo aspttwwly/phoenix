@@ -1,0 +1,608 @@
+{
+  "schema": "phoenix-optimizer-handoff/v1",
+  "handoff_id": "wfo_monthly_adaptive_handoff_20261129",
+  "created_at": "2026-11-29T08:15:00+08:00",
+  "source_quest": {
+    "quest_id": "qst_94fa0cee396c4cea93bcfecc2a9f1259",
+    "title": "4 号实战：月度滚动前向寻优 Walk-Forward（WFO-0..WFO-4 同台盲测）",
+    "verifier_id": "walk_forward_v1",
+    "reference_code": "collaboration/walk_forward_verifier.py",
+    "protocol_constant": "collaboration/studio_templates.py#STRATEGY_MONTHLY_WFO_PROTOCOL"
+  },
+  "datasets": {
+    "dev_universe": {
+      "role": "development_and_wfo_optimization_only",
+      "path": ".quant_v1/collaboration_data/osc_datasets/osc-wfo-universe120-2020-202608.json",
+      "sha256": "2085F6C742E85834AE9EAF4233FEDA02089412851214E3964C51545CC40D9FE3",
+      "symbol_count": 120,
+      "board_breakdown": {
+        "main": 60,
+        "chinext": 40,
+        "star": 20
+      },
+      "calendar_range": "2020-01-02..2026-08-31",
+      "oos_eval_window": "2020-09-01..2026-08-31",
+      "oos_months": 72,
+      "oos_trading_days": 1454,
+      "embedded_etf_benchmark": "511260.SH",
+      "overlap_with_sealed_pool3": 0
+    },
+    "sealed_pool_3": {
+      "role": "ONE_SHOT_FINAL_AUDIT_ONLY_FORBIDDEN_DURING_OPTIMIZATION",
+      "path": ".quant_v1/collaboration_data/osc_datasets/osc-b2-sealed60-2020-202608.json",
+      "sha256": "07172BEB6545CFD6E81B24F45E455778FE9D6A25BD2F4FF925835BA8238A5A02",
+      "symbol_count": 60,
+      "must_not_touch_until_frozen": true
+    },
+    "post_cutoff_holdout": {
+      "range": "2026-09-01+",
+      "must_not_touch_until_frozen": true
+    },
+    "read_only_external_sources": [
+      {
+        "path": "D:/AI_APP/Inverse_Designed_Platform/data/factory.sqlite3",
+        "sha256": "4D127B60923805D012074A197A26E1B71EF330494A20AE21CF5D7191F8390E78",
+        "policy": "strictly_read_only"
+      },
+      {
+        "path": "D:/quant_stock",
+        "policy": "strictly_read_only"
+      }
+    ]
+  },
+  "permanent_wfo_protocol": {
+    "cycle_rule": "At every calendar month-end M close, using ONLY bars <= M month-end: (1) re-select monthly board-balanced stock pool, (2) run sliding-window Dense-Region multi-objective optimization for pool consensus & per-stock shrunk parameters, (3) LOCK parameters to compute all month M+1 daily signals (T close -> T+1 open execution), (4) repeat at M+1 month-end.",
+    "static_multiyear_prohibited": true,
+    "static_control_allowed_only_for_ablation": "WFO-0",
+    "execution_friction": {
+      "initial_cash": 200000.0,
+      "commission_rate_1x": 0.00025,
+      "min_commission_cny_1x": 5.0,
+      "sell_stamp_rate_1x": 0.0005,
+      "slippage_oneway_1x": 0.001,
+      "etf_oneway_cost_1x": 0.0004,
+      "stress_cost_multipliers_required": [1.0, 1.5, 2.0],
+      "primary_acceptance_cost_multiplier": 1.5,
+      "board_lot_rules": {
+        "main_and_chinext": { "minimum": 100, "step": 100 },
+        "star_688": { "minimum": 200, "step": 1 }
+      },
+      "limit_and_suspension": {
+        "limit_up_open": "block_buy",
+        "limit_down_open": "block_sell_carry_forward",
+        "suspended_valuation": "mark_at_last_known_adjusted_close",
+        "total_return_accounting": "adj_factor_normalized"
+      }
+    }
+  },
+  "benchmarks_72m_oos_1_5x": {
+    "wfo0_static_control": {
+      "candidate_id": "scnd_1e78a799efe64d54ad1eddcad76665f3",
+      "net_pnl": -24559.12,
+      "cagr_pct": -2.17,
+      "max_drawdown": 0.16,
+      "calmar": -0.14,
+      "closed_trades": 204,
+      "positive_years": "2/7",
+      "top1_profit_share": 0.681
+    },
+    "passive_511260_buy_and_hold": {
+      "net_pnl": 52184.42,
+      "initial_cash": 200000.0,
+      "note": "Any strategy enabling idle_etf_511260 MUST beat +52,184.42 at 1.5x cost AND maintain strong positive Stock-Only 1.5x Alpha."
+    }
+  },
+  "qualified_seed_strategies": [
+    {
+      "rank": 1,
+      "tag": "WFO-3I",
+      "role": "primary_optimization_seed",
+      "candidate_id": "scnd_ae727856de324dc7b7065d1698b1947e",
+      "name": "WFO-3I · 层级收缩·安静动量（DeepSeek R4 补录）",
+      "provenance": "DeepSeek V4.1 Flash (R4 rescued spec; original scnd_c9642b26 omitted spec)",
+      "verdict": "GO",
+      "studio_score": 93.624,
+      "spec": {
+        "pool_mode": "monthly_balanced",
+        "opt_mode": "per_stock_shrunk",
+        "strategy_style": "momentum",
+        "pool_size": 21,
+        "selector_window": 180,
+        "train_window_days": 180,
+        "train_window_candidates": [120, 180, 240],
+        "shrinkage": 0.55,
+        "dropoff_policy": "keep_until_exit",
+        "w_mom": 0.38,
+        "w_ma": 0.28,
+        "w_vwap": 0.13,
+        "w_quiet": 0.21,
+        "cycle_window": 40,
+        "entry_threshold": 0.86,
+        "trail_stop_pct": 0.14,
+        "stop_loss_pct": 0.07,
+        "breadth_entry_min": 0.45,
+        "breadth_exit_min": 0.30,
+        "dd_throttle_pct": 0.10,
+        "vol_target_pos": 0.0024,
+        "max_positions": 7,
+        "cooldown_days": 5,
+        "idle_etf_511260": true
+      },
+      "verified_metrics_72m": {
+        "with_511260_dd10": {
+          "net_1_0x": 120224,
+          "net_1_5x": 110201,
+          "net_2_0x": 101892,
+          "cagr_1_5x_pct": 7.61,
+          "max_dd_1_5x": 0.1273,
+          "calmar_1_5x": 0.60,
+          "closed_trades": 398,
+          "win_rate": 0.327,
+          "positive_years": "5/7",
+          "top1_profit_share": 0.222,
+          "net_ex_top1": 72862,
+          "excess_vs_511260": 58017,
+          "bear_20_24": 53486,
+          "bull_24_26": 55766
+        },
+        "stock_only_dd10_1_5x": {
+          "net_1_5x": 91347,
+          "max_dd": 0.1284,
+          "calmar": 0.51,
+          "positive_years": "5/7",
+          "bear_20_24": 45440,
+          "bull_24_26": 45908
+        },
+        "with_511260_dd_none": {
+          "net_1_0x": 128559,
+          "net_1_5x": 116534,
+          "cagr_1_5x_pct": 7.98,
+          "max_dd_1_5x": 0.1420,
+          "calmar_1_5x": 0.56,
+          "positive_years": "5/7",
+          "top1_profit_share": 0.195,
+          "excess_vs_511260": 64350
+        },
+        "stock_only_dd_none_1_5x": {
+          "net_1_5x": 104656,
+          "max_dd": 0.1380,
+          "calmar": 0.53,
+          "positive_years": "6/7"
+        }
+      }
+    },
+    {
+      "rank": 2,
+      "tag": "WFO-3G",
+      "role": "primary_optimization_seed",
+      "candidate_id": "scnd_f22768b5aae240bebded47209aa8445b",
+      "name": "WFO-3G · 逐股收缩寻优(λ=0.45) + 511260.SH 国债休眠",
+      "provenance": "WFO FullStack511260 (stock-only pair: WFO-3 scnd_0a81573f...)",
+      "verdict": "GO",
+      "studio_score": 92.76,
+      "spec": {
+        "pool_mode": "monthly_balanced",
+        "opt_mode": "per_stock_shrunk",
+        "strategy_style": "momentum",
+        "pool_size": 21,
+        "selector_window": 180,
+        "train_window_days": 180,
+        "train_window_candidates": [120, 180, 240],
+        "shrinkage": 0.45,
+        "dropoff_policy": "keep_until_exit",
+        "w_mom": 0.45,
+        "w_ma": 0.35,
+        "w_vwap": 0.10,
+        "w_quiet": 0.10,
+        "cycle_window": 40,
+        "entry_threshold": 0.85,
+        "trail_stop_pct": 0.14,
+        "stop_loss_pct": 0.07,
+        "breadth_entry_min": 0.45,
+        "breadth_exit_min": 0.30,
+        "dd_throttle_pct": 0.10,
+        "vol_target_pos": 0.0024,
+        "max_positions": 7,
+        "cooldown_days": 5,
+        "idle_etf_511260": true
+      },
+      "verified_metrics_72m": {
+        "with_511260_dd10": {
+          "net_1_0x": 115654,
+          "net_1_5x": 109192,
+          "net_2_0x": 101862,
+          "cagr_1_5x_pct": 7.55,
+          "max_dd_1_5x": 0.1285,
+          "calmar_1_5x": 0.59,
+          "closed_trades": 420,
+          "win_rate": 0.302,
+          "positive_years": "5/7",
+          "top1_profit_share": 0.214,
+          "net_ex_top1": 71531,
+          "excess_vs_511260": 57007,
+          "bear_20_24": 53733,
+          "bull_24_26": 54510
+        },
+        "stock_only_dd10_1_5x": {
+          "net_1_5x": 57875,
+          "max_dd": 0.1375,
+          "calmar": 0.32,
+          "positive_years": "4/7",
+          "bear_20_24": 45002,
+          "bull_24_26": 12873
+        },
+        "with_511260_dd_none": {
+          "net_1_0x": 132065,
+          "net_1_5x": 119316,
+          "cagr_1_5x_pct": 8.13,
+          "max_dd_1_5x": 0.1250,
+          "calmar_1_5x": 0.65,
+          "positive_years": "5/7",
+          "top1_profit_share": 0.190,
+          "excess_vs_511260": 67132
+        },
+        "stock_only_dd_none_1_5x": {
+          "net_1_5x": 104392,
+          "max_dd": 0.1179,
+          "calmar": 0.62,
+          "positive_years": "5/7"
+        }
+      }
+    },
+    {
+      "rank": 3,
+      "tag": "Qwen-OrthogonalQuiet",
+      "role": "primary_optimization_seed_low_dd_low_concentration",
+      "candidate_id": "scnd_c516c1f32fb94ba49c29e7afef81f3a4",
+      "name": "正交合成·安静度主导滚动",
+      "provenance": "Qwen 4 Max (Round 3)",
+      "verdict": "GO",
+      "studio_score": 92.60,
+      "spec": {
+        "pool_mode": "monthly_balanced",
+        "opt_mode": "per_stock_shrunk",
+        "strategy_style": "momentum",
+        "pool_size": 21,
+        "selector_window": 180,
+        "train_window_days": 180,
+        "train_window_candidates": [120, 180, 240],
+        "shrinkage": 0.45,
+        "dropoff_policy": "keep_until_exit",
+        "w_mom": 0.32,
+        "w_ma": 0.20,
+        "w_vwap": 0.16,
+        "w_quiet": 0.32,
+        "cycle_window": 40,
+        "entry_threshold": 0.87,
+        "trail_stop_pct": 0.14,
+        "stop_loss_pct": 0.07,
+        "breadth_entry_min": 0.45,
+        "breadth_exit_min": 0.30,
+        "dd_throttle_pct": 0.10,
+        "vol_target_pos": 0.0024,
+        "max_positions": 7,
+        "cooldown_days": 5,
+        "idle_etf_511260": true
+      },
+      "verified_metrics_72m": {
+        "with_511260_dd10": {
+          "net_1_0x": 94711,
+          "net_1_5x": 101824,
+          "net_2_0x": 76961,
+          "cagr_1_5x_pct": 7.12,
+          "max_dd_1_5x": 0.1131,
+          "calmar_1_5x": 0.63,
+          "closed_trades": 383,
+          "win_rate": 0.332,
+          "positive_years": "5/7",
+          "top1_profit_share": 0.135,
+          "net_ex_top1": 79049,
+          "excess_vs_511260": 49640,
+          "bear_20_24": 48873,
+          "bull_24_26": 52010
+        },
+        "stock_only_dd10_1_5x": {
+          "net_1_5x": 62940,
+          "max_dd": 0.1285,
+          "calmar": 0.36,
+          "positive_years": "5/7",
+          "bear_20_24": 24033,
+          "bull_24_26": 38907
+        },
+        "with_511260_dd_none": {
+          "net_1_0x": 109654,
+          "net_1_5x": 98006,
+          "cagr_1_5x_pct": 6.89,
+          "max_dd_1_5x": 0.1258,
+          "calmar_1_5x": 0.55,
+          "positive_years": "5/7",
+          "top1_profit_share": 0.135,
+          "excess_vs_511260": 45821
+        },
+        "stock_only_dd_none_1_5x": {
+          "net_1_5x": 83622,
+          "max_dd": 0.1254,
+          "calmar": 0.48,
+          "positive_years": "5/7"
+        }
+      }
+    },
+    {
+      "rank": 4,
+      "tag": "GPT-StrictEntry",
+      "role": "breadth_gate_variant_requires_no_step_cliff",
+      "candidate_id": "scnd_0ffb35c3187c4005b32c6f7a7ec17c98",
+      "name": "WFO-3G严进不快退",
+      "provenance": "GPT 6.2 Astra (Round 2)",
+      "verdict": "GO",
+      "studio_score": 76.69,
+      "spec": {
+        "pool_mode": "monthly_balanced",
+        "opt_mode": "per_stock_shrunk",
+        "strategy_style": "momentum",
+        "pool_size": 21,
+        "selector_window": 180,
+        "train_window_days": 180,
+        "train_window_candidates": [120, 180, 240],
+        "shrinkage": 0.45,
+        "dropoff_policy": "keep_until_exit",
+        "w_mom": 0.45,
+        "w_ma": 0.35,
+        "w_vwap": 0.10,
+        "w_quiet": 0.10,
+        "cycle_window": 40,
+        "entry_threshold": 0.85,
+        "trail_stop_pct": 0.14,
+        "stop_loss_pct": 0.07,
+        "breadth_entry_min": 0.55,
+        "breadth_exit_min": 0.30,
+        "dd_throttle_pct": 0.10,
+        "vol_target_pos": 0.0024,
+        "max_positions": 7,
+        "cooldown_days": 5,
+        "idle_etf_511260": true
+      },
+      "verified_metrics_72m": {
+        "with_511260_dd10": {
+          "net_1_0x": 117037,
+          "net_1_5x": 87194,
+          "net_2_0x": 80887,
+          "cagr_1_5x_pct": 6.23,
+          "max_dd_1_5x": 0.1227,
+          "calmar_1_5x": 0.51,
+          "closed_trades": 340,
+          "win_rate": 0.300,
+          "positive_years": "4/7",
+          "top1_profit_share": 0.163,
+          "net_ex_top1": 63851,
+          "excess_vs_511260": 35010
+        },
+        "stock_only_dd10_1_5x": {
+          "net_1_5x": 37272,
+          "max_dd": 0.1279,
+          "calmar": 0.23,
+          "positive_years": "4/7",
+          "note": "Suffered -55k discrete cliff vs 1.0x (+92,484) solely caused by dd_throttle_pct=0.10 step switch."
+        },
+        "with_511260_dd_none": {
+          "net_1_0x": 111577,
+          "net_1_5x": 101190,
+          "cagr_1_5x_pct": 7.08,
+          "max_dd_1_5x": 0.1252,
+          "calmar_1_5x": 0.57,
+          "positive_years": "6/7",
+          "top1_profit_share": 0.140,
+          "excess_vs_511260": 49006
+        },
+        "stock_only_dd_none_1_5x": {
+          "net_1_5x": 84987,
+          "max_dd": 0.1258,
+          "calmar": 0.48,
+          "positive_years": "6/7"
+        }
+      }
+    },
+    {
+      "rank": 5,
+      "tag": "WFO-2G",
+      "role": "low_dof_pool_level_anchor",
+      "candidate_id": "scnd_7c5bf146f03d4f3cb99d9c9f5afa274a",
+      "name": "WFO-2G · 池级滑动窗寻优 + 511260.SH 国债休眠",
+      "provenance": "WFO PoolOpt+511260 (stock-only pair: WFO-2 scnd_dc9dfb1b...)",
+      "verdict": "GO",
+      "studio_score": 72.84,
+      "spec": {
+        "pool_mode": "monthly_balanced",
+        "opt_mode": "pool_level",
+        "strategy_style": "momentum",
+        "pool_size": 21,
+        "selector_window": 180,
+        "train_window_days": 180,
+        "train_window_candidates": [120, 180, 240],
+        "dropoff_policy": "keep_until_exit",
+        "w_mom": 0.45,
+        "w_ma": 0.35,
+        "w_vwap": 0.10,
+        "w_quiet": 0.10,
+        "cycle_window": 40,
+        "entry_threshold": 0.85,
+        "trail_stop_pct": 0.14,
+        "stop_loss_pct": 0.07,
+        "breadth_entry_min": 0.45,
+        "breadth_exit_min": 0.30,
+        "dd_throttle_pct": 0.10,
+        "vol_target_pos": 0.0024,
+        "max_positions": 7,
+        "cooldown_days": 5,
+        "idle_etf_511260": true
+      },
+      "verified_metrics_72m": {
+        "with_511260_dd10": {
+          "net_1_0x": 79618,
+          "net_1_5x": 74128,
+          "net_2_0x": 67402,
+          "cagr_1_5x_pct": 5.41,
+          "max_dd_1_5x": 0.1279,
+          "calmar_1_5x": 0.42,
+          "closed_trades": 349,
+          "win_rate": 0.295,
+          "positive_years": "5/7",
+          "top1_profit_share": 0.155,
+          "net_ex_top1": 52294,
+          "excess_vs_511260": 21944
+        },
+        "with_511260_dd_none": {
+          "net_1_0x": 96029,
+          "net_1_5x": 85037,
+          "cagr_1_5x_pct": 6.10,
+          "max_dd_1_5x": 0.1282,
+          "calmar_1_5x": 0.48,
+          "positive_years": "5/7",
+          "top1_profit_share": 0.136,
+          "excess_vs_511260": 32852
+        },
+        "stock_only_dd_none_1_5x": {
+          "net_1_5x": 74464,
+          "max_dd": 0.1199,
+          "calmar": 0.45,
+          "positive_years": "5/7"
+        }
+      }
+    }
+  ],
+  "indicator_formulas": {
+    "price_series": "ac = close * adj_factor; ao = open * adj_factor; rets[t] = ac[t]/ac[t-1] - 1",
+    "i_mom": "clip((ac[t]/ac[t-cw] - 1) / (std20_safe * sqrt(cw)), -3.5, 3.5)",
+    "i_ma": "clip((MA(ac, max(8, cw//2)) / MA(ac, cw) - 1) / (std20_safe * sqrt(0.25 * cw)), -3.5, 3.5)",
+    "i_vwap": "clip((ac - VWAP(vw=max(10, cw//2))) / max(1e-6, VWAP * std20_safe * 1.4), -3.5, 3.5)",
+    "i_quiet": "clip(0.6 * (1 - vol / MA(vol, 10)) + 0.8 * (1 - std10 / std40), -2.5, 2.5)",
+    "composite_signal": "w_mom * i_mom + w_ma * i_ma + w_vwap * i_vwap + w_quiet * i_quiet",
+    "pool_selector_ar70_ste30": "0.70 * tanh((seg_ret / max(0.12, ann_vol)) * 1.2) + 0.30 * (0.65 * R2_pos(log_ac) - 0.85 * mdd); quota 7 main / 7 chinext / 7 star"
+  },
+  "optimizer_search_space": {
+    "frozen_skeleton": {
+      "strategy_style": "momentum",
+      "pool_mode": "monthly_balanced",
+      "dropoff_policy": "keep_until_exit",
+      "opt_mode": "per_stock_shrunk",
+      "anchor_comparison_mode": "pool_level",
+      "idle_etf_511260": true,
+      "dd_throttle_policy": "DISABLE hard step dd_throttle_pct=0.10 (default null); if drawdown throttling is tested, ONLY allow continuous linear ramp (e.g. DD 0.08..0.18 -> scale 1.0..0.5) verified against 1.0x/1.5x monotonicity."
+    },
+    "outer_meta_parameters": {
+      "composite_weights_simplex": {
+        "constraint": "w_mom + w_ma + w_vwap + w_quiet == 1.0; all >= 0",
+        "w_mom": { "min": 0.28, "max": 0.48, "step": 0.04, "priority_region": [0.32, 0.45] },
+        "w_ma": { "min": 0.16, "max": 0.36, "step": 0.04, "priority_region": [0.20, 0.35] },
+        "w_vwap": { "min": 0.08, "max": 0.22, "step": 0.03, "priority_region": [0.10, 0.16] },
+        "w_quiet": { "min": 0.10, "max": 0.36, "step": 0.04, "priority_region": [0.18, 0.32] }
+      },
+      "shrinkage": { "min": 0.35, "max": 0.65, "step": 0.05, "low_trade_floor": 0.70 },
+      "pool_size": { "choices": [18, 21, 24], "board_split": "equal_thirds" },
+      "selector_window": { "choices": [150, 180, 210] },
+      "train_window_candidates": {
+        "choices": [
+          [120, 180, 240],
+          [90, 150, 210],
+          [120, 160, 220]
+        ]
+      },
+      "breadth_entry_min": { "min": 0.42, "max": 0.56, "step": 0.03, "priority_region": [0.45, 0.54] },
+      "breadth_exit_min": { "min": 0.25, "max": 0.35, "step": 0.05 },
+      "stop_loss_pct": { "min": 0.06, "max": 0.085, "step": 0.005 },
+      "vol_target_pos": { "min": 0.0020, "max": 0.0026, "step": 0.0002 },
+      "max_positions": { "choices": [6, 7, 8] },
+      "cooldown_days": { "choices": [3, 5, 7] }
+    },
+    "inner_monthly_reoptimized_parameters": {
+      "cadence": "re-optimized at every month-end M using trailing train_window <= M, locked for M+1",
+      "selection_method": "Weighted Multi-Objective Dense-Region Plateau Median (NOT single sharp peak)",
+      "cycle_window": { "choices": [20, 30, 40, 50, 60] },
+      "entry_threshold": { "min": 0.50, "max": 1.25, "step": 0.10 },
+      "trail_stop_pct": { "min": 0.09, "max": 0.18, "step": 0.015 },
+      "optional_extension": "Phase-2 may test bounded monthly weight adaptation around outer prior weights with strong shrinkage (>= 0.65)."
+    }
+  },
+  "objective_functions": {
+    "inner_monthly_stock_score": {
+      "formula": "0.35 * tanh(calmar / 2.5) + 0.25 * tanh(ann_ret / 0.30) + 0.20 * R2_log_equity + 0.15 * (hit_rate - 0.45) + trade_count_penalty",
+      "dense_region_smoothing": "0.75 * point_score + 0.25 * mean(neighbor_scores_within_L1_radius_1); prefer plateau center / median of top-20% dense cluster",
+      "shrinkage_rule": "theta_final = (1 - lam_eff) * theta_stock + lam_eff * theta_pool, where lam_eff = max(shrinkage, 0.70) if stock_train_trades < 3"
+    },
+    "outer_wfo_72m_ranking_objective": {
+      "note": "Evaluated ONLY on stitched 72-month pure OOS equity curve (2020-09..2026-08) with ZERO future leakage; BOTH with-511260 and stock-only legs must be scored.",
+      "primary_score_formula": "0.35 * Calmar_with_etf_1_5x + 0.35 * Calmar_stock_only_1_5x + 0.15 * (excess_cagr_vs_511260_pct / 5.0) + 0.10 * (pos_years_stock_only / 7.0) + 0.05 * (1.0 - top1_profit_share) - cost_cliff_penalty",
+      "cost_cliff_penalty": "Apply heavy penalty if net_1_5x > net_1_0x (non-monotonic cliff) OR if (net_1_0x - net_1_5x) > 0.30 * max(1, net_1_0x) on either stock-only or with-ETF curve."
+    },
+    "mandatory_outer_gates": {
+      "t1_causality_truncation_pass": true,
+      "with_511260_1_5x_net_pnl_min": 115000.0,
+      "stock_only_1_5x_net_pnl_min": 90000.0,
+      "excess_vs_511260_1_5x_min": 60000.0,
+      "max_drawdown_1_5x_max": 0.14,
+      "calmar_with_etf_1_5x_min": 0.60,
+      "calmar_stock_only_1_5x_min": 0.48,
+      "positive_years_min": 5,
+      "closed_trades_min": 250,
+      "top1_profit_share_max": 0.25,
+      "net_pnl_ex_top1_min": 70000.0,
+      "both_regimes_positive": {
+        "bear_20_24_stock_only_min": 25000.0,
+        "bull_24_26_stock_only_min": 25000.0
+      },
+      "cost_2_0x_still_beats_511260": true,
+      "cost_monotonicity_required": "net_1_0x >= net_1_5x >= net_2_0x on both stock-only and with-ETF curves",
+      "beats_pool_level_wfo2g_anchor": true
+    }
+  },
+  "pruning_blacklist": [
+    {
+      "id": "PRUNE-01",
+      "direction": "Static fixed pool + static multi-year parameters (WFO-0)",
+      "evidence": "72m OOS 1.5x = -24,559, DD 16.0%, 2/7 pos yrs, Top1 68.1%",
+      "rule": "PROHIBITED except as automated benchmark control."
+    },
+    {
+      "id": "PRUNE-02",
+      "direction": "Unshrunk free per-stock optimization (WFO-4, shrinkage=0.0)",
+      "evidence": "72m OOS 1.5x = +46,365 (worse than WFO-2 pool-level +53,460), DD 15.5%, 3/7 pos yrs, 24-26 collapsed to +2,501",
+      "rule": "HARD LOWER BOUND shrinkage >= 0.35."
+    },
+    {
+      "id": "PRUNE-03",
+      "direction": "Unbalanced monthly_top pool + dropoff_policy=force_exit (WFO-5)",
+      "evidence": "538 trades, 16 blocked fills, DD 18.3% (breached gate), excess vs 511260 = -22,065",
+      "rule": "FREEZE pool_mode='monthly_balanced' and dropoff_policy='keep_until_exit'."
+    },
+    {
+      "id": "PRUNE-04",
+      "direction": "Discrete step-function dd_throttle_pct=0.10 half-size switch",
+      "evidence": "Caused -55k discrete cliff on GPT stock-only (1.0x +92.5k -> 1.5x +37.3k), -46k drag on WFO-3G stock-only (+57.9k vs +104.4k), and non-monotonic 1.5x > 1.0x inversion on Qwen",
+      "rule": "PROHIBIT hard step-function drawdown halving; default null or test continuous ramp only."
+    },
+    {
+      "id": "PRUNE-05",
+      "direction": "High-gain risk budget expansion (WFO-3H: vol_target_pos >= 0.0030, breadth_entry <= 0.42, breadth_exit <= 0.26)",
+      "evidence": "72m OOS 1.5x dropped to +50,590, 3/7 pos yrs, excess vs 511260 = -1,594",
+      "rule": "CAP vol_target_pos <= 0.0026 and keep breadth_entry_min >= 0.42."
+    },
+    {
+      "id": "PRUNE-06",
+      "direction": "Slow-bandwidth long windows only (selector >= 240 & train_window_candidates=[180,240,300] & cycle=60)",
+      "evidence": "72m OOS 1.5x = +61,840, 3/7 pos yrs, 24-26 bull leg halved to +22,779",
+      "rule": "KEEP 120d-level short/medium candidate inside train_window_candidates."
+    },
+    {
+      "id": "PRUNE-07",
+      "direction": "Broad 120-stock universe left-side mean-reversion oscillation (WFO-3OSC)",
+      "evidence": "72m OOS 1.5x = -10,512, DD 17.9%, excess vs 511260 = -62,696",
+      "rule": "Do NOT mix left-side oscillation into this momentum optimizer track."
+    }
+  ],
+  "post_optimization_graduation_protocol": {
+    "step_1": "Freeze top 1-2 plateau-center parameter packages from dev 120-stock WFO optimization (SHA-256 lock).",
+    "step_2": "Verify 100% T-1 causal truncation + 1.0x/1.5x/2.0x cost monotonicity + perturbation stability (+/-10% around every outer meta-parameter).",
+    "step_3": "Run ONE-SHOT un-tuned blind test on Sealed Pool 3 (osc-b2-sealed60-2020-202608.json) and record outcome permanently regardless of pass/fail.",
+    "step_4": "Only after Sealed Pool 3 passes, promote to live-shadow tracking / post-2026-09 verification."
+  }
+}

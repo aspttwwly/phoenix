@@ -354,17 +354,27 @@ class JevHttpApiTests(unittest.TestCase):
         }
         self.assertEqual(js.deterministic_checks(wfo_quest, ctrl)["hard_constraint_breaches"], [])
 
-        # Monthly rolling shrunk candidate passes cleanly
+        # Monthly rolling shrunk candidate with cooldown_days passes cleanly (no unknown_fields false positive)
         good_wfo = {
             "name": "WFO-3 逐股贝叶斯收缩",
             "hypothesis": "月末滑动窗重寻优+收缩后用于次月交易",
-            "mechanism": "pool_mode=monthly_balanced, opt_mode=per_stock_shrunk",
-            "spec": {"pool_mode": "monthly_balanced", "opt_mode": "per_stock_shrunk", "shrinkage": 0.45, "idle_etf_511260": True},
+            "mechanism": "pool_mode=monthly_balanced, opt_mode=per_stock_shrunk, cooldown_days=5",
+            "spec": {"pool_mode": "monthly_balanced", "opt_mode": "per_stock_shrunk", "shrinkage": 0.45, "cooldown_days": 5, "idle_etf_511260": True},
         }
-        self.assertEqual(js.deterministic_checks(wfo_quest, good_wfo)["hard_constraint_breaches"], [])
+        det_good = js.deterministic_checks(wfo_quest, good_wfo)
+        self.assertEqual(det_good["unknown_fields"], [])
+        self.assertEqual(det_good["hard_constraint_breaches"], [])
+
+        # Empty spec {} on walk_forward_v1 must be intercepted
+        empty_wfo = {"name": "空spec提案", "hypothesis": "漏写spec", "mechanism": "m", "spec": {}}
+        det_empty = js.deterministic_checks(wfo_quest, empty_wfo)
+        self.assertTrue(det_empty["hard_constraint_breaches"])
+        self.assertIn("空对象", det_empty["hard_constraint_breaches"][0])
+
         state, _ = js.build_request(wfo_quest, good_wfo, [])
         self.assertIn("PERMANENT PLATFORM STRATEGY PROTOCOL", state)
         self.assertIn("month M+1", state)
+        self.assertIn("cooldown_days", state)
 
 
 if __name__ == "__main__":
