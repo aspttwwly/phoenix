@@ -1,12 +1,13 @@
 <template>
-  <div
-    class="di-backdrop"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="di-dialog-title"
-    @click.self="emit('close')"
-    @keydown.esc="emit('close')"
-  >
+  <Teleport to="body">
+    <div
+      class="di-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="di-dialog-title"
+      @click.self="emit('close')"
+      @keydown.esc="emit('close')"
+    >
     <section class="di-dialog">
       <header class="di-head">
         <div class="di-head-left">
@@ -209,6 +210,7 @@
       </div>
     </section>
   </div>
+  </Teleport>
 </template>
 
 <script setup>
@@ -373,10 +375,12 @@ watch(() => props.quest?.quest_id, loadTelemetry)
 
 .di-ctrl-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .di-det-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #e2e8f0; cursor: pointer; }
+.di-det-toggle input[type="checkbox"] { accent-color: #38bdf8; width: 15px; height: 15px; cursor: pointer; }
 .di-seed-box { display: inline-flex; align-items: center; gap: 5px; font: 600 11.5px var(--mono); color: #94a3b8; }
 .di-seed-input {
-  width: 72px; padding: 4px 6px; border-radius: 5px; border: 1px solid #2d4266;
-  background: #080d17; color: #f8fafc; font: 600 12px var(--mono);
+  width: 72px !important; padding: 4px 8px !important; border-radius: 5px !important;
+  border: 1px solid #2d4266 !important; background: #080d17 !important; color: #f8fafc !important;
+  font: 600 12px var(--mono) !important; color-scheme: dark;
 }
 .di-probe-btn {
   border: 1px solid #38bdf8; background: linear-gradient(135deg, #0284c7, #0ea5e9); color: #ffffff;

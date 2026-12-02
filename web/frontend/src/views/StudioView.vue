@@ -1243,7 +1243,9 @@ const readDetPref = () => {
 }
 const readSeedPref = () => {
   try {
-    const raw = Number(window?.localStorage?.getItem(SEED_KEY))
+    const rawStr = window?.localStorage?.getItem(SEED_KEY)
+    if (rawStr === null || rawStr === '') return 42
+    const raw = Number(rawStr)
     return Number.isInteger(raw) && raw >= 0 ? raw : 42
   } catch {
     return 42
@@ -2195,7 +2197,7 @@ onUnmounted(() => {
 .st-top-left, .st-top-right, .st-row-gap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .st-picker { display: inline-flex; align-items: center; gap: 8px; }
 .st-picker-label { font-size: 13px; font-weight: 600; color: var(--ink-soft); white-space: nowrap; }
-.st-quest-select { padding: 5px 10px !important; font-size: 13.5px; font-weight: 600; min-width: 240px; max-width: 460px; height: 34px; border-radius: 6px !important; }
+.st-quest-select { padding: 5px 10px !important; font-size: 13.5px; font-weight: 600; min-width: 210px; max-width: 340px; height: 34px; border-radius: 6px !important; }
 .st-pill {
   display: inline-flex;
   align-items: center;
