@@ -367,6 +367,33 @@ class LauncherTests(unittest.TestCase):
         stopper.assert_called_once()
         cfg.assert_called_once()
 
+    def test_runtime_fingerprint_is_frozen_at_boot_so_disk_edits_trigger_stale(self):
+        assets_dir = self.root / "web/frontend/dist/assets"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        index_html = self.root / "web/frontend/dist/index.html"
+        index_html.write_text("<html>v1</html>", encoding="utf-8")
+        studio_js = assets_dir / "StudioView-old111.js"
+        studio_js.write_text("console.log('v1');", encoding="utf-8")
+
+        fp_before = launcher.compute_code_fingerprint(self.root)
+        target = launcher.launch_target(self.root, studio=True, port=8791)
+        # Running server reports its boot-time fingerprint (not live disk fingerprint)
+        self.assertFalse(
+            launcher.instance_is_stale(
+                target,
+                read_json=lambda _url: {"pid": 99999, "code_fingerprint": fp_before},
+            )
+        )
+        # After a Vite rebuild changes the StudioView chunk, instance_is_stale MUST return True
+        studio_js.unlink()
+        (assets_dir / "StudioView-new222.js").write_text("console.log('v2-larger');", encoding="utf-8")
+        self.assertTrue(
+            launcher.instance_is_stale(
+                target,
+                read_json=lambda _url: {"pid": 99999, "code_fingerprint": fp_before},
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

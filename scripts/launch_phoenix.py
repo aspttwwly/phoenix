@@ -220,6 +220,14 @@ def compute_code_fingerprint(root: Path) -> str:
             st = fp.stat()
             h.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
             found += 1
+    assets_dir = root / "web/frontend/dist/assets"
+    if assets_dir.is_dir():
+        for pattern in ("index-*.js", "StudioView-*.js", "StudioView-*.css"):
+            for fp in sorted(assets_dir.glob(pattern)):
+                if fp.is_file():
+                    st = fp.stat()
+                    h.update(f"assets/{fp.name}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+                    found += 1
     return h.hexdigest()[:16] if found else "none"
 
 
@@ -330,6 +338,8 @@ def configure_app(target):
         store = EngineeringStore(target.data_root)
         app.dependency_overrides[get_collaboration_store] = lambda: store
 
+    boot_fingerprint = compute_code_fingerprint(target.project_root)
+
     @app.middleware("http")
     async def launcher_identity(request, call_next):
         if request.method == "GET" and request.url.path == "/api/launcher/status":
@@ -338,7 +348,7 @@ def configure_app(target):
             return JSONResponse(
                 {
                     "pid": os.getpid(),
-                    "code_fingerprint": compute_code_fingerprint(target.project_root),
+                    "code_fingerprint": boot_fingerprint,
                 }
             )
         if (
