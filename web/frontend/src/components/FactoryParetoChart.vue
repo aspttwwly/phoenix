@@ -87,9 +87,19 @@
             stroke="var(--c-bg-panel, #0c1220)"
             stroke-width="2"
           />
+          <line
+            v-if="Math.abs(pt.labelY - (pt.cy + 4)) > 6"
+            :x1="pt.cx"
+            :y1="pt.cy"
+            :x2="pt.labelX - (pt.anchor === 'start' ? 2 : -2)"
+            :y2="pt.labelY - 3"
+            :stroke="pt.color"
+            stroke-opacity="0.45"
+            stroke-width="1"
+          />
           <text
             :x="pt.labelX"
-            :y="pt.cy + 4"
+            :y="pt.labelY"
             :text-anchor="pt.anchor"
             class="fpc-node-lbl"
             :class="{ 'is-sel': pt.id === selectedId }"
@@ -179,8 +189,8 @@ const toneFor = (st) => {
   return { color: 'var(--c-err, #ef4444)', bg: 'var(--c-err-bg, rgba(239,68,68,0.16))' }
 }
 
-const plottableItems = computed(() =>
-  rawMetrics.value.map(({ it, sh, dd }) => {
+const plottableItems = computed(() => {
+  const items = rawMetrics.value.map(({ it, sh, dd }) => {
     const cx = xDd(dd)
     const cy = ySh(sh)
     const t = toneFor(it.graduation?.status)
@@ -190,6 +200,7 @@ const plottableItems = computed(() =>
       id: it.candidate_id,
       cx,
       cy,
+      labelY: cy + 4,
       color: t.color,
       bg: t.bg,
       anchor: rightSide ? 'end' : 'start',
@@ -197,8 +208,27 @@ const plottableItems = computed(() =>
       shortLabel: rawName.length > 14 ? `${rawName.slice(0, 13)}…` : rawName,
       metricLabel: sh.toFixed(2),
     }
-  }),
-)
+  })
+  // Simple greedy anti-overlap pass so tightly clustered strategies & baseline crosshair never collide
+  const placed = []
+  const byY = [...items].sort((a, b) => a.cy - b.cy)
+  for (const pt of byY) {
+    let ly = pt.cy + 4
+    if (baseY.value !== null && Math.abs(ly - (baseY.value - 5)) < 11) {
+      ly = ly >= baseY.value ? baseY.value + 13 : baseY.value - 15
+    }
+    for (let guard = 0; guard < 8; guard += 1) {
+      const clash = placed.find(
+        (p) => Math.abs(p.labelX - pt.labelX) < 135 && Math.abs(p.labelY - ly) < 15,
+      )
+      if (!clash) break
+      ly = clash.labelY + 15
+    }
+    pt.labelY = Math.max(PT + 11, Math.min(PT + PH - 4, ly))
+    placed.push(pt)
+  }
+  return items
+})
 
 const yTicks = computed(() => {
   const { minSh, maxSh } = bounds.value

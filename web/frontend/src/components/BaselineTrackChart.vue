@@ -159,7 +159,14 @@
 
         <!-- X-axis date ticks -->
         <g v-for="(xt, idx) in xTicks" :key="`xt-${idx}`">
-          <text :x="xt.x" :y="H - 5" text-anchor="middle" class="btc-axis-txt">{{ xt.label }}</text>
+          <text
+            :x="xt.x"
+            :y="H - 5"
+            :text-anchor="idx === 0 ? 'start' : idx === xTicks.length - 1 ? 'end' : 'middle'"
+            class="btc-axis-txt"
+          >
+            {{ xt.label }}
+          </text>
         </g>
 
         <!-- Interactive Crosshair -->
@@ -222,7 +229,7 @@ const SH = 44
 const W = 720
 const H = 310
 const PAD_L = 48
-const PAD_R = 14
+const PAD_R = 20
 const PAD_T = 12
 const NAV_H = 166
 const DD_TOP = PAD_T + NAV_H + 22

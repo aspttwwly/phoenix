@@ -1769,7 +1769,7 @@ const copyHandoff = async () => {
   width: 100%; padding: 9px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 700; cursor: pointer; border: 1px solid;
 }
 .ck-launch-btn.is-go { background: var(--c-go); border-color: var(--c-go); color: var(--c-cta-ink); }
-.ck-launch-btn.is-warn { background: var(--c-warn); border-color: var(--c-warn); color: #090d16; }
+.ck-launch-btn.is-warn { background: var(--c-warn); border-color: var(--c-warn); color: var(--c-cta-ink); }
 .ck-launch-btn.is-err { background: var(--c-err-bg); border-color: var(--c-err); color: var(--c-err); }
 .ck-sub-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 

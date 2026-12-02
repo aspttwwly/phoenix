@@ -122,12 +122,12 @@ const emit = defineEmits(['select'])
 const W = 720
 const H = 310
 const PL = 54
-const PR = 34
+const PR = 38
 const PT = 28
 const PB = 42
 const PW = W - PL - PR
 const PH = H - PT - PB
-const xs = [PL + 32, PL + PW * 0.5, W - PR - 32]
+const xs = [PL + 60, PL + PW * 0.5, W - PR - 60]
 const stageLabels = ['阶段 1 · Phoenix 素颜', '阶段 2 · 9950 寻优精调', '阶段 3 · 封存池单次盲测']
 
 const selectedItem = computed(() => (props.items || []).find((x) => x.candidate_id === props.selectedId) || props.items?.[0] || null)
