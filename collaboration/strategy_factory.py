@@ -3003,7 +3003,41 @@ def compare_candidate_against_baselines(
                     "LIVE_REAL": ts.get("live_days", 0),
                     "IN_SAMPLE_REPLAY": ts.get("replay_days", 0),
                 },
+                "chart_mode": "baseline_only",
             }
+        elif "chart" not in chk and isinstance(cand_ret, dict) and cand_ret.get("dates") and cand_ret.get("values"):
+            # Baseline has no daily track yet, so plot the candidate's own real verified OOS equity & drawdown curve!
+            nav = 1.0
+            pk = 1.0
+            cand_solo: list[dict[str, Any]] = []
+            for d, r in zip(cand_ret["dates"], cand_ret["values"]):
+                rf = _to_float(r)
+                if rf is None:
+                    continue
+                nav *= max(1e-6, 1.0 + rf)
+                pk = max(pk, nav)
+                cand_solo.append(
+                    {
+                        "date": str(d),
+                        "segment": "STRICT_WFO_OOS",
+                        "in_pain": False,
+                        "cand_nav": round(nav, 4),
+                        "base_nav": None,
+                        "blend_nav": None,
+                        "cand_dd": round((nav - pk) / pk, 4),
+                        "base_dd": None,
+                        "blend_dd": None,
+                    }
+                )
+            if len(cand_solo) >= 2:
+                chk["chart"] = {
+                    "series": _downsample_points(cand_solo, max_points=180),
+                    "pain_windows": [],
+                    "shadow_start_date": None,
+                    "live_start_date": None,
+                    "segment_counts": {"STRICT_WFO_OOS": len(cand_solo), "PAPER_SHADOW": 0, "LIVE_REAL": 0},
+                    "chart_mode": "candidate_only",
+                }
         chk["is_matched_style"] = _style_matches(bl.get("style_scope") or "all", style_scope)
         chk["enabled"] = bool(bl.get("enabled"))
         chk["verdict_eligible"] = bool(bl.get("verdict_eligible", True))

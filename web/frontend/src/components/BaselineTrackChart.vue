@@ -1,5 +1,5 @@
 <template>
-  <!-- Compact Sparkline Mode (inside M600 Baseline Cards) -->
+  <!-- Compact Sparkline Mode (inside M600 Baseline Cards in Slide-Over Drawer) -->
   <div v-if="mode === 'sparkline'" class="btc-spark-wrap">
     <svg
       v-if="sparkPoints.length >= 2"
@@ -9,7 +9,6 @@
       role="img"
       aria-label="分段净值微缩轨"
     >
-      <!-- Shaded segment background zones -->
       <rect
         v-for="(z, idx) in sparkZones"
         :key="`sz-${idx}`"
@@ -19,7 +18,6 @@
         :height="SH"
         :fill="segmentBg(z.segment)"
       />
-      <!-- Transition dividers -->
       <line
         v-for="(div, idx) in sparkDividers"
         :key="`sd-${idx}`"
@@ -31,10 +29,8 @@
         stroke-width="1"
         stroke-dasharray="2 2"
       />
-      <!-- 1.00 Reference -->
-      <line :x1="0" :x2="SW" :y1="sparkRefY" :y2="sparkRefY" stroke="#cbd5e1" stroke-width="0.7" stroke-dasharray="2 2" />
-      <!-- NAV polyline -->
-      <polyline :points="sparkLine" fill="none" stroke="#1e3a5f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" />
+      <line :x1="0" :x2="SW" :y1="sparkRefY" :y2="sparkRefY" stroke="var(--c-grid, rgba(148,163,184,0.22))" stroke-width="0.8" stroke-dasharray="2 2" />
+      <polyline :points="sparkLine" fill="none" stroke="var(--c-accent, #38bdf8)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" />
     </svg>
     <div v-if="sparkPoints.length >= 2" class="btc-spark-legend">
       <span>{{ sparkPoints[0].date }}</span>
@@ -48,37 +44,38 @@
     </div>
   </div>
 
-  <!-- Full F1-Telemetry Dual-Deck Mode (Head-to-Head Comparison Drawer) -->
+  <!-- Full F1-Telemetry Dual-Deck Mode (Center Stage Primary Viewport) -->
   <div v-else class="btc-tele-root">
-    <!-- Top Live Telemetry HUD -->
+    <!-- Top Live Telemetry Scrubber HUD -->
     <div class="btc-hud">
       <div class="btc-hud-left">
         <span class="btc-hud-date">{{ activePt?.date || '—' }}</span>
         <span v-if="activePt?.segment" class="btc-seg-pill" :class="`is-${segKey(activePt.segment)}`">
-          {{ segmentLabel(activePt.segment) }}
+          {{ chartMode === 'candidate_only' ? '候选实测轨 (WFO OOS)' : segmentLabel(activePt.segment) }}
         </span>
         <span v-if="activePt?.in_pain" class="btc-pain-pill">基线痛苦期</span>
+        <span v-if="chartMode === 'candidate_only'" class="btc-hint-pill">基线尚未导轨 · 仅展示候选轨</span>
       </div>
       <div class="btc-hud-metrics">
-        <span v-if="activePt?.cand_nav !== null && activePt?.cand_nav !== undefined" class="btc-m-item is-cand">
+        <span v-if="activePt?.cand_nav !== null && activePt?.cand_nav !== undefined" class="btc-m-item">
           <i class="btc-swatch is-cand"></i>
           候选 <strong>{{ activePt.cand_nav.toFixed(3) }}</strong>
           <small>({{ fmtDd(activePt.cand_dd) }})</small>
         </span>
-        <span v-if="activePt?.base_nav !== null && activePt?.base_nav !== undefined" class="btc-m-item is-base">
+        <span v-if="activePt?.base_nav !== null && activePt?.base_nav !== undefined" class="btc-m-item">
           <i class="btc-swatch is-base"></i>
           基线 <strong>{{ activePt.base_nav.toFixed(3) }}</strong>
           <small>({{ fmtDd(activePt.base_dd) }})</small>
         </span>
-        <span v-if="showBlend && activePt?.blend_nav !== null && activePt?.blend_nav !== undefined" class="btc-m-item is-blend">
+        <span v-if="showBlend && activePt?.blend_nav !== null && activePt?.blend_nav !== undefined" class="btc-m-item">
           <i class="btc-swatch is-blend"></i>
-          70/30组合 <strong>{{ activePt.blend_nav.toFixed(3) }}</strong>
+          70/30 <strong>{{ activePt.blend_nav.toFixed(3) }}</strong>
           <small>({{ fmtDd(activePt.blend_dd) }})</small>
         </span>
       </div>
       <label v-if="hasBlendSeries" class="btc-blend-toggle">
         <input v-model="showBlend" type="checkbox" />
-        <span>叠加 70/30 组合轨</span>
+        <span>70/30组合</span>
       </label>
     </div>
 
@@ -92,30 +89,26 @@
       <svg :viewBox="`0 0 ${W} ${H}`" class="btc-tele-svg" role="img" aria-label="分段净值与水下回撤双轨遥测图">
         <!-- ── DECK 1: Stitched NAV Comparison ── -->
         <g>
-          <!-- Segment shaded regions -->
           <g v-for="(z, idx) in teleZones" :key="`tz-${idx}`">
             <rect :x="z.x1" :y="PAD_T" :width="Math.max(1, z.x2 - z.x1)" :height="NAV_H" :fill="segmentBg(z.segment)" />
             <text
-              v-if="z.x2 - z.x1 >= 52"
-              :x="z.x1 + 6"
-              :y="PAD_T + 13"
+              v-if="z.x2 - z.x1 >= 60"
+              :x="z.x1 + 8"
+              :y="PAD_T + 15"
               class="btc-zone-label"
               :fill="segmentStroke(z.segment)"
             >
-              {{ segmentLabel(z.segment) }}
+              {{ chartMode === 'candidate_only' ? 'Phoenix 严格样本外实测 (WFO OOS)' : segmentLabel(z.segment) }}
             </text>
           </g>
 
-          <!-- Horizontal NAV grid lines -->
           <g v-for="(tick, idx) in navTicks" :key="`nt-${idx}`">
-            <line :x1="PAD_L" :x2="W - PAD_R" :y1="tick.y" :y2="tick.y" stroke="#e2e8f0" stroke-width="0.8" />
-            <text :x="PAD_L - 6" :y="tick.y + 3" text-anchor="end" class="btc-axis-txt">{{ tick.label }}</text>
+            <line :x1="PAD_L" :x2="W - PAD_R" :y1="tick.y" :y2="tick.y" stroke="var(--c-grid, rgba(148,163,184,0.14))" stroke-width="0.9" />
+            <text :x="PAD_L - 7" :y="tick.y + 4" text-anchor="end" class="btc-axis-txt">{{ tick.label }}</text>
           </g>
 
-          <!-- Baseline 1.00 line -->
-          <line :x1="PAD_L" :x2="W - PAD_R" :y1="navY(1.0)" :y2="navY(1.0)" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3" />
+          <line :x1="PAD_L" :x2="W - PAD_R" :y1="navY(1.0)" :y2="navY(1.0)" stroke="var(--c-txt-dim, #64748b)" stroke-width="1" stroke-dasharray="3 3" />
 
-          <!-- Segment transition vertical lines -->
           <g v-for="(div, idx) in teleDividers" :key="`td-${idx}`">
             <line
               :x1="div.x"
@@ -123,27 +116,28 @@
               :y1="PAD_T"
               :y2="DD_BOTTOM"
               :stroke="segmentStroke(div.segment)"
-              stroke-width="1.4"
+              stroke-width="1.5"
               stroke-dasharray="4 3"
             />
-            <text :x="Math.min(W - PAD_R - 4, div.x + 4)" :y="PAD_T + 25" class="btc-div-label" :fill="segmentStroke(div.segment)">
+            <text :x="Math.min(W - PAD_R - 4, div.x + 5)" :y="PAD_T + 29" class="btc-div-label" :fill="segmentStroke(div.segment)">
               {{ div.date }} 切换{{ segmentShort(div.segment) }}
             </text>
           </g>
 
           <!-- NAV Lines -->
-          <polyline v-if="baseNavLine" :points="baseNavLine" fill="none" stroke="#334155" stroke-width="1.9" stroke-linejoin="round" />
-          <polyline v-if="showBlend && blendNavLine" :points="blendNavLine" fill="none" stroke="#059669" stroke-width="1.8" stroke-dasharray="5 2.5" stroke-linejoin="round" />
-          <polyline v-if="candNavLine" :points="candNavLine" fill="none" stroke="#2563eb" stroke-width="2.3" stroke-linejoin="round" />
+          <polyline v-if="baseNavLine" :points="baseNavLine" fill="none" stroke="var(--c-base-line, #94a3b8)" stroke-width="1.9" stroke-linejoin="round" />
+          <polyline v-if="showBlend && blendNavLine" :points="blendNavLine" fill="none" stroke="var(--c-blend-line, #34d399)" stroke-width="1.9" stroke-dasharray="5 3" stroke-linejoin="round" />
+          <polyline v-if="candNavLine" :points="candNavLine" fill="none" stroke="var(--c-cand-line, #38bdf8)" stroke-width="2.5" stroke-linejoin="round" class="btc-cand-stroke" />
         </g>
 
         <!-- Divider between Deck 1 and Deck 2 -->
-        <line :x1="PAD_L" :x2="W - PAD_R" :y1="DD_TOP - 8" :y2="DD_TOP - 8" stroke="#cbd5e1" stroke-width="1" />
-        <text :x="PAD_L + 4" :y="DD_TOP + 10" class="btc-deck-title">水下回撤 &amp; 基线痛苦期高亮 (Channel B)</text>
+        <line :x1="PAD_L" :x2="W - PAD_R" :y1="DD_TOP - 8" :y2="DD_TOP - 8" stroke="var(--c-line-strong, #2d4266)" stroke-width="1" />
+        <text :x="PAD_L + 6" :y="DD_TOP + 13" class="btc-deck-title">
+          {{ painBands.length ? '水下回撤 & 基线痛苦期高亮 (Channel B)' : '水下回撤轨迹 (Underwater Drawdown)' }}
+        </text>
 
         <!-- ── DECK 2: Underwater Drawdown + Pain Zones ── -->
         <g>
-          <!-- Baseline Pain-Zone vertical bands -->
           <rect
             v-for="(pw, idx) in painBands"
             :key="`pb-${idx}`"
@@ -151,17 +145,16 @@
             :y="DD_TOP"
             :width="Math.max(2, pw.x2 - pw.x1)"
             :height="DD_H"
-            fill="rgba(220, 38, 38, 0.12)"
+            fill="var(--c-pain-band, rgba(239, 68, 68, 0.16))"
           />
-          <!-- DD Grid -->
           <g v-for="(tick, idx) in ddTicks" :key="`dt-${idx}`">
-            <line :x1="PAD_L" :x2="W - PAD_R" :y1="tick.y" :y2="tick.y" stroke="#e2e8f0" stroke-width="0.7" />
-            <text :x="PAD_L - 6" :y="tick.y + 3" text-anchor="end" class="btc-axis-txt">{{ tick.label }}</text>
+            <line :x1="PAD_L" :x2="W - PAD_R" :y1="tick.y" :y2="tick.y" stroke="var(--c-grid, rgba(148,163,184,0.12))" stroke-width="0.8" />
+            <text :x="PAD_L - 7" :y="tick.y + 4" text-anchor="end" class="btc-axis-txt">{{ tick.label }}</text>
           </g>
-          <!-- Baseline DD shaded area -->
-          <polygon v-if="baseDdArea" :points="baseDdArea" fill="rgba(100, 116, 139, 0.18)" />
-          <polyline v-if="baseDdLine" :points="baseDdLine" fill="none" stroke="#475569" stroke-width="1.4" />
-          <polyline v-if="candDdLine" :points="candDdLine" fill="none" stroke="#2563eb" stroke-width="1.8" />
+          <polygon v-if="baseDdArea" :points="baseDdArea" fill="rgba(148, 163, 184, 0.16)" />
+          <polygon v-else-if="candDdArea" :points="candDdArea" fill="rgba(56, 189, 248, 0.12)" />
+          <polyline v-if="baseDdLine" :points="baseDdLine" fill="none" stroke="var(--c-base-line, #94a3b8)" stroke-width="1.5" />
+          <polyline v-if="candDdLine" :points="candDdLine" fill="none" stroke="var(--c-cand-line, #38bdf8)" stroke-width="2" />
         </g>
 
         <!-- X-axis date ticks -->
@@ -171,39 +164,39 @@
 
         <!-- Interactive Crosshair -->
         <g v-if="hoverIdx >= 0 && hoverIdx < series.length">
-          <line :x1="xAt(hoverIdx)" :x2="xAt(hoverIdx)" :y1="PAD_T" :y2="DD_BOTTOM" stroke="#0f172a" stroke-width="1" stroke-dasharray="2 2" />
+          <line :x1="xAt(hoverIdx)" :x2="xAt(hoverIdx)" :y1="PAD_T" :y2="DD_BOTTOM" stroke="var(--c-txt-main, #f1f5f9)" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="2 2" />
           <circle
             v-if="series[hoverIdx].base_nav !== null && series[hoverIdx].base_nav !== undefined"
             :cx="xAt(hoverIdx)"
             :cy="navY(series[hoverIdx].base_nav)"
-            r="3.5"
-            fill="#334155"
-            stroke="#ffffff"
-            stroke-width="1.2"
+            r="3.8"
+            fill="var(--c-base-line, #94a3b8)"
+            stroke="var(--c-bg-panel, #0c1220)"
+            stroke-width="1.5"
           />
           <circle
             v-if="series[hoverIdx].cand_nav !== null && series[hoverIdx].cand_nav !== undefined"
             :cx="xAt(hoverIdx)"
             :cy="navY(series[hoverIdx].cand_nav)"
-            r="4"
-            fill="#2563eb"
-            stroke="#ffffff"
-            stroke-width="1.4"
+            r="4.5"
+            fill="var(--c-cand-line, #38bdf8)"
+            stroke="var(--c-bg-panel, #0c1220)"
+            stroke-width="1.5"
           />
           <circle
             v-if="showBlend && series[hoverIdx].blend_nav !== null && series[hoverIdx].blend_nav !== undefined"
             :cx="xAt(hoverIdx)"
             :cy="navY(series[hoverIdx].blend_nav)"
-            r="3.2"
-            fill="#059669"
-            stroke="#ffffff"
-            stroke-width="1.2"
+            r="3.5"
+            fill="var(--c-blend-line, #34d399)"
+            stroke="var(--c-bg-panel, #0c1220)"
+            stroke-width="1.4"
           />
         </g>
       </svg>
     </div>
     <div v-else class="btc-empty">
-      暂无日收益曲线可供绘制；请为上线基线导入分段日收益轨（STRICT_WFO_OOS / PAPER_SHADOW / LIVE_REAL）并回填候选日收益。
+      暂无日收益曲线可供绘制；请点击顶部 <strong>↻ 补算日收益</strong>（为当前课题冠军补算日收益）或在右上 <strong>⚙ M600 基线库</strong> 导入分段收益轨。
     </div>
   </div>
 </template>
@@ -214,6 +207,7 @@ import { computed, ref } from 'vue'
 const props = defineProps({
   mode: { type: String, default: 'telemetry' }, // 'telemetry' | 'sparkline'
   series: { type: Array, default: () => [] },
+  chartMode: { type: String, default: '' }, // 'aligned' | 'baseline_only' | 'candidate_only'
 })
 
 const showBlend = ref(true)
@@ -225,30 +219,30 @@ const SW = 220
 const SH = 44
 
 // Telemetry dual-deck geometry
-const W = 760
-const H = 286
-const PAD_L = 46
+const W = 720
+const H = 310
+const PAD_L = 48
 const PAD_R = 14
-const PAD_T = 10
-const NAV_H = 158
-const DD_TOP = PAD_T + NAV_H + 18
-const DD_H = 74
+const PAD_T = 12
+const NAV_H = 166
+const DD_TOP = PAD_T + NAV_H + 22
+const DD_H = 80
 const DD_BOTTOM = DD_TOP + DD_H
 const PLOT_W = W - PAD_L - PAD_R
 
 const segmentBg = (seg) => ({
-  STRICT_WFO_OOS: 'rgba(59, 130, 246, 0.06)',
-  PAPER_SHADOW: 'rgba(245, 158, 11, 0.11)',
-  LIVE_REAL: 'rgba(16, 185, 129, 0.11)',
-  IN_SAMPLE_REPLAY: 'rgba(220, 38, 38, 0.08)',
-})[seg] || 'rgba(148, 163, 184, 0.06)'
+  STRICT_WFO_OOS: 'var(--c-zone-wfo, rgba(56, 189, 248, 0.06))',
+  PAPER_SHADOW: 'var(--c-zone-shadow, rgba(245, 158, 11, 0.10))',
+  LIVE_REAL: 'var(--c-zone-live, rgba(16, 185, 129, 0.12))',
+  IN_SAMPLE_REPLAY: 'var(--c-err-bg, rgba(239, 68, 68, 0.12))',
+})[seg] || 'var(--c-zone-wfo, rgba(56, 189, 248, 0.05))'
 
 const segmentStroke = (seg) => ({
-  STRICT_WFO_OOS: '#2563eb',
-  PAPER_SHADOW: '#b45309',
-  LIVE_REAL: '#047857',
-  IN_SAMPLE_REPLAY: '#b91c1c',
-})[seg] || '#475569'
+  STRICT_WFO_OOS: 'var(--c-accent, #38bdf8)',
+  PAPER_SHADOW: 'var(--c-warn, #f59e0b)',
+  LIVE_REAL: 'var(--c-go, #10b981)',
+  IN_SAMPLE_REPLAY: 'var(--c-err, #ef4444)',
+})[seg] || 'var(--c-txt-sub, #94a3b8)'
 
 const segKey = (seg) => ({
   STRICT_WFO_OOS: 'wfo',
@@ -335,7 +329,7 @@ const navBounds = computed(() => {
   const mn = Math.min(...vals)
   const mx = Math.max(...vals)
   const span = Math.max(0.08, mx - mn)
-  return { min: mn - span * 0.08, max: mx + span * 0.12 }
+  return { min: mn - span * 0.08, max: mx + span * 0.14 }
 })
 
 const navY = (v) => {
@@ -375,6 +369,10 @@ const baseDdLine = computed(() => lineFor('base_dd', ddY))
 const baseDdArea = computed(() => {
   if (!baseDdLine.value || !props.series.length) return ''
   return `${PAD_L.toFixed(1)},${DD_TOP.toFixed(1)} ${baseDdLine.value} ${xAt(props.series.length - 1).toFixed(1)},${DD_TOP.toFixed(1)}`
+})
+const candDdArea = computed(() => {
+  if (!candDdLine.value || !props.series.length) return ''
+  return `${PAD_L.toFixed(1)},${DD_TOP.toFixed(1)} ${candDdLine.value} ${xAt(props.series.length - 1).toFixed(1)},${DD_TOP.toFixed(1)}`
 })
 
 const teleZoneData = computed(() => buildZones(props.series, xAt))
@@ -435,43 +433,56 @@ const onMouseMove = (evt) => {
 
 <style scoped>
 .btc-spark-wrap { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; }
-.btc-spark-svg { width: 100%; height: 44px; border: 1px solid #d7dde6; border-radius: 5px; background: #ffffff; display: block; }
-.btc-spark-legend { display: flex; justify-content: space-between; align-items: center; font: 10px var(--mono); color: #64748b; }
+.btc-spark-svg {
+  width: 100%; height: 44px; border: 1px solid var(--c-line, #1e2d47);
+  border-radius: 6px; background: var(--c-bg-panel, #0c1220); display: block;
+}
+.btc-spark-legend { display: flex; justify-content: space-between; align-items: center; font: 10.5px var(--mono); color: var(--c-txt-dim, #64748b); }
 .btc-spark-seg-dots { display: flex; gap: 4px; }
-.btc-dot { font-style: normal; padding: 0 4px; border-radius: 3px; font-weight: 700; font-size: 9.5px; }
-.btc-dot.is-wfo { background: #e0edff; color: #1d4ed8; }
-.btc-dot.is-shadow { background: #fef3c7; color: #b45309; }
-.btc-dot.is-live { background: #d1fae5; color: #047857; }
-.btc-dot.is-replay { background: #fee2e2; color: #b91c1c; }
+.btc-dot { font-style: normal; padding: 0 5px; border-radius: 3px; font-weight: 700; font-size: 10px; }
+.btc-dot.is-wfo { background: var(--c-accent-bg, rgba(56,189,248,0.14)); color: var(--c-accent, #38bdf8); }
+.btc-dot.is-shadow { background: var(--c-warn-bg, rgba(245,158,11,0.15)); color: var(--c-warn, #f59e0b); }
+.btc-dot.is-live { background: var(--c-go-bg, rgba(16,185,129,0.15)); color: var(--c-go, #10b981); }
+.btc-dot.is-replay { background: var(--c-err-bg, rgba(239,68,68,0.15)); color: var(--c-err, #ef4444); }
 
 .btc-tele-root { display: flex; flex-direction: column; gap: 8px; }
 .btc-hud {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  padding: 7px 10px; background: #0f172a; color: #e2e8f0; border-radius: 7px; font-size: 12px;
+  padding: 8px 11px; background: var(--c-bg-elev, #121b2e); color: var(--c-txt-main, #f1f5f9);
+  border: 1px solid var(--c-line, #1e2d47); border-radius: 8px; font-size: 12px;
 }
-.btc-hud-left { display: flex; align-items: center; gap: 7px; }
-.btc-hud-date { font: 700 12px var(--mono); color: #f8fafc; font-variant-numeric: tabular-nums; }
-.btc-seg-pill { font: 700 10.5px var(--mono); padding: 1px 6px; border-radius: 4px; }
-.btc-seg-pill.is-wfo { background: #1e3a8a; color: #bfdbfe; }
-.btc-seg-pill.is-shadow { background: #78350f; color: #fde68a; }
-.btc-seg-pill.is-live { background: #065f46; color: #a7f3d0; }
-.btc-seg-pill.is-replay { background: #7f1d1d; color: #fecaca; }
-.btc-pain-pill { font: 700 10.5px var(--mono); padding: 1px 6px; border-radius: 4px; background: #991b1b; color: #fee2e2; }
+.btc-hud-left { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.btc-hud-date { font: 700 12.5px var(--mono); color: var(--c-txt-main, #f8fafc); font-variant-numeric: tabular-nums; }
+.btc-seg-pill { font: 700 11px var(--mono); padding: 1px 7px; border-radius: 4px; border: 1px solid; }
+.btc-seg-pill.is-wfo { background: var(--c-accent-bg, rgba(56,189,248,0.14)); border-color: var(--c-accent, #38bdf8); color: var(--c-accent, #38bdf8); }
+.btc-seg-pill.is-shadow { background: var(--c-warn-bg, rgba(245,158,11,0.15)); border-color: var(--c-warn, #f59e0b); color: var(--c-warn, #f59e0b); }
+.btc-seg-pill.is-live { background: var(--c-go-bg, rgba(16,185,129,0.15)); border-color: var(--c-go, #10b981); color: var(--c-go, #10b981); }
+.btc-seg-pill.is-replay { background: var(--c-err-bg, rgba(239,68,68,0.15)); border-color: var(--c-err, #ef4444); color: var(--c-err, #ef4444); }
+.btc-pain-pill { font: 700 11px var(--mono); padding: 1px 7px; border-radius: 4px; background: var(--c-err-bg, rgba(239,68,68,0.18)); color: var(--c-err, #ef4444); }
+.btc-hint-pill { font: 600 11px var(--mono); color: var(--c-txt-dim, #94a3b8); }
 
 .btc-hud-metrics { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.btc-m-item { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; }
-.btc-m-item small { color: #94a3b8; font-size: 10.5px; }
+.btc-m-item { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--c-txt-main, #f1f5f9); }
+.btc-m-item small { color: var(--c-txt-dim, #94a3b8); font-size: 11px; }
 .btc-swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
-.btc-swatch.is-cand { background: #60a5fa; }
-.btc-swatch.is-base { background: #cbd5e1; }
-.btc-swatch.is-blend { background: #34d399; }
-.btc-blend-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: #cbd5e1; cursor: pointer; }
+.btc-swatch.is-cand { background: var(--c-cand-line, #38bdf8); }
+.btc-swatch.is-base { background: var(--c-base-line, #94a3b8); }
+.btc-swatch.is-blend { background: var(--c-blend-line, #34d399); }
+.btc-blend-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--c-txt-sub, #94a3b8); cursor: pointer; }
 
-.btc-chart-frame { width: 100%; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 7px; overflow: hidden; cursor: crosshair; }
+.btc-chart-frame {
+  width: 100%; background: var(--c-bg-panel, #0c1220);
+  border: 1px solid var(--c-line, #1e2d47); border-radius: 8px; overflow: hidden; cursor: crosshair;
+}
 .btc-tele-svg { width: 100%; height: auto; display: block; }
-.btc-axis-txt { font: 10px var(--mono); fill: #64748b; }
-.btc-zone-label { font: 700 10px var(--mono); opacity: 0.85; }
-.btc-div-label { font: 700 9.5px var(--mono); }
-.btc-deck-title { font: 700 10px var(--mono); fill: #64748b; }
-.btc-empty { padding: 18px; text-align: center; font-size: 12px; color: #64748b; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 7px; }
+.btc-cand-stroke { filter: var(--c-cand-glow, none); }
+.btc-axis-txt { font: 11px var(--mono); fill: var(--c-txt-dim, #64748b); }
+.btc-zone-label { font: 700 11px var(--mono); opacity: 0.92; }
+.btc-div-label { font: 700 10.5px var(--mono); }
+.btc-deck-title { font: 700 11px var(--mono); fill: var(--c-txt-dim, #64748b); }
+.btc-empty {
+  padding: 26px 18px; text-align: center; font-size: 12.5px;
+  color: var(--c-txt-sub, #94a3b8); background: var(--c-bg-elev, #121b2e);
+  border: 1px dashed var(--c-line-strong, #2d4266); border-radius: 8px;
+}
 </style>

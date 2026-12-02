@@ -1746,6 +1746,16 @@ class StudioServiceTests(unittest.TestCase):
             self.assertTrue(cmp_bc["passed"])
             self.assertTrue(any(p["in_pain"] for p in cmp_bc["chart"]["series"]))
 
+            # 3b) When baseline has no daily track yet, compare endpoint falls back to candidate_only OOS curve
+            r_cmp_solo = client.get(f"/api/collaboration/studio/quests/{qid}/factory/compare/{cid_a}?baseline_id=bl_live_left_trend")
+            self.assertEqual(r_cmp_solo.status_code, 200, r_cmp_solo.text)
+            cmp_solo = r_cmp_solo.json()["comparisons"][0]
+            self.assertEqual(cmp_solo["comparison_mode"], "scalar_fallback")
+            self.assertEqual(cmp_solo["chart"]["chart_mode"], "candidate_only")
+            self.assertGreaterEqual(len(cmp_solo["chart"]["series"]), 40)
+            self.assertIsNotNone(cmp_solo["chart"]["series"][-1]["cand_nav"])
+            self.assertIsNone(cmp_solo["chart"]["series"][-1]["base_nav"])
+
             # 4) Read-only M600 discovery endpoint responds cleanly
             r_disc = client.get("/api/collaboration/studio/factory/baselines/discover-m600")
             self.assertEqual(r_disc.status_code, 200, r_disc.text)
