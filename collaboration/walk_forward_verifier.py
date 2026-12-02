@@ -42,6 +42,31 @@ VALID_OPT_OBJECTIVES = ("sharpe", "return", "drawdown", "balanced")
 _WFO_DS_CACHE: dict[tuple[str, float, int], dict[str, Any]] = {}
 _WFO_FEAT_CACHE: dict[tuple[int, str | None, str | None], dict[str, Any]] = {}
 _WFO_OPT_CACHE: dict[tuple[Any, ...], tuple[dict[str, dict[str, Any]], dict[str, Any]]] = {}
+_WFO_ENGINE_STATS: dict[str, Any] = {
+    "ds_cache_hits": 0,
+    "ds_cache_misses": 0,
+    "feat_cache_hits": 0,
+    "feat_cache_misses": 0,
+    "comp_vector_reuses": 0,
+    "deterministic_tie_precision": 1e-10,
+    "dtype": "float64",
+}
+
+
+def get_wfo_engine_stats() -> dict[str, Any]:
+    """Return live WFO causal-cache reuse & batch-invariant determinism diagnostics."""
+    return {
+        **_WFO_ENGINE_STATS,
+        "ds_cache_entries": len(_WFO_DS_CACHE),
+        "feat_cache_entries": len(_WFO_FEAT_CACHE),
+        "batch_invariant_reduction": True,
+    }
+
+
+def _deterministic_rank_key(score: float, tie_break: tuple[Any, ...]) -> tuple[float, tuple[Any, ...]]:
+    """Batch-invariant float64 ranking key quantized to 1e-10 with explicit canonical tie-breaker."""
+    q_score = round(float(score), 10) if math.isfinite(score) else -1e9
+    return (q_score, tie_break)
 
 
 def _add_months_iso(iso_date: str, delta_months: int) -> str:
@@ -183,7 +208,9 @@ def load_wfo_dataset(dataset_path: str | Path | None) -> tuple[dict[str, Any], s
         key = (str(target.resolve()), float(st.st_mtime), int(st.st_size))
         cached = _WFO_DS_CACHE.get(key)
         if cached is not None:
+            _WFO_ENGINE_STATS["ds_cache_hits"] += 1
             return cached, str(target)
+        _WFO_ENGINE_STATS["ds_cache_misses"] += 1
         raw = json.loads(target.read_text(encoding="utf-8-sig"))
         if isinstance(raw, dict) and isinstance(raw.get("symbols"), dict) and raw.get("calendar"):
             if len(_WFO_DS_CACHE) >= 4:
@@ -226,7 +253,9 @@ def _precompute_wfo_features(
     ck = (id(dataset), truncate_before, data_start)
     cached = _WFO_FEAT_CACHE.get(ck)
     if cached is not None:
+        _WFO_ENGINE_STATS["feat_cache_hits"] += 1
         return cached
+    _WFO_ENGINE_STATS["feat_cache_misses"] += 1
 
     cal = [
         str(d)
@@ -385,6 +414,27 @@ def _precompute_wfo_features(
     return res
 
 
+def _resolve_train_start_index(
+    sf: dict[str, Any],
+    end_i: int,
+    train_days: int,
+    cycle_w: int,
+    train_start_date: str | None = None,
+) -> int:
+    if train_start_date is not None:
+        dates = sf["dates"]
+        lo = 0
+        hi = end_i + 1
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if dates[mid] < train_start_date:
+                lo = mid + 1
+            else:
+                hi = mid
+        return max(cycle_w + 5, lo)
+    return max(cycle_w + 5, end_i - train_days + 1)
+
+
 def _fast_stock_window_score(
     sf: dict[str, Any],
     end_i: int,
@@ -397,38 +447,31 @@ def _fast_stock_window_score(
     *,
     train_start_date: str | None = None,
     opt_objective: str = "balanced",
+    precomputed_slice: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> tuple[float, int]:
     """Fast strictly-causal single-stock sliding-window backtest score.
 
     Evaluates ONLY bars in ``[start_i .. end_i]`` (strictly ``<= cut_day``!).
     Supports ``opt_objective`` in ``('sharpe', 'return', 'drawdown', 'balanced')``.
+    Accepts optional ``precomputed_slice=(comp, ac, ma_s)`` to reuse causal composite
+    factor vectors across (entry_th, trail_stop) parameter combinations without drift.
     """
-    if train_start_date is not None:
-        # Exact calendar-date lookback lower bound (e.g. fold_start - 12/18/24 months)
-        dates = sf["dates"]
-        lo = 0
-        hi = end_i + 1
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if dates[mid] < train_start_date:
-                lo = mid + 1
-            else:
-                hi = mid
-        start_i = max(cycle_w + 5, lo)
+    if precomputed_slice is not None:
+        comp, ac, ma_s = precomputed_slice
     else:
-        start_i = max(cycle_w + 5, end_i - train_days + 1)
-    if end_i - start_i < 45:
-        return -9.0, 0
-    cyc = sf["by_cycle"][cycle_w]
-    w_mom, w_ma, w_vwap, w_quiet = weights
-    comp = (
-        w_mom * cyc["i_mom"][start_i : end_i + 1]
-        + w_ma * cyc["i_ma"][start_i : end_i + 1]
-        + w_vwap * cyc["i_vwap"][start_i : end_i + 1]
-        + w_quiet * sf["i_quiet"][start_i : end_i + 1]
-    )
-    ac = sf["ac"][start_i : end_i + 1]
-    ma_s = cyc["ma_s"][start_i : end_i + 1]
+        start_i = _resolve_train_start_index(sf, end_i, train_days, cycle_w, train_start_date)
+        if end_i - start_i < 45:
+            return -9.0, 0
+        cyc = sf["by_cycle"][cycle_w]
+        w_mom, w_ma, w_vwap, w_quiet = weights
+        comp = (
+            w_mom * cyc["i_mom"][start_i : end_i + 1]
+            + w_ma * cyc["i_ma"][start_i : end_i + 1]
+            + w_vwap * cyc["i_vwap"][start_i : end_i + 1]
+            + w_quiet * sf["i_quiet"][start_i : end_i + 1]
+        )
+        ac = sf["ac"][start_i : end_i + 1]
+        ma_s = cyc["ma_s"][start_i : end_i + 1]
     n = len(ac)
 
     in_pos = False
@@ -580,7 +623,7 @@ def _select_monthly_pool(
             comp_score = 0.70 * ar_score + 0.30 * ste_score
         scored.append((comp_score, sym, sf["board"]))
 
-    scored.sort(key=lambda item: (-item[0], item[1]))
+    scored.sort(key=lambda item: (-round(float(item[0]), 10), item[1]))
     if pool_mode == "monthly_top":
         return [sym for _, sym, _ in scored[:pool_size]]
 
@@ -648,7 +691,11 @@ def _optimize_month_params(
     ]
 
     # Step 1: Evaluate dense-region score across pool & candidate train windows to find pool consensus
-    best_pool_score = -1e9
+    # Use canonical sorted symbol order + precomputed causal composite vectors per (sym, cycle_w)
+    # so float64 summation and ranking are 100% batch-invariant regardless of input pool order.
+    ordered_pool_syms = sorted(pool_syms)
+    w_mom, w_ma, w_vwap, w_quiet = base_weights
+    best_pool_key = (-1e9, (0, 0.0, 0.0))
     best_pool_cfg = (int(default_params["cycle_w"]), float(default_params["entry_th"]), float(default_params["trail_stop"]))
     best_tw = int(train_windows[0])
     best_ts_date: str | None = train_start_dates[0] if train_start_dates else None
@@ -660,29 +707,62 @@ def _optimize_month_params(
         else [(int(tw), None) for tw in train_windows]
     )
     for tw, ts_date in win_pairs:
+        # Precompute strictly causal composite factor vectors once per (symbol, cycle_w) across all (th, tr) pairs
+        sym_cycle_slices: dict[tuple[str, int], tuple[np.ndarray, np.ndarray, np.ndarray] | None] = {}
+        for sym in ordered_pool_syms:
+            sf = feats["syms"].get(sym)
+            if not sf:
+                continue
+            si = sf["idx"].get(cut_day)
+            if si is None:
+                continue
+            for cw in cycles:
+                start_i = _resolve_train_start_index(sf, si, tw, cw, ts_date)
+                if si - start_i < 45:
+                    sym_cycle_slices[(sym, cw)] = None
+                    continue
+                cyc = sf["by_cycle"][cw]
+                comp_vec = (
+                    w_mom * cyc["i_mom"][start_i : si + 1]
+                    + w_ma * cyc["i_ma"][start_i : si + 1]
+                    + w_vwap * cyc["i_vwap"][start_i : si + 1]
+                    + w_quiet * sf["i_quiet"][start_i : si + 1]
+                )
+                sym_cycle_slices[(sym, cw)] = (
+                    comp_vec,
+                    sf["ac"][start_i : si + 1],
+                    cyc["ma_s"][start_i : si + 1],
+                )
+
         grid_avg = []
         sym_grid_res: dict[str, list[tuple[float, int]]] = {}
         for g_idx, (cw, th, tr) in enumerate(grid):
             vals = []
-            for sym in pool_syms:
+            for sym in ordered_pool_syms:
                 sf = feats["syms"].get(sym)
                 if not sf:
                     continue
                 si = sf["idx"].get(cut_day)
                 if si is None:
                     continue
-                sc, n_tr = _fast_stock_window_score(
-                    sf,
-                    si,
-                    tw,
-                    cw,
-                    th,
-                    tr,
-                    base_weights,
-                    style,
-                    train_start_date=ts_date,
-                    opt_objective=opt_objective,
-                )
+                cached_slice = sym_cycle_slices.get((sym, cw))
+                if cached_slice is None:
+                    sc, n_tr = -9.0, 0
+                else:
+                    _WFO_ENGINE_STATS["comp_vector_reuses"] += 1
+                    sc, n_tr = _fast_stock_window_score(
+                        sf,
+                        si,
+                        tw,
+                        cw,
+                        th,
+                        tr,
+                        base_weights,
+                        style,
+                        train_start_date=ts_date,
+                        opt_objective=opt_objective,
+                        precomputed_slice=cached_slice,
+                    )
                 vals.append(sc)
                 sym_grid_res.setdefault(sym, []).append((sc, n_tr))
             grid_avg.append(sum(vals) / len(vals) if vals else -9.0)
@@ -698,9 +778,13 @@ def _optimize_month_params(
             ]
             dense_avg.append(0.80 * g_sc + 0.20 * (sum(nbrs) / len(nbrs)))
 
-        best_idx = max(range(len(dense_avg)), key=lambda i: dense_avg[i])
-        if dense_avg[best_idx] > best_pool_score:
-            best_pool_score = dense_avg[best_idx]
+        best_idx = max(
+            range(len(dense_avg)),
+            key=lambda i: _deterministic_rank_key(dense_avg[i], (-grid[i][0], -grid[i][1], -grid[i][2])),
+        )
+        cand_key = _deterministic_rank_key(dense_avg[best_idx], (-grid[best_idx][0], -grid[best_idx][1], -grid[best_idx][2]))
+        if cand_key > best_pool_key:
+            best_pool_key = cand_key
             best_pool_cfg = grid[best_idx]
             best_tw = tw
             best_ts_date = ts_date
@@ -733,9 +817,9 @@ def _optimize_month_params(
         if not s_scores or len(s_scores) != len(grid):
             out_map[sym] = dict(pool_locked)
             continue
-        # Dense-region scoring per stock
+        # Dense-region scoring per stock with batch-invariant deterministic tie-breaker
         best_si = 0
-        best_sv = -1e9
+        best_skey = (-1e9, (0, 0.0, 0.0))
         best_tr_cnt = 0
         for idx, (sc, n_tr) in enumerate(s_scores):
             cw0, th0, tr0 = grid[idx]
@@ -745,8 +829,9 @@ def _optimize_month_params(
                 if abs(cw1 - cw0) <= 30 and abs(th1 - th0) <= 0.35 and abs(tr1 - tr0) <= 0.05
             ]
             d_sc = 0.80 * sc + 0.20 * (sum(nbrs) / len(nbrs))
-            if d_sc > best_sv:
-                best_sv = d_sc
+            skey = _deterministic_rank_key(d_sc, (-cw0, -th0, -tr0))
+            if skey > best_skey:
+                best_skey = skey
                 best_si = idx
                 best_tr_cnt = n_tr
 

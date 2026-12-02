@@ -17,12 +17,14 @@ from typing import Any
 
 try:
     from .code_context_index import build_code_context_pack
-    from .phoenix_cost import calculate_cost, format_cost_summary
+    from .deepseek_model_policy import assert_deepseek_model_allowed
+    from .phoenix_cost import calculate_cost, calculate_usage_cost, format_cost_summary
     from .phoenix_routing import explain_model_selection, format_routing_markdown
     from .providers.registry import create_provider_client
 except ImportError:  # pragma: no cover - supports running this file directly.
     from code_context_index import build_code_context_pack
-    from phoenix_cost import calculate_cost, format_cost_summary
+    from deepseek_model_policy import assert_deepseek_model_allowed
+    from phoenix_cost import calculate_cost, calculate_usage_cost, format_cost_summary
     from phoenix_routing import explain_model_selection, format_routing_markdown
     from providers.registry import create_provider_client
 
@@ -164,7 +166,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         },
         "deepseek_review": {
             "provider": "deepseek_main",
-            "model": "deepseek-v4-pro",
+            "model": "deepseek-flash",
             "roles": ["code_reviewer", "debugger"],
             "modalities": ["text"],
             "capabilities": ["code", "debugging", "review"],
@@ -306,9 +308,13 @@ class ModelCallResult:
     elapsed_seconds: float = 0.0
     image_paths: list[str] | None = None
     prompt_tokens: int = 0
+    cached_prompt_tokens: int = 0
+    cache_hit_rate: float = 0.0
     completion_tokens: int = 0
     total_tokens: int = 0
     cost_usd: float = 0.0
+    savings_usd: float = 0.0
+    system_fingerprint: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -324,9 +330,13 @@ class ModelCallResult:
             "prompt": self.prompt,
             "output": self.output,
             "prompt_tokens": self.prompt_tokens,
+            "cached_prompt_tokens": self.cached_prompt_tokens,
+            "cache_hit_rate": round(self.cache_hit_rate, 4),
             "completion_tokens": self.completion_tokens,
             "total_tokens": self.total_tokens,
             "cost_usd": round(self.cost_usd, 6),
+            "savings_usd": round(self.savings_usd, 6),
+            "system_fingerprint": self.system_fingerprint,
         }
 
 
@@ -474,6 +484,14 @@ class CommitteeRunner:
             raise KeyError(f"Unknown provider: {provider_name}")
         return create_provider_client(provider_name, provider)
 
+    def _assert_model_dispatch_policy(self, model_cfg: dict[str, Any], model: str) -> None:
+        provider_name = str(model_cfg["provider"])
+        endpoint = str(self.providers.get(provider_name, {}).get("base_url") or "")
+        assert_deepseek_model_allowed(model, provider_name=provider_name, base_url=endpoint)
+        extra = self._model_extra_body(model_cfg)
+        if "model" in extra:
+            assert_deepseek_model_allowed(extra["model"], provider_name=provider_name, base_url=endpoint)
+
     def list_provider_models(self, provider_name: str) -> list[str]:
         return self.client_for_provider(provider_name).list_models()
 
@@ -488,6 +506,7 @@ class CommitteeRunner:
     def test_model(self, alias: str) -> str:
         model_cfg = self._model_config(alias)
         provider_name = model_cfg["provider"]
+        self._assert_model_dispatch_policy(model_cfg, model_cfg["model"])
         client = self.client_for_provider(provider_name)
         output, _usage = client.chat(
             model=model_cfg["model"],
@@ -500,6 +519,30 @@ class CommitteeRunner:
             extra_body=self._model_extra_body(model_cfg),
         )
         return output.strip()
+
+    def expected_review_participants(self, model_aliases: Iterable[str] | None = None) -> list[tuple[str, str]]:
+        """Describe the configured calls without invoking a provider.
+
+        Acceptance callers use this before a run so a partial response cannot
+        silently omit one of a model's configured roles.
+        """
+        aliases = list(model_aliases or self.models.keys())
+        planner_alias = str(self.settings.get("orchestrator_model") or "").strip()
+        if planner_alias and planner_alias not in self.models:
+            planner_alias = ""
+        if not planner_alias:
+            planner_alias = next(
+                (alias for alias in aliases if "planner" in (self._model_config(alias).get("roles") or [])), ""
+            )
+        participants = [(planner_alias, "planner")] if planner_alias else []
+        reviewers = [
+            (alias, str(role))
+            for alias in aliases
+            for role in (self._model_config(alias).get("roles") or ["general"])
+            if role != "planner"
+        ]
+        participants.extend(reviewers or [(alias, "general") for alias in aliases])
+        return participants
 
     def run(
         self,
@@ -1104,6 +1147,7 @@ class CommitteeRunner:
         model_cfg = self._model_config(invocation.alias)
         started = time.time()
         try:
+            self._assert_model_dispatch_policy(model_cfg, invocation.model)
             client = self.client_for_provider(invocation.provider)
             image_paths = self._image_paths_for_invocation(invocation)
             temperature = float(model_cfg.get("temperature", 0.2))
@@ -1128,12 +1172,16 @@ class CommitteeRunner:
                 )
             invocation.output = output.strip()
             invocation.ok = True
-            invocation.prompt_tokens = usage.get("prompt_tokens", 0)
-            invocation.completion_tokens = usage.get("completion_tokens", 0)
-            invocation.total_tokens = usage.get("total_tokens", 0)
-            invocation.cost_usd = calculate_cost(
-                invocation.model, invocation.prompt_tokens, invocation.completion_tokens
-            )
+            cost_info = calculate_usage_cost(invocation.model, usage)
+            invocation.prompt_tokens = cost_info["prompt_tokens"]
+            invocation.cached_prompt_tokens = cost_info["cached_tokens"]
+            invocation.cache_hit_rate = cost_info["cache_hit_rate"]
+            invocation.completion_tokens = cost_info["completion_tokens"]
+            invocation.total_tokens = cost_info["total_tokens"]
+            invocation.cost_usd = cost_info["cost_usd"]
+            invocation.savings_usd = cost_info["savings_usd"]
+            meta = getattr(client, "last_response_meta", None) or {}
+            invocation.system_fingerprint = str(meta.get("system_fingerprint") or "")
         except Exception as exc:
             invocation.output = ""
             invocation.ok = False

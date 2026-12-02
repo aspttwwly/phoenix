@@ -74,6 +74,11 @@ export function createStudioApi(options = {}) {
     jevStatus: (reqOptions) => read('/jev/status', reqOptions),
     saveJevKey: (data, reqOptions) => send('POST', '/jev/key', data, reqOptions),
     evaluateJev: (data, reqOptions) => send('POST', '/jev/evaluate', data, reqOptions),
+    deepseekTelemetry: (questId = '', reqOptions) => read(
+      questId ? `/deepseek/telemetry?quest_id=${id(questId)}` : '/deepseek/telemetry',
+      reqOptions,
+    ),
+    probeDeepseekCache: (data = {}, reqOptions) => send('POST', '/deepseek/probe-cache', data, reqOptions),
   }
 }
 

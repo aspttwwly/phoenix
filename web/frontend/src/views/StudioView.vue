@@ -36,6 +36,13 @@
           <i class="st-gov-dot" :class="{ 'is-alert': (modelGovernance?.counts?.alerts || 0) > 0 }" aria-hidden="true"></i>
           模型治理 <span v-if="modelGovernance?.counts?.active" class="st-mono-num">{{ modelGovernance.counts.active }}</span>
         </button>
+        <button type="button" class="st-pill st-di-btn" :aria-expanded="deepInferPanelOpen" @click="openDeepInferPanel">
+          <i class="st-di-dot" :class="{ 'is-ready': deepInferTelemetry?.deepseek_route?.available }" aria-hidden="true"></i>
+          DeepInfer 引擎
+          <span v-if="(deepInferTelemetry?.summary?.total_calls || 0) > 0" class="st-mono-num">
+            {{ Math.round((deepInferTelemetry.summary.overall_cache_hit_rate || 0) * 100) }}%
+          </span>
+        </button>
         <button type="button" class="st-pill st-jev-btn" @click="openJevPanel">
           <i class="st-jev-dot" :class="{ 'is-ready': jevStatus.configured }" aria-hidden="true"></i>
           JEV API
@@ -67,6 +74,17 @@
       :governance="modelGovernance"
       @close="govPanelOpen = false"
       @updated="refreshAll"
+    />
+
+    <StudioDeepSeekPanel
+      v-if="deepInferPanelOpen"
+      :quest="quest"
+      :deterministic="deterministicMode"
+      :seed="deterministicSeed"
+      @close="deepInferPanelOpen = false"
+      @update:deterministic="setDeterministicMode"
+      @update:seed="setDeterministicSeed"
+      @telemetry-updated="deepInferTelemetry = $event"
     />
 
     <p v-if="error" class="st-alert st-alert--error" role="alert">{{ error }}</p>
@@ -296,6 +314,20 @@
             <option :value="3">3 轮</option>
             <option :value="4">4 轮</option>
           </select>
+
+          <label
+            class="st-check-chip"
+            :class="{ 'is-checked': deterministicMode }"
+            title="开启 DeepInfer 确定性复现模式（temperature=0 + 固定 seed + 记录 system_fingerprint）"
+          >
+            <input
+              type="checkbox"
+              :checked="deterministicMode"
+              :disabled="isLoopRunning"
+              @change="setDeterministicMode($event.target.checked)"
+            />
+            <span>🔒 复现模式</span>
+          </label>
 
           <button
             v-if="!isLoopRunning"
@@ -1161,6 +1193,7 @@ import StudioLoomCanvas from '../components/StudioLoomCanvas.vue'
 import StudioJevPanel from '../components/StudioJevPanel.vue'
 import StudioModelGovPanel from '../components/StudioModelGovPanel.vue'
 import StudioFactoryPanel from '../components/StudioFactoryPanel.vue'
+import StudioDeepSeekPanel from '../components/StudioDeepSeekPanel.vue'
 
 const loading = ref(false)
 const busy = ref('')
@@ -1197,6 +1230,44 @@ const editingContract = ref(false)
 const blueprintData = ref(null)
 const jevPanelOpen = ref(false)
 const govPanelOpen = ref(false)
+const deepInferPanelOpen = ref(false)
+const deepInferTelemetry = ref(null)
+const DET_KEY = 'phoenix_studio_deterministic'
+const SEED_KEY = 'phoenix_studio_seed'
+const readDetPref = () => {
+  try {
+    return window?.localStorage?.getItem(DET_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const readSeedPref = () => {
+  try {
+    const raw = Number(window?.localStorage?.getItem(SEED_KEY))
+    return Number.isInteger(raw) && raw >= 0 ? raw : 42
+  } catch {
+    return 42
+  }
+}
+const deterministicMode = ref(readDetPref())
+const deterministicSeed = ref(readSeedPref())
+const setDeterministicMode = (val) => {
+  deterministicMode.value = !!val
+  try {
+    window?.localStorage?.setItem(DET_KEY, deterministicMode.value ? '1' : '0')
+  } catch {
+    // ignore storage failures
+  }
+}
+const setDeterministicSeed = (val) => {
+  const n = Number.isInteger(Number(val)) && Number(val) >= 0 ? Number(val) : 42
+  deterministicSeed.value = n
+  try {
+    window?.localStorage?.setItem(SEED_KEY, String(n))
+  } catch {
+    // ignore storage failures
+  }
+}
 const jevStatus = ref({
   configured: false,
   env_var: 'TYPESAFE_API_KEY',
@@ -1589,13 +1660,27 @@ const loadJevStatus = async () => {
   }
 }
 
+const loadDeepInferTelemetry = async () => {
+  try {
+    const res = await studioApi.deepseekTelemetry(activeQuestId.value || '')
+    if (alive && res) deepInferTelemetry.value = res
+  } catch {
+    // Optional telemetry read
+  }
+}
+
+const openDeepInferPanel = () => {
+  deepInferPanelOpen.value = true
+  loadDeepInferTelemetry()
+}
+
 const openJevPanel = () => {
   jevPanelOpen.value = true
   loadJevStatus()
 }
 
 const refreshAll = async () => {
-  await Promise.all([loadBootstrap({ preserveQuest: true }), loadJevStatus()])
+  await Promise.all([loadBootstrap({ preserveQuest: true }), loadJevStatus(), loadDeepInferTelemetry()])
 }
 
 const createFromTemplate = async (templateId) => {
@@ -1720,6 +1805,8 @@ const triggerSingleGuidance = async () => {
       role: 'diverge',
       focus_note: focusNote.value.trim(),
       auto_verify: true,
+      deterministic: deterministicMode.value,
+      seed: deterministicMode.value ? deterministicSeed.value : null,
     })
     if (res.mode === 'manual_packet') {
       guidancePacket.value = res.packet
@@ -1776,6 +1863,9 @@ const startAutoLoop = async () => {
       reviewer_route_id: loopForm.value.reviewerRouteId || null,
       max_rounds: loopForm.value.maxRounds,
       focus_note: focusNote.value.trim(),
+      deterministic: deterministicMode.value,
+      seed: deterministicMode.value ? deterministicSeed.value : null,
+      prefix_affinity: true,
     })
     notice.value = '多轮自动发散-证伪实验已启动，结果将自动刷新。'
     await loadQuest(quest.value.quest_id)
@@ -2069,6 +2159,7 @@ onMounted(() => {
   globalThis.window?.addEventListener('keydown', onWindowKeydown)
   loadBootstrap({ preserveQuest: false })
   loadJevStatus()
+  loadDeepInferTelemetry()
   pollTimer = setInterval(() => {
     if (!alive || !isLoopRunning.value || !activeQuestId.value || globalThis.document?.visibilityState === 'hidden') return
     loadQuest(activeQuestId.value).catch(() => {})
@@ -2125,6 +2216,8 @@ onUnmounted(() => {
 .st-jev-dot.is-ready { background: #1d8a52; box-shadow: 0 0 0 2px rgba(29, 138, 82, 0.18); }
 .st-gov-dot { width: 7px; height: 7px; border-radius: 50%; background: #2c64a0; display: inline-block; }
 .st-gov-dot.is-alert { background: #c46a18; box-shadow: 0 0 0 2px rgba(196, 106, 24, 0.25); }
+.st-di-dot { width: 7px; height: 7px; border-radius: 50%; background: #64748b; display: inline-block; }
+.st-di-dot.is-ready { background: #0284c7; box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.22); }
 .st-mono-num { font: 11.5px var(--mono); padding: 1px 6px; background: #e8eae0; border-radius: 999px; }
 .st-icon-btn {
   display: inline-flex;

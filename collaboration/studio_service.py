@@ -12,6 +12,7 @@ Keeps Phoenix lightweight as an upstream "brain & laboratory":
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -21,6 +22,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
+
+from phoenix_cost import calculate_usage_cost
 
 from .domain import CollaborationError, canonical_json, text as normalize_text
 from .quant_tasks import QuantTaskService
@@ -78,12 +81,56 @@ CREATE TABLE IF NOT EXISTS studio_learning_exams(
  status TEXT NOT NULL,
  created_at TEXT NOT NULL,
  data_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_model_telemetry(
+ call_id TEXT PRIMARY KEY,
+ quest_id TEXT,
+ route_id TEXT NOT NULL,
+ requested_model TEXT,
+ actual_model TEXT,
+ prefix_hash TEXT,
+ prefix_chars INTEGER NOT NULL DEFAULT 0,
+ suffix_chars INTEGER NOT NULL DEFAULT 0,
+ prompt_tokens INTEGER NOT NULL DEFAULT 0,
+ cached_tokens INTEGER NOT NULL DEFAULT 0,
+ completion_tokens INTEGER NOT NULL DEFAULT 0,
+ cache_hit_rate REAL NOT NULL DEFAULT 0.0,
+ cost_usd REAL NOT NULL DEFAULT 0.0,
+ savings_usd REAL NOT NULL DEFAULT 0.0,
+ ttft_ms INTEGER,
+ elapsed_ms INTEGER,
+ deterministic INTEGER NOT NULL DEFAULT 0,
+ seed INTEGER,
+ system_fingerprint TEXT,
+ created_at TEXT NOT NULL,
+ data_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_telemetry_time ON studio_model_telemetry(created_at DESC);
 """
 
 _VERDICT_RANK = {"GO": 4, "RE_ESTIMATE": 3, "NO_EFFECT": 2, "FAIL_CLOSED": 1, "PENDING": 0}
 _ACTIVE_RUN_LOCK = threading.RLock()
 _ACTIVE_RUN_CANCEL: dict[str, threading.Event] = {}
 _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="phoenix-studio")
+_PREWARM_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phoenix-prewarm")
+_PREWARM_STATE: dict[str, Any] = {"runs": 0, "last_dataset": None, "last_elapsed_ms": None}
+
+
+def _build_prefix_affinity_schedule(routes: list[str], total_rounds: int) -> list[str]:
+    """Group consecutive rounds onto the same model route to keep server-side KV prefix cache hot.
+
+    Example: routes=[A, B], total_rounds=4 -> [A, A, B, B] instead of [A, B, A, B].
+    When total_rounds <= len(routes), each route runs once in declared order.
+    """
+    clean = [r for r in routes if r]
+    if not clean or total_rounds <= 0:
+        return []
+    if len(clean) == 1 or total_rounds <= len(clean):
+        return [clean[i % len(clean)] for i in range(total_rounds)]
+    base, rem = divmod(total_rounds, len(clean))
+    schedule: list[str] = []
+    for idx, route in enumerate(clean):
+        count = base + (1 if idx < rem else 0)
+        schedule.extend([route] * count)
+    return schedule
 
 
 def _err(code: str, message: str, status: int = 409, details: dict[str, Any] | None = None) -> CollaborationError:
@@ -555,9 +602,9 @@ class StudioService:
             "skipped_existing": skipped,
         }
 
-    # ── Prompt Packet Builder (Universal Equal Guidance) ─────────────
+    # ── Prompt Packet Builder (Prefix-Cache Split + Equal Guidance) ──
 
-    def build_guidance_prompt(
+    def build_guidance_messages(
         self,
         quest: dict[str, Any],
         *,
@@ -566,7 +613,13 @@ class StudioService:
         candidates: list[dict[str, Any]] | None = None,
         memories: list[dict[str, Any]] | None = None,
         round_index: int = 1,
-    ) -> str:
+    ) -> dict[str, Any]:
+        """Split guidance context into an immutable byte-identical `system` prefix and a volatile `user` suffix.
+
+        Keeping quest objective, constraints, Monthly WFO rules, default indicator periods,
+        verifier schema and JSON output contract inside `messages[0]` (system) ensures
+        DeepSeek KV prefix caching hits across rounds 1..N of the same quest.
+        """
         cands = candidates or []
         mems = memories or []
         failure_mems = [m for m in mems if m.get("kind") == "failure"][:10]
@@ -640,21 +693,37 @@ class StudioService:
                 ],
             }
 
-        sections = [
+        # ── 1) IMMUTABLE SYSTEM PREFIX (byte-identical across rounds 1..N of this quest) ──
+        static_sections = [
             f"# Phoenix 研究工作室 · {quest['title']} ({quest['quest_id']})",
-            f"## 角色任务\n{role_instructions.get(role, role_instructions['diverge'])}",
             f"## 研究目标\n{quest['objective']}",
             "## 验收标准\n" + ("\n".join(f"- {x}" for x in quest.get("acceptance_criteria") or []) or "- 见目标"),
             "## 不可违背硬约束（红线）\n" + ("\n".join(f"- {x}" for x in quest.get("hard_constraints") or []) or "- 无"),
         ]
         if quest.get("domain") == "strategy" and quest.get("verifier_id") == "walk_forward_v1":
             ind_lines = "\n".join(f"- {k}: {v}" for k, v in DEFAULT_INDICATOR_PERIODS.items())
-            sections.append(
+            static_sections.append(
                 "## 平台固定策略研发协议（Walk-Forward 三窗滚动 · 防泄露 · 中频 10/20/60/90 默认周期）\n"
                 + "\n".join(f"- {rule}" for rule in STRATEGY_MONTHLY_WFO_PROTOCOL)
                 + "\n\n### 理论论证默认指标周期表（严禁在理论论证阶段随意魔改周期）\n"
                 + ind_lines
             )
+        static_sections.extend(
+            [
+                "## 允许探索的自由空间\n" + ("\n".join(f"- {x}" for x in quest.get("freedom_space") or []) or "- 自由探索"),
+                "## 推荐跨界视角\n" + ("、".join(quest.get("cross_domain_lenses") or []) or "控制论、信息论、博弈论、数学建模"),
+                f"## 绑定验证器与门槛\nverifier_id: {quest['verifier_id']}\ngates: {json.dumps(quest.get('gates', {}), ensure_ascii=False, sort_keys=True)}\nspec 结构提示: {json.dumps(quest.get('spec_schema_hint', {}), ensure_ascii=False, sort_keys=True)}",
+                "## 输出格式（严格只输出一个 ```json 代码块，确保可被程序解析）\n```json\n"
+                + json.dumps(output_example, ensure_ascii=False, indent=2)
+                + "\n```",
+            ]
+        )
+        system_prefix = "\n\n".join(static_sections)
+
+        # ── 2) VOLATILE PER-ROUND USER SUFFIX (changes every round without invalidating system KV cache) ──
+        dynamic_sections = [
+            f"## 本轮角色任务\n{role_instructions.get(role, role_instructions['diverge'])}",
+        ]
         if quest.get("domain") == "strategy":
             try:
                 from .strategy_factory import build_factory_overview, format_factory_prompt_section
@@ -664,30 +733,54 @@ class StudioService:
                     factory_ov = build_factory_overview(conn, quest=quest, candidates=cands)
                 factory_sec = format_factory_prompt_section(factory_ov)
                 if factory_sec:
-                    sections.append(factory_sec)
+                    dynamic_sections.append(factory_sec)
             except Exception:
                 pass
-        sections.extend(
-            [
-                "## 允许探索的自由空间\n" + ("\n".join(f"- {x}" for x in quest.get("freedom_space") or []) or "- 自由探索"),
-                "## 推荐跨界视角\n" + ("、".join(quest.get("cross_domain_lenses") or []) or "控制论、信息论、博弈论、数学建模"),
-                f"## 绑定验证器与门槛\nverifier_id: {quest['verifier_id']}\ngates: {json.dumps(quest.get('gates', {}), ensure_ascii=False)}\nspec 结构提示: {json.dumps(quest.get('spec_schema_hint', {}), ensure_ascii=False)}",
-            ]
-        )
         if focus_note.strip():
-            sections.append(f"## 所有者本轮聚焦提示\n{focus_note.strip()}")
+            dynamic_sections.append(f"## 所有者本轮聚焦提示\n{focus_note.strip()}")
         if prior_lines:
-            sections.append("## 本课题已有候选实测结果（请勿重复）\n" + "\n".join(prior_lines))
+            dynamic_sections.append("## 本课题已有候选实测结果（请勿重复）\n" + "\n".join(prior_lines))
         if fail_lines:
-            sections.append("## 历史已证伪 / 避坑记忆（切勿重踩）\n" + "\n".join(fail_lines))
+            dynamic_sections.append("## 历史已证伪 / 避坑记忆（切勿重踩）\n" + "\n".join(fail_lines))
         if find_lines:
-            sections.append("## 历史有效发现与知识卡片\n" + "\n".join(find_lines))
-        sections.append(
-            "## 输出格式（严格只输出一个 ```json 代码块，确保可被程序解析）\n```json\n"
-            + json.dumps(output_example, ensure_ascii=False, indent=2)
-            + "\n```"
-        )
-        return "\n\n".join(sections)
+            dynamic_sections.append("## 历史有效发现与知识卡片\n" + "\n".join(find_lines))
+        user_suffix = "\n\n".join(dynamic_sections)
+
+        prefix_hash = hashlib.sha256(system_prefix.encode("utf-8")).hexdigest()[:16]
+        prefix_chars = len(system_prefix)
+        suffix_chars = len(user_suffix)
+        return {
+            "system": system_prefix,
+            "user": user_suffix,
+            "messages": [
+                {"role": "system", "content": system_prefix},
+                {"role": "user", "content": user_suffix},
+            ],
+            "prompt": f"{system_prefix}\n\n{user_suffix}",
+            "prefix_hash": prefix_hash,
+            "prefix_chars": prefix_chars,
+            "suffix_chars": suffix_chars,
+            "prefix_ratio": round(prefix_chars / max(1, prefix_chars + suffix_chars), 4),
+        }
+
+    def build_guidance_prompt(
+        self,
+        quest: dict[str, Any],
+        *,
+        role: str = "diverge",
+        focus_note: str = "",
+        candidates: list[dict[str, Any]] | None = None,
+        memories: list[dict[str, Any]] | None = None,
+        round_index: int = 1,
+    ) -> str:
+        return self.build_guidance_messages(
+            quest,
+            role=role,
+            focus_note=focus_note,
+            candidates=candidates,
+            memories=memories,
+            round_index=round_index,
+        )["prompt"]
 
     def export_guidance_packet(
         self,
@@ -700,7 +793,7 @@ class StudioService:
         detail = self.get_quest_detail(quest_id)
         quest = detail["quest"]
         route = self._find_route(target_route_id)
-        prompt = self.build_guidance_prompt(
+        built = self.build_guidance_messages(
             quest,
             role=role,
             focus_note=focus_note,
@@ -714,9 +807,80 @@ class StudioService:
             "route_label": f"{route['display_model']} · {route['client_name']}",
             "dispatch_mode": route["dispatch_mode"],
             "requested_model": route.get("requested_model"),
-            "prompt": prompt,
+            "prompt": built["prompt"],
+            "prefix_hash": built["prefix_hash"],
+            "prefix_chars": built["prefix_chars"],
+            "suffix_chars": built["suffix_chars"],
+            "prefix_ratio": built["prefix_ratio"],
             "generated_at": _now(),
         }
+
+    # ── DeepInfer-Inspired Read-Only Async Pre-Warm & Telemetry ──────
+
+    def _prewarm_wfo_async(self, quest: dict[str, Any] | None) -> None:
+        """Overlap CPU read-only WFO dataset/feature pre-loading with remote LLM latency."""
+        if not isinstance(quest, dict) or quest.get("verifier_id") != "walk_forward_v1":
+            return
+        vcfg = quest.get("verifier_config") or {}
+        ds_path = vcfg.get("dataset_path")
+
+        def _worker() -> None:
+            try:
+                from .walk_forward_verifier import _precompute_wfo_features, load_wfo_dataset
+
+                t0 = time.monotonic()
+                ds, src = load_wfo_dataset(ds_path)
+                _precompute_wfo_features(ds, truncate_before=None)
+                _PREWARM_STATE["runs"] = int(_PREWARM_STATE.get("runs") or 0) + 1
+                _PREWARM_STATE["last_dataset"] = str(src)
+                _PREWARM_STATE["last_elapsed_ms"] = max(0, int(round((time.monotonic() - t0) * 1000)))
+            except Exception:
+                pass
+
+        try:
+            _PREWARM_EXECUTOR.submit(_worker)
+        except Exception:
+            pass
+
+    def _record_model_telemetry(self, entry: dict[str, Any]) -> None:
+        try:
+            with self.store._connection() as conn:
+                _ensure_schema(conn)
+                conn.execute(
+                    """INSERT OR REPLACE INTO studio_model_telemetry(
+                        call_id, quest_id, route_id, requested_model, actual_model,
+                        prefix_hash, prefix_chars, suffix_chars,
+                        prompt_tokens, cached_tokens, completion_tokens, cache_hit_rate,
+                        cost_usd, savings_usd, ttft_ms, elapsed_ms,
+                        deterministic, seed, system_fingerprint, created_at, data_json
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        entry["call_id"],
+                        entry.get("quest_id"),
+                        entry["route_id"],
+                        entry.get("requested_model"),
+                        entry.get("actual_model"),
+                        entry.get("prefix_hash"),
+                        int(entry.get("prefix_chars") or 0),
+                        int(entry.get("suffix_chars") or 0),
+                        int(entry.get("prompt_tokens") or 0),
+                        int(entry.get("cached_tokens") or 0),
+                        int(entry.get("completion_tokens") or 0),
+                        float(entry.get("cache_hit_rate") or 0.0),
+                        float(entry.get("cost_usd") or 0.0),
+                        float(entry.get("savings_usd") or 0.0),
+                        entry.get("ttft_ms"),
+                        entry.get("elapsed_ms"),
+                        1 if entry.get("deterministic") else 0,
+                        entry.get("seed"),
+                        entry.get("system_fingerprint"),
+                        entry["created_at"],
+                        json.dumps(redact(entry), ensure_ascii=False),
+                    ),
+                )
+                conn.commit()
+        except Exception:
+            pass
 
     # ── Model Runner Invocation (Unified across all automatic routes) ─
 
@@ -729,6 +893,11 @@ class StudioService:
         role: str = "planner",
         timeout_seconds: int = 120,
         cancel_event: threading.Event | None = None,
+        messages: list[dict[str, Any]] | None = None,
+        prefix_meta: dict[str, Any] | None = None,
+        deterministic: bool = False,
+        seed: int | None = None,
+        prewarm_quest: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         route = self._find_route(route_id)
         if route["dispatch_mode"] == "manual_handoff":
@@ -737,14 +906,60 @@ class StudioService:
                 f"{route['display_model']} · {route['client_name']} 为人工接手路线，请使用「复制跨界引导包」并导入返回结果。",
                 409,
             )
+        if prewarm_quest is not None:
+            self._prewarm_wfo_async(prewarm_quest)
+        pmeta = prefix_meta or {}
         if self._route_invoker is not None:
-            return self._route_invoker(
-                route_id=route_id,
-                prompt=prompt,
-                quest_id=quest_id,
-                role=role,
-                timeout_seconds=timeout_seconds,
+            call_kwargs: dict[str, Any] = {
+                "route_id": route_id,
+                "prompt": prompt,
+                "quest_id": quest_id,
+                "role": role,
+                "timeout_seconds": timeout_seconds,
+            }
+            try:
+                sig = inspect.signature(self._route_invoker)
+                params = sig.parameters
+                accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+                if accepts_var_kw or "messages" in params:
+                    call_kwargs["messages"] = messages or [{"role": "user", "content": prompt}]
+                if accepts_var_kw or "deterministic" in params:
+                    call_kwargs["deterministic"] = deterministic
+                if accepts_var_kw or "seed" in params:
+                    call_kwargs["seed"] = seed
+            except (TypeError, ValueError):
+                pass
+            receipt = self._route_invoker(**call_kwargs)
+            cost_info = calculate_usage_cost(
+                str(receipt.get("actual_model") or receipt.get("requested_model") or ""),
+                receipt.get("usage"),
             )
+            self._record_model_telemetry(
+                {
+                    "call_id": receipt.get("receipt_id") or _id("stel"),
+                    "quest_id": quest_id,
+                    "route_id": route_id,
+                    "requested_model": receipt.get("requested_model"),
+                    "actual_model": receipt.get("actual_model"),
+                    "prefix_hash": pmeta.get("prefix_hash"),
+                    "prefix_chars": pmeta.get("prefix_chars", 0),
+                    "suffix_chars": pmeta.get("suffix_chars", len(prompt)),
+                    "prompt_tokens": cost_info["prompt_tokens"],
+                    "cached_tokens": cost_info["cached_tokens"],
+                    "completion_tokens": cost_info["completion_tokens"],
+                    "cache_hit_rate": cost_info["cache_hit_rate"],
+                    "cost_usd": cost_info["cost_usd"],
+                    "savings_usd": cost_info["savings_usd"],
+                    "ttft_ms": receipt.get("ttft_ms"),
+                    "elapsed_ms": receipt.get("elapsed_ms")
+                    or (int(round(float(receipt.get("elapsed_seconds") or 0) * 1000)) if receipt.get("elapsed_seconds") is not None else None),
+                    "deterministic": bool(deterministic),
+                    "seed": seed if deterministic else None,
+                    "system_fingerprint": receipt.get("system_fingerprint"),
+                    "created_at": _now(),
+                }
+            )
+            return receipt
 
         from runners.base import RunnerRequest
         from runners.factory import create_runner
@@ -760,6 +975,7 @@ class StudioService:
         data_root = self.store.project_root.resolve()
         work_dir = data_root / "collaboration_data" / "agent_workspaces" / session_id
         work_dir.mkdir(parents=True, exist_ok=True)
+        resolved_messages = messages if (isinstance(messages, list) and messages) else [{"role": "user", "content": prompt}]
         request = RunnerRequest(
             run_id=run_id,
             task_id=quest_id,
@@ -768,10 +984,12 @@ class StudioService:
             profile=profile,
             native_session_id=None,
             prompt=prompt,
-            messages=[{"role": "user", "content": prompt}],
+            messages=resolved_messages,
             work_dir=work_dir,
             timeout_seconds=timeout_seconds,
             data_root=data_root,
+            deterministic=bool(deterministic),
+            seed=seed if (deterministic or seed is not None) else None,
         )
         runner = create_runner(profile, self.source_root)
         started = time.monotonic()
@@ -781,6 +999,7 @@ class StudioService:
             cancelled=lambda: bool(cancel_event and cancel_event.is_set()),
         )
         elapsed = round(time.monotonic() - started, 2)
+        elapsed_ms = result.elapsed_ms if result.elapsed_ms is not None else max(0, int(round(elapsed * 1000)))
         if result.status != "completed" or not (result.text or "").strip():
             raise _err(
                 "studio_model_call_failed",
@@ -788,6 +1007,31 @@ class StudioService:
                 502,
             )
         actual_model = result.actual_model
+        cost_info = calculate_usage_cost(str(actual_model or profile.get("model") or ""), result.usage)
+        self._record_model_telemetry(
+            {
+                "call_id": run_id,
+                "quest_id": quest_id,
+                "route_id": route_id,
+                "requested_model": profile.get("model"),
+                "actual_model": actual_model,
+                "prefix_hash": pmeta.get("prefix_hash"),
+                "prefix_chars": pmeta.get("prefix_chars", 0),
+                "suffix_chars": pmeta.get("suffix_chars", len(prompt)),
+                "prompt_tokens": cost_info["prompt_tokens"],
+                "cached_tokens": cost_info["cached_tokens"],
+                "completion_tokens": cost_info["completion_tokens"],
+                "cache_hit_rate": cost_info["cache_hit_rate"],
+                "cost_usd": cost_info["cost_usd"],
+                "savings_usd": cost_info["savings_usd"],
+                "ttft_ms": result.ttft_ms,
+                "elapsed_ms": elapsed_ms,
+                "deterministic": bool(deterministic),
+                "seed": (seed if seed is not None else 42) if deterministic else None,
+                "system_fingerprint": result.system_fingerprint,
+                "created_at": _now(),
+            }
+        )
         return {
             "receipt_id": run_id,
             "route_id": route_id,
@@ -797,7 +1041,19 @@ class StudioService:
             "actual_model_display": actual_model or "未确认",
             "native_session_id": result.native_session_id,
             "elapsed_seconds": elapsed,
+            "elapsed_ms": elapsed_ms,
+            "ttft_ms": result.ttft_ms,
+            "system_fingerprint": result.system_fingerprint,
+            "deterministic": bool(deterministic),
+            "seed": (seed if seed is not None else 42) if deterministic else None,
+            "prefix_hash": pmeta.get("prefix_hash"),
+            "prefix_chars": pmeta.get("prefix_chars", 0),
+            "suffix_chars": pmeta.get("suffix_chars", 0),
             "usage": result.usage,
+            "cached_tokens": cost_info["cached_tokens"],
+            "cache_hit_rate": cost_info["cache_hit_rate"],
+            "cost_usd": cost_info["cost_usd"],
+            "savings_usd": cost_info["savings_usd"],
             "text": redact(result.text),
         }
 
@@ -1160,6 +1416,8 @@ class StudioService:
         role: str = "diverge",
         focus_note: str = "",
         auto_verify: bool = True,
+        deterministic: bool = False,
+        seed: int | None = None,
     ) -> dict[str, Any]:
         """Any model can lead/diverge a single round directly (or emit a copyable packet for manual routes)."""
         route = self._find_route(route_id)
@@ -1170,7 +1428,7 @@ class StudioService:
             }
         detail = self.get_quest_detail(quest_id)
         quest = detail["quest"]
-        prompt = self.build_guidance_prompt(
+        built = self.build_guidance_messages(
             quest,
             role=role,
             focus_note=focus_note,
@@ -1178,7 +1436,17 @@ class StudioService:
             memories=detail["memories"],
             round_index=1,
         )
-        receipt = self._invoke_route(route_id, prompt, quest_id=quest_id, role="planner")
+        receipt = self._invoke_route(
+            route_id,
+            built["prompt"],
+            quest_id=quest_id,
+            role="planner",
+            messages=built["messages"],
+            prefix_meta=built,
+            deterministic=deterministic,
+            seed=seed,
+            prewarm_quest=quest,
+        )
         parsed = _extract_json_object(receipt["text"])
         items = parsed.get("hypotheses")
         if items is None and any(k in parsed for k in ("name", "hypothesis", "spec")):
@@ -1902,6 +2170,9 @@ class StudioService:
         max_rounds: int | None = None,
         focus_note: str = "",
         synchronous: bool = False,
+        deterministic: bool = False,
+        seed: int | None = None,
+        prefix_affinity: bool = True,
     ) -> dict[str, Any]:
         with self.store._connection() as conn:
             _ensure_schema(conn)
@@ -1938,6 +2209,9 @@ class StudioService:
             "reviewer_route_id": reviewer_route_id,
             "max_rounds": rounds_limit,
             "focus_note": focus_note.strip()[:2000],
+            "deterministic": bool(deterministic),
+            "seed": (seed if seed is not None else 42) if deterministic else None,
+            "prefix_affinity": bool(prefix_affinity),
             "current_round": 0,
             "model_calls": 0,
             "candidates_evaluated": 0,
@@ -2011,9 +2285,16 @@ class StudioService:
                 )
                 self._save_run(run)
 
-            # Rounds 1..max_rounds: rotate chosen diverger models -> parse -> optional red-team -> verify -> feedback
+            # Rounds 1..max_rounds: prefix-affinity grouped routes -> parse -> optional red-team -> verify -> feedback
             diverger_routes = run["diverger_route_ids"]
-            for round_idx in range(1, int(run["max_rounds"]) + 1):
+            max_rounds_int = int(run["max_rounds"])
+            if run.get("prefix_affinity", True):
+                route_schedule = _build_prefix_affinity_schedule(diverger_routes, max_rounds_int)
+            else:
+                route_schedule = [diverger_routes[i % len(diverger_routes)] for i in range(max_rounds_int)]
+            run_det = bool(run.get("deterministic", False))
+            run_seed = run.get("seed")
+            for round_idx in range(1, max_rounds_int + 1):
                 if cancel_event.is_set():
                     run["stop_reason"] = "用户手动停止"
                     break
@@ -2029,12 +2310,12 @@ class StudioService:
                     run["stop_reason"] = f"达到模型调用上限（{max_calls}）"
                     break
 
-                route_id = diverger_routes[(round_idx - 1) % len(diverger_routes)]
+                route_id = route_schedule[round_idx - 1]
                 run["current_round"] = round_idx
                 run["progress"] = f"第 {round_idx}/{run['max_rounds']} 轮：由 {route_id} 发散并提出可证伪候选"
                 self._save_run(run)
 
-                prompt = self.build_guidance_prompt(
+                built = self.build_guidance_messages(
                     quest,
                     role="diverge" if round_idx == 1 and not detail["candidates"] else "refine",
                     focus_note=run.get("focus_note", ""),
@@ -2044,7 +2325,17 @@ class StudioService:
                 )
                 remaining_s = max(15, min(120, int(wall_limit - (time.monotonic() - started))))
                 receipt = self._invoke_route(
-                    route_id, prompt, quest_id=quest_id, role="planner", timeout_seconds=remaining_s, cancel_event=cancel_event
+                    route_id,
+                    built["prompt"],
+                    quest_id=quest_id,
+                    role="planner",
+                    timeout_seconds=remaining_s,
+                    cancel_event=cancel_event,
+                    messages=built["messages"],
+                    prefix_meta=built,
+                    deterministic=run_det,
+                    seed=run_seed,
+                    prewarm_quest=quest,
                 )
                 run["model_calls"] += 1
                 run["receipts"].append({k: v for k, v in receipt.items() if k != "text"})
@@ -2187,14 +2478,22 @@ class StudioService:
                 ),
             }
 
-        prompt = self.build_guidance_prompt(
+        built = self.build_guidance_messages(
             quest,
             role="examiner",
             focus_note=focus_note,
             candidates=detail["candidates"],
             memories=detail["memories"],
         )
-        receipt = self._invoke_route(examiner_route_id, prompt, quest_id=quest_id, role="reviewer", timeout_seconds=90)
+        receipt = self._invoke_route(
+            examiner_route_id,
+            built["prompt"],
+            quest_id=quest_id,
+            role="reviewer",
+            timeout_seconds=90,
+            messages=built["messages"],
+            prefix_meta=built,
+        )
         parsed = _extract_json_object(receipt["text"])
         questions = parsed.get("questions") if isinstance(parsed.get("questions"), list) else []
         if not questions:
@@ -2360,4 +2659,261 @@ class StudioService:
             "markdown": markdown,
             "winners_count": len(winners),
             "exported_at": _now(),
+        }
+
+    # ── DeepSeek / DeepInfer Engine Telemetry & Live Prefix-Cache Probe ──
+
+    def get_deepseek_telemetry(self, *, quest_id: str | None = None, limit: int = 20) -> dict[str, Any]:
+        """Return aggregated prefix-cache hit rate, TTFT, cost savings, determinism & WFO engine stats."""
+        rows: list[dict[str, Any]] = []
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            cur = conn.execute(
+                """SELECT call_id, quest_id, route_id, requested_model, actual_model,
+                          prefix_hash, prefix_chars, suffix_chars,
+                          prompt_tokens, cached_tokens, completion_tokens, cache_hit_rate,
+                          cost_usd, savings_usd, ttft_ms, elapsed_ms,
+                          deterministic, seed, system_fingerprint, created_at
+                   FROM studio_model_telemetry
+                   ORDER BY created_at DESC
+                   LIMIT ?""",
+                (max(1, min(100, int(limit))),),
+            )
+            for r in cur.fetchall():
+                rows.append(
+                    {
+                        "call_id": r[0],
+                        "quest_id": r[1],
+                        "route_id": r[2],
+                        "requested_model": r[3],
+                        "actual_model": r[4],
+                        "prefix_hash": r[5],
+                        "prefix_chars": int(r[6] or 0),
+                        "suffix_chars": int(r[7] or 0),
+                        "prompt_tokens": int(r[8] or 0),
+                        "cached_tokens": int(r[9] or 0),
+                        "completion_tokens": int(r[10] or 0),
+                        "cache_hit_rate": round(float(r[11] or 0.0), 4),
+                        "cost_usd": round(float(r[12] or 0.0), 6),
+                        "savings_usd": round(float(r[13] or 0.0), 6),
+                        "ttft_ms": r[14],
+                        "elapsed_ms": r[15],
+                        "deterministic": bool(r[16]),
+                        "seed": r[17],
+                        "system_fingerprint": r[18],
+                        "created_at": r[19],
+                    }
+                )
+            agg = conn.execute(
+                """SELECT COUNT(*),
+                          COALESCE(SUM(prompt_tokens), 0),
+                          COALESCE(SUM(cached_tokens), 0),
+                          COALESCE(SUM(completion_tokens), 0),
+                          COALESCE(SUM(cost_usd), 0.0),
+                          COALESCE(SUM(savings_usd), 0.0),
+                          COALESCE(SUM(deterministic), 0),
+                          COALESCE(SUM(prefix_chars), 0),
+                          COALESCE(SUM(suffix_chars), 0)
+                   FROM studio_model_telemetry"""
+            ).fetchone()
+            ttft_rows = [
+                int(x[0])
+                for x in conn.execute(
+                    "SELECT ttft_ms FROM studio_model_telemetry WHERE ttft_ms IS NOT NULL ORDER BY ttft_ms ASC"
+                ).fetchall()
+            ]
+        total_calls = int(agg[0] or 0)
+        tot_prompt = int(agg[1] or 0)
+        tot_cached = int(agg[2] or 0)
+        tot_completion = int(agg[3] or 0)
+        tot_cost = round(float(agg[4] or 0.0), 6)
+        tot_savings = round(float(agg[5] or 0.0), 6)
+        det_calls = int(agg[6] or 0)
+        tot_prefix_chars = int(agg[7] or 0)
+        tot_suffix_chars = int(agg[8] or 0)
+
+        avg_ttft = round(sum(ttft_rows) / len(ttft_rows), 1) if ttft_rows else None
+        p50_ttft = ttft_rows[len(ttft_rows) // 2] if ttft_rows else None
+
+        # Check DeepSeek V4.1 Flash route readiness
+        catalog = self.routes()
+        all_routes = [*catalog.get("primary_routes", []), *catalog.get("alternate_routes", [])]
+        ds_route = next(
+            (r for r in all_routes if "deepseek" in str(r.get("route_id", "")).lower() or "deepseek" in str(r.get("requested_model", "")).lower()),
+            None,
+        )
+
+        # Current quest prefix-split preview (helps verify byte-identical prefix share before calling)
+        quest_prefix_preview = None
+        if quest_id:
+            try:
+                detail = self.get_quest_detail(quest_id)
+                built = self.build_guidance_messages(
+                    detail["quest"],
+                    role="refine",
+                    candidates=detail["candidates"],
+                    memories=detail["memories"],
+                    round_index=1,
+                )
+                quest_prefix_preview = {
+                    "quest_id": quest_id,
+                    "prefix_hash": built["prefix_hash"],
+                    "prefix_chars": built["prefix_chars"],
+                    "suffix_chars": built["suffix_chars"],
+                    "prefix_ratio": built["prefix_ratio"],
+                }
+            except Exception:
+                quest_prefix_preview = None
+
+        wfo_stats: dict[str, Any] = {}
+        try:
+            from .walk_forward_verifier import get_wfo_engine_stats
+
+            wfo_stats = get_wfo_engine_stats()
+        except Exception:
+            wfo_stats = {}
+
+        return {
+            "schema": "phoenix-deepinfer-telemetry/v1",
+            "summary": {
+                "total_calls": total_calls,
+                "total_prompt_tokens": tot_prompt,
+                "total_cached_tokens": tot_cached,
+                "total_completion_tokens": tot_completion,
+                "overall_cache_hit_rate": round(tot_cached / tot_prompt, 4) if tot_prompt > 0 else 0.0,
+                "total_cost_usd": tot_cost,
+                "total_savings_usd": tot_savings,
+                "avg_ttft_ms": avg_ttft,
+                "p50_ttft_ms": p50_ttft,
+                "deterministic_calls": det_calls,
+                "avg_prefix_share": round(tot_prefix_chars / max(1, tot_prefix_chars + tot_suffix_chars), 4)
+                if (tot_prefix_chars + tot_suffix_chars) > 0
+                else 0.0,
+            },
+            "deepseek_route": {
+                "route_id": ds_route["route_id"] if ds_route else "dsh-deepseek-flash",
+                "display_model": ds_route["display_model"] if ds_route else "DeepSeek V4.1 Flash",
+                "requested_model": ds_route.get("requested_model") if ds_route else "deepseek-flash",
+                "available": bool(ds_route and ds_route.get("enabled") and ds_route.get("dispatch_mode") != "manual_handoff"),
+                "capability_status": ds_route.get("capability_status") if ds_route else "unavailable",
+                "blocked_reasons": ds_route.get("blocked_reasons", []) if ds_route else ["未检测到 DeepSeek 讨论配置"],
+            },
+            "pillars": [
+                {"id": "prefix_split", "name": "前缀缓存分家（System 冻结 + User 置尾）", "active": True},
+                {"id": "block_eviction", "name": "P2 历史整页翻篇裁剪（4 条对齐）", "active": True},
+                {"id": "affinity_prewarm", "name": "前缀亲和排班 + WFO 只读异步预热", "active": True, "prewarm_runs": _PREWARM_STATE.get("runs", 0)},
+                {"id": "deterministic", "name": "批次不变复现开关（temp=0 + seed + 指纹）", "active": True},
+                {"id": "wfo_causal_cache", "name": "WFO 因果特征向量复用 + 双精度平手锁定", "active": True},
+            ],
+            "quest_prefix_preview": quest_prefix_preview,
+            "wfo_engine": {**wfo_stats, "prewarm": dict(_PREWARM_STATE)},
+            "recent_calls": rows,
+        }
+
+    def probe_deepseek_prefix_cache(
+        self,
+        *,
+        route_id: str = "dsh-deepseek-flash",
+        deterministic: bool = True,
+        seed: int = 42,
+        quest_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Explicit user-triggered 2-turn live probe measuring real KV prefix-cache hit, TTFT & determinism."""
+        # Build a realistic >= 1,600-token immutable Phoenix WFO rulebook prefix so prefix caching activates cleanly
+        ind_lines = "\n".join(f"- {k}: {v}" for k, v in DEFAULT_INDICATOR_PERIODS.items())
+        rule_lines = "\n".join(f"- {r}" for r in STRATEGY_MONTHLY_WFO_PROTOCOL)
+        stable_system = (
+            "# Phoenix Research Studio · DeepInfer 前缀缓存与确定性复现探针基座\n"
+            "以下为 Phoenix 量化研发与跨界学习的固定规范文档（跨轮次字节级不变，用于验证服务端 KV Prefix Cache 命中率）：\n\n"
+            "## 1. Walk-Forward 滚动回测与防泄露协议\n"
+            f"{rule_lines}\n\n"
+            "## 2. 中频默认指标周期表\n"
+            f"{ind_lines}\n\n"
+            "## 3. 6+1 关毕业准出与三通道 G7 裁决说明\n"
+            "- G1 防泄露与定义一致：100% 通过 T-1/T+1 中点截断检验，严禁前视。\n"
+            "- G2 素颜三窗盈利与风控：12/18/24 月三窗至少 2/3 窗口 1.5x 净利 > 0，校正夏普达标，回撤 <= 18%。\n"
+            "- G3 成本抗压与参数高原：1.0x -> 1.5x -> 2.0x 单调平滑，邻域 >= 70% 正收益。\n"
+            "- G4 广域扩池泛化：60–120 股三分均衡开发池。\n"
+            "- G5 正交性与试验预算：日收益相关系数 r <= 0.60。\n"
+            "- G6 低自由度与交接三件套：弹性参数 3–6 轴，齐备 handoff.json + Golden Parity + Hard Invariants。\n"
+            "- G7 超越在役基线：通道 A 全面胜出 / 通道 B 痛点期保护 / 通道 C 70-30 正交增厚。\n\n"
+            "## 4. 参考对照条款（固定长上下文缓存测试段）\n"
+            + "\n".join(
+                f"- 条款 P-{i:02d}：在严格 T-1 因果窗口内，所有截面均值、标准差、分位数与选股排名必须采用 float64 双精度并附带固定代码平手键，严禁跨期引入任何未来开盘或收盘信息；同时 1.0x/1.5x/2.0x 成本阶梯与 A 股涨跌停/停牌/整手规则保持全开。"
+                for i in range(1, 25)
+            )
+            + "\n\n请极简回答用户问题（不超过 25 字），不要复述规范。"
+        )
+        prefix_hash = hashlib.sha256(stable_system.encode("utf-8")).hexdigest()[:16]
+        probe_quest_id = quest_id or "probe_deepinfer_cache"
+        turns = [
+            ("round_1_cold", "请只回答：中频理论论证里，ATR 默认周期和长均线默认替代 120 日的周期分别是多少天？"),
+            ("round_2_warm", "请只回答：G7 三通道中，通道 C 的正交合成权重比例是多少？"),
+        ]
+        results = []
+        for tag, question in turns:
+            msgs = [
+                {"role": "system", "content": stable_system},
+                {"role": "user", "content": question},
+            ]
+            pmeta = {
+                "prefix_hash": prefix_hash,
+                "prefix_chars": len(stable_system),
+                "suffix_chars": len(question),
+            }
+            rec = self._invoke_route(
+                route_id,
+                stable_system + "\n\n" + question,
+                quest_id=probe_quest_id,
+                role="planner",
+                timeout_seconds=60,
+                messages=msgs,
+                prefix_meta=pmeta,
+                deterministic=deterministic,
+                seed=seed,
+            )
+            results.append(
+                {
+                    "turn": tag,
+                    "receipt_id": rec.get("receipt_id"),
+                    "actual_model": rec.get("actual_model") or rec.get("requested_model"),
+                    "prompt_tokens": (rec.get("usage") or {}).get("prompt_tokens") or (rec.get("usage") or {}).get("input_tokens") or 0,
+                    "cached_tokens": rec.get("cached_tokens", 0),
+                    "cache_hit_rate": rec.get("cache_hit_rate", 0.0),
+                    "ttft_ms": rec.get("ttft_ms"),
+                    "elapsed_ms": rec.get("elapsed_ms"),
+                    "cost_usd": rec.get("cost_usd", 0.0),
+                    "savings_usd": rec.get("savings_usd", 0.0),
+                    "system_fingerprint": rec.get("system_fingerprint"),
+                    "reply_excerpt": str(rec.get("text") or "")[:120],
+                }
+            )
+        r1, r2 = results[0], results[1]
+        hit_confirmed = (r2["cached_tokens"] > 0) or (r2["cache_hit_rate"] >= 0.25)
+        ttft_speedup = (
+            round(r1["ttft_ms"] / r2["ttft_ms"], 2)
+            if (r1.get("ttft_ms") and r2.get("ttft_ms") and r2["ttft_ms"] > 0)
+            else None
+        )
+        verdict = "PREFIX_CACHE_CONFIRMED" if hit_confirmed else "CACHE_NOT_REPORTED"
+        summary = (
+            f"第 2 轮命中前缀缓存 {r2['cached_tokens']}/{r2['prompt_tokens']} tokens（{r2['cache_hit_rate'] * 100:.1f}%），"
+            + (f"TTFT {r1['ttft_ms']}ms → {r2['ttft_ms']}ms（{ttft_speedup}x）；" if ttft_speedup else "")
+            + "服务端真实支持 KV 前缀缓存！"
+            if hit_confirmed
+            else f"两轮均正常返回（{r2['prompt_tokens']} tokens），但接口 usage 未报告缓存命中字段（当前代理或套餐可能未透传 prompt_cache_hit_tokens）。"
+        )
+        return {
+            "schema": "phoenix-deepinfer-probe/v1",
+            "route_id": route_id,
+            "prefix_hash": prefix_hash,
+            "prefix_chars": len(stable_system),
+            "deterministic": deterministic,
+            "seed": seed if deterministic else None,
+            "verdict": verdict,
+            "cache_confirmed": hit_confirmed,
+            "ttft_speedup": ttft_speedup,
+            "summary": summary,
+            "rounds": results,
+            "probed_at": _now(),
         }

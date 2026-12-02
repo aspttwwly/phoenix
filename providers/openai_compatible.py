@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+from deepseek_model_policy import assert_deepseek_model_allowed
 
 
 class OpenAICompatibleClient:
@@ -22,6 +25,7 @@ class OpenAICompatibleClient:
         self.provider = provider
         self.base_url = str(provider.get("base_url", "")).rstrip("/")
         self.timeout = int(provider.get("timeout_seconds") or 120)
+        self.last_response_meta: dict[str, Any] = {}
 
     # ── API key resolution ───────────────────────────────────────────
 
@@ -51,6 +55,9 @@ class OpenAICompatibleClient:
         payload: dict[str, Any] | None = None,
         extra_headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        if payload is not None and "model" in payload:
+            # Validate the final merged payload, including extra_body overrides.
+            assert_deepseek_model_allowed(payload["model"], provider_name=self.provider_name, base_url=self.base_url)
         body = None if payload is None else json.dumps(payload).encode("utf-8")
         headers: dict[str, str] = {"Content-Type": "application/json"}
         api_key = self._api_key()
@@ -98,6 +105,7 @@ class OpenAICompatibleClient:
         temperature: float = 0.2,
         max_tokens: int = 2048,
         extra_body: dict[str, Any] | None = None,
+        seed: int | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Send a ``/chat/completions`` request and return ``(text, usage)``.
 
@@ -110,9 +118,18 @@ class OpenAICompatibleClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if seed is not None:
+            payload["seed"] = int(seed)
         if extra_body:
             payload.update(extra_body)
+        started = time.monotonic()
         data = self._request_json("/chat/completions", payload)
+        elapsed_ms = max(0, int(round((time.monotonic() - started) * 1000)))
+        self.last_response_meta = {
+            "model": data.get("model"),
+            "system_fingerprint": data.get("system_fingerprint"),
+            "elapsed_ms": elapsed_ms,
+        }
         text = self._parse_chat_response(data)
         usage = data.get("usage") or {}
         return text, usage

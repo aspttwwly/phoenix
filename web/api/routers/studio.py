@@ -80,6 +80,8 @@ class StudioGuidanceRequest(CollaborationRequest):
     role: Literal["diverge", "refine"] = "diverge"
     focus_note: str = Field(default="", max_length=2000)
     auto_verify: bool = True
+    deterministic: bool = False
+    seed: int | None = Field(default=None, ge=0, le=2147483647)
 
 
 class StudioAutoLoopRequest(CollaborationRequest):
@@ -87,6 +89,16 @@ class StudioAutoLoopRequest(CollaborationRequest):
     reviewer_route_id: Identifier | None = None
     max_rounds: int | None = Field(default=None, ge=1, le=6)
     focus_note: str = Field(default="", max_length=2000)
+    deterministic: bool = False
+    seed: int | None = Field(default=None, ge=0, le=2147483647)
+    prefix_affinity: bool = True
+
+
+class StudioDeepSeekProbeRequest(CollaborationRequest):
+    route_id: Identifier = "dsh-deepseek-flash"
+    deterministic: bool = True
+    seed: int = Field(default=42, ge=0, le=2147483647)
+    quest_id: str | None = Field(default=None, max_length=80)
 
 
 class StudioRejectDefinitionRequest(CollaborationRequest):
@@ -326,6 +338,8 @@ async def run_studio_guidance(
         role=request.role,
         focus_note=request.focus_note,
         auto_verify=request.auto_verify,
+        deterministic=request.deterministic,
+        seed=request.seed,
     )
 
 
@@ -344,6 +358,9 @@ async def start_studio_auto_loop(
             reviewer_route_id=request.reviewer_route_id,
             max_rounds=request.max_rounds,
             focus_note=request.focus_note,
+            deterministic=request.deterministic,
+            seed=request.seed,
+            prefix_affinity=request.prefix_affinity,
         )
     }
 
@@ -765,3 +782,28 @@ async def evaluate_studio_jev(
             timeout_seconds=request.timeout_seconds,
         )
     }
+
+
+@router.get("/deepseek/telemetry")
+async def get_studio_deepseek_telemetry(
+    quest_id: str | None = Query(default=None, max_length=80),
+    limit: int = Query(default=20, ge=1, le=100),
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.get_deepseek_telemetry, quest_id=quest_id, limit=limit)
+
+
+@router.post("/deepseek/probe-cache")
+async def probe_studio_deepseek_cache(
+    request: StudioDeepSeekProbeRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.probe_deepseek_prefix_cache,
+        route_id=request.route_id,
+        deterministic=request.deterministic,
+        seed=request.seed,
+        quest_id=request.quest_id,
+    )
