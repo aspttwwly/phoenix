@@ -190,7 +190,7 @@ class StudioFactoryBaselineRequest(CollaborationRequest):
     baseline_id: str | None = Field(default=None, max_length=64)
     strategy_uid: str | None = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=120)
-    style_scope: Literal["left_osc", "right_trend", "all"] = "all"
+    style_scope: Literal["osc", "left_osc", "left_trend", "right_trend", "all"] = "all"
     enabled: bool = True
     source_system: str | None = Field(default=None, max_length=80)
     live_run_id: str | None = Field(default=None, max_length=80)

@@ -1484,12 +1484,13 @@ class StudioServiceTests(unittest.TestCase):
                 _idem_n += 1
                 return {"X-Phoenix-CSRF": csrf, "Idempotency-Key": f"bl-test-{_idem_n}"}
 
-            # A) Auto-seeded 2 active live production baselines
+            # A) Auto-seeded 3 active live production baselines (1 osc + 2 trend)
             r_bl = client.get("/api/collaboration/studio/factory/baselines")
             self.assertEqual(r_bl.status_code, 200, r_bl.text)
             baselines = r_bl.json()["baselines"]
             ids = {b["baseline_id"] for b in baselines}
-            self.assertIn("bl_live_left_osc", ids)
+            self.assertIn("bl_live_osc_nextopen", ids)
+            self.assertIn("bl_live_left_trend", ids)
             self.assertIn("bl_live_right_trend", ids)
 
             # B) Broad-pool WFO candidate passes all 7 gates (incl. G7 beating default right_trend Sh 0.65)
@@ -1541,11 +1542,11 @@ class StudioServiceTests(unittest.TestCase):
             self.assertTrue(r_del.json()["deleted"])
             self.assertNotIn(custom_bid, {b["baseline_id"] for b in r_del.json()["baselines"]})
 
-            # E) 13-stock osc_e2a2b1c_lab beats left_osc baseline (G7 pass) but G4 is conditional -> CONDITIONAL_SANDBOX
+            # E) 13-stock osc_e2a2b1c_lab beats osc baseline (G7 pass) but G4 is conditional -> CONDITIONAL_SANDBOX
             rf_osc = client.get(f"/api/collaboration/studio/quests/{qid_osc}/factory")
             self.assertEqual(rf_osc.status_code, 200, rf_osc.text)
             item_osc = rf_osc.json()["factory"]["pipeline"]["items"][0]
-            self.assertEqual(item_osc["style_scope"], "left_osc")
+            self.assertEqual(item_osc["style_scope"], "osc")
             self.assertIsNotNone(item_osc["stage1_raw"]["cagr_pct"])  # derived from net_return + eval_days
             self.assertEqual(item_osc["graduation"]["status"], "CONDITIONAL_SANDBOX")
             self.assertEqual(item_osc["graduation"]["conditional_ids"], ["G4"])
@@ -1682,7 +1683,7 @@ class StudioServiceTests(unittest.TestCase):
                 f"{dates[i]},{base_rets[i]},IN_SAMPLE_REPLAY" for i in range(30)
             )
             r_rep = client.post(
-                "/api/collaboration/studio/factory/baselines/bl_live_left_osc/import-track",
+                "/api/collaboration/studio/factory/baselines/bl_live_osc_nextopen/import-track",
                 json={"csv_text": replay_csv, "default_segment": "IN_SAMPLE_REPLAY", "merge_mode": "replace"},
                 headers=_hdr(),
             )
@@ -1694,7 +1695,7 @@ class StudioServiceTests(unittest.TestCase):
             # Attempting to force-enable a REPLAY_LOCKED baseline must fail with 422
             r_force = client.post(
                 "/api/collaboration/studio/factory/baselines",
-                json={"baseline_id": "bl_live_left_osc", "name": "左侧回放测试", "style_scope": "left_osc", "enabled": True, "sharpe": 0.55},
+                json={"baseline_id": "bl_live_osc_nextopen", "name": "震荡回放测试", "style_scope": "osc", "enabled": True, "sharpe": 0.55},
                 headers=_hdr(),
             )
             self.assertEqual(r_force.status_code, 422)

@@ -35,6 +35,15 @@
           </div>
         </div>
         <div class="sf-mission-actions">
+          <button
+            v-if="pipeline.items?.length"
+            type="button"
+            class="sf-cmd-btn is-tele-cta"
+            :disabled="busy.startsWith('cmp-')"
+            @click="openCompare(pipeline.items[0])"
+          >
+            {{ busy.startsWith('cmp-') ? '加载遥测中…' : '📊 打开首冠遥测对比' }}
+          </button>
           <button type="button" class="sf-cmd-btn is-accent" :disabled="busy === 'm600'" @click="openM600Discovery">
             {{ busy === 'm600' ? '只读扫描中…' : '↻ 从 M600 只读发现' }}
           </button>
@@ -204,8 +213,9 @@
             <label class="sf-field">
               <span>适用策略方向</span>
               <select v-model="baselineEditor.style_scope" class="sf-input">
-                <option value="left_osc">左侧震荡 / 均值回归</option>
-                <option value="right_trend">右侧趋势 / 动量</option>
+                <option value="osc">震荡 / 均值回归（原生震荡赛道）</option>
+                <option value="left_trend">左侧反转趋势（M600 左侧趋势）</option>
+                <option value="right_trend">右侧动量趋势（M600 右侧趋势）</option>
                 <option value="all">全局通用（所有策略）</option>
               </select>
             </label>
@@ -933,7 +943,21 @@ const activeCompare = computed(() => {
   return list.find((x) => x.baseline_id === selectedCompareBaselineId.value) || list[0]
 })
 
-const styleScopeZh = (s) => ({ left_osc: '左侧/震荡', right_trend: '右侧/趋势', all: '全局通用' })[s] || s
+const styleScopeZh = (s) => ({
+  osc: '震荡/均值回归',
+  left_osc: '震荡/均值回归',
+  left_trend: '左侧趋势',
+  right_trend: '右侧趋势',
+  all: '全局通用',
+})[s] || s
+
+const friendlyErr = (err) => {
+  const txt = taskErrorText(err)
+  if (/API endpoint not found/i.test(txt)) {
+    return `${txt}（检测到后台为旧版进程，请双击根目录 restart_phoenix.bat 自动重启后刷新页面）`
+  }
+  return txt
+}
 const gradBadgeClass = (st) => ({
   READY_FOR_OPTIMIZER: 'is-ready',
   CONDITIONAL_SANDBOX: 'is-cond',
@@ -961,7 +985,7 @@ const openM600Discovery = async () => {
   try {
     m600Discovery.value = await studioApi.discoverM600Baselines()
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -997,7 +1021,7 @@ const syncM600Discovered = async (d) => {
     emit('updated')
     m600Discovery.value = await studioApi.discoverM600Baselines()
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1071,7 +1095,7 @@ const submitBaseline = async () => {
     okMsg.value = '上线在役基线已保存，已重新核验全部候选的 6+1 毕业准出门控。'
     emit('updated')
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1138,7 +1162,7 @@ const submitTrackImport = async () => {
       : `已导入 ${res.imported_points} 日分段收益轨（累计 ${res.total_points} 日），三通道对齐裁决已生效。`
     emit('updated')
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1168,7 +1192,7 @@ const toggleBaselineEnabled = async (bl) => {
     okMsg.value = `已${bl.enabled ? '停用' : '启用'}上线基线「${bl.name}」。`
     emit('updated')
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1182,7 +1206,7 @@ const removeBaseline = async (bl) => {
     okMsg.value = `已删除上线基线「${bl.name}」。`
     emit('updated')
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1197,7 +1221,7 @@ const openCompare = async (item) => {
     compareData.value = res
     selectedCompareBaselineId.value = res.comparisons?.[0]?.baseline_id || ''
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1278,7 +1302,7 @@ const runBackfillReturns = async () => {
     okMsg.value = `日收益相关矩阵已更新：新补算 ${res.indexed_count} 个冠军曲线。`
     emit('updated')
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1357,7 +1381,7 @@ const submitStageRecord = async () => {
     okMsg.value = `已保存「${res.item?.name}」阶段实测，当前状态：${stageLabelZh(res.item?.lifecycle_stage)}。`
     emit('updated')
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1378,7 +1402,7 @@ const togglePromote = async (item, promote) => {
       : `已将「${item.name}」移出模拟/实盘池。`
     emit('updated')
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1391,7 +1415,7 @@ const openHandoff = async (item) => {
   try {
     handoffPreview.value = await studioApi.exportFactoryHandoff(props.quest.quest_id, item.candidate_id)
   } catch (err) {
-    errorMsg.value = taskErrorText(err)
+    errorMsg.value = friendlyErr(err)
   } finally {
     busy.value = ''
   }
@@ -1449,6 +1473,8 @@ const copyHandoff = async () => {
 .sf-cmd-btn:hover { background: rgba(255, 255, 255, 0.16); }
 .sf-cmd-btn.is-accent { background: #2563eb; border-color: #3b82f6; color: #ffffff; }
 .sf-cmd-btn.is-accent:hover { background: #1d4ed8; }
+.sf-cmd-btn.is-tele-cta { background: #059669; border-color: #34d399; color: #ffffff; }
+.sf-cmd-btn.is-tele-cta:hover { background: #047857; }
 .sf-cmd-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .sf-kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }

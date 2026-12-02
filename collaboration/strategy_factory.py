@@ -102,7 +102,7 @@ CREATE TABLE IF NOT EXISTS studio_baseline_tracks(
  track_json TEXT NOT NULL);
 """
 
-VALID_STYLE_SCOPES = frozenset({"left_osc", "right_trend", "all"})
+VALID_STYLE_SCOPES = frozenset({"osc", "left_osc", "left_trend", "right_trend", "all"})
 VALID_BEAT_RULES = frozenset({"sharpe", "return", "calmar", "strict_all"})
 VALID_TRACK_SEGMENTS = frozenset({"STRICT_WFO_OOS", "PAPER_SHADOW", "LIVE_REAL", "IN_SAMPLE_REPLAY"})
 ELIGIBLE_TRACK_SEGMENTS = frozenset({"STRICT_WFO_OOS", "PAPER_SHADOW", "LIVE_REAL"})
@@ -114,18 +114,19 @@ SEGMENT_TRUST_RANK = {
 }
 DEFAULT_QUANT_STOCK_ROOT = r"D:\quant_stock"
 
-# Default 2 live production baselines anchored to M600 / quant-opt-board active tracks
+# Default 3 live production baselines anchored to M600 / quant-opt-board active tracks:
+# 1) Oscillation (osc) + 2) Left Trend (left_trend) + 3) Right Trend (right_trend)
 # (editable anytime via UI/API; thresholds use comparable raw-OOS / live yardstick, NEVER in-sample tuned replay!)
 DEFAULT_PRODUCTION_BASELINES: tuple[dict[str, Any], ...] = (
     {
-        "baseline_id": "bl_live_left_osc",
-        "strategy_uid": "STRAT-LEFT-BBMACD-01",
-        "name": "线上基线 · 左侧震荡/均值回归 (M600 在役)",
-        "style_scope": "left_osc",
+        "baseline_id": "bl_live_osc_nextopen",
+        "strategy_uid": "STRAT-OSC-NEXTOPEN-01",
+        "name": "线上基线 · 原生震荡策略 (M600/9950 在役)",
+        "style_scope": "osc",
         "enabled": True,
-        "source_system": "quant-opt-board / M600",
-        "live_run_id": "l261130_69d37f2a",
-        "live_release_id": "stock-b5c15d5a",
+        "source_system": "quant-opt-board / osc",
+        "live_run_id": "u261202_4bdf4105",
+        "live_release_id": "osc-2026-12",
         "as_of": "2026-11-30",
         "cost_basis": "1.5x",
         "includes_idle_etf": False,
@@ -137,20 +138,48 @@ DEFAULT_PRODUCTION_BASELINES: tuple[dict[str, Any], ...] = (
         "calmar": 0.30,
         "dd_tolerance": 0.03,
         "release_history": [
+            {"release_id": "osc-2026-11", "run_id": "u261113_65a79bac", "as_of": "2026-11-12", "effective_from": "2026-11-13", "publish_count": 13},
+            {"release_id": "osc-2026-12", "run_id": "u261202_4bdf4105", "as_of": "2026-11-30", "effective_from": "2026-12-02", "publish_count": 24},
+        ],
+        "notes": (
+            "对应已上线原生次日开盘震荡策略 (STRAT-OSC-NEXTOPEN-01 / u261202_4bdf4105, 合格 24/30 股)。"
+            "请导入该震荡策略的严格 WFO 样本外段 + 实盘/前向模拟逐日收益轨，即可与 Phoenix 新震荡策略同赛道三通道对标。"
+        ),
+    },
+    {
+        "baseline_id": "bl_live_left_trend",
+        "strategy_uid": "STRAT-TREND-LEFT-01",
+        "name": "线上基线 · 左侧反转趋势 (M600 在役)",
+        "style_scope": "left_trend",
+        "enabled": True,
+        "source_system": "quant-opt-board / M600",
+        "live_run_id": "l261130_69d37f2a",
+        "live_release_id": "stock-b5c15d5a",
+        "as_of": "2026-11-30",
+        "cost_basis": "1.5x",
+        "includes_idle_etf": False,
+        "eval_basis": "comparable_raw_oos",
+        "beat_rule": "sharpe",
+        "cagr_pct": 5.0,
+        "sharpe": 0.60,
+        "max_drawdown": 0.16,
+        "calmar": 0.35,
+        "dd_tolerance": 0.03,
+        "release_history": [
             {"release_id": "stock-b3a1c5c0fd0f", "run_id": "l261002_b1a5d3ca", "as_of": "2026-09-30", "effective_from": "2026-10-08", "publish_count": 25},
             {"release_id": "stock-af0b98d4dea8", "run_id": "l261031_16ff6091", "as_of": "2026-10-30", "effective_from": "2026-11-02", "publish_count": 29},
             {"release_id": "stock-b5c15d5a454a", "run_id": "l261130_69d37f2a", "as_of": "2026-11-30", "effective_from": "2026-12-01", "publish_count": 25},
         ],
         "notes": (
-            "对应 M600 在役左侧 BB+MACD (STRAT-LEFT-BBMACD-01 / l261130_69d37f2a, 25股)。"
+            "对应 M600 在役左侧趋势 BB+MACD (STRAT-TREND-LEFT-01 / l261130_69d37f2a, 25股)。"
             "注：看板 24M 精调样本内 3x 回放为 CAGR +30.8%/Sh 4.31，严禁跨口径直卡素颜 OOS；"
-            "可导入严格 WFO 样本外段 + 实盘/影子盘逐日收益轨开启三通道同窗裁决。"
+            "导入严格 WFO 样本外段 + 实盘/影子盘逐日收益轨后可开启三通道裁决。"
         ),
     },
     {
         "baseline_id": "bl_live_right_trend",
-        "strategy_uid": "STRAT-RIGHT-MAVWAP-01",
-        "name": "线上基线 · 右侧趋势/动量 (M600 在役)",
+        "strategy_uid": "STRAT-TREND-RIGHT-01",
+        "name": "线上基线 · 右侧动量趋势 (M600 在役)",
         "style_scope": "right_trend",
         "enabled": True,
         "source_system": "quant-opt-board / M600",
@@ -173,9 +202,9 @@ DEFAULT_PRODUCTION_BASELINES: tuple[dict[str, Any], ...] = (
             {"release_id": "stock-8a6d4d6759bf", "run_id": "r261201_10a36785", "as_of": "2026-11-30", "effective_from": "2026-12-01", "publish_count": 28},
         ],
         "notes": (
-            "对应 M600 在役右侧 MA+VWAP+ATR (STRAT-RIGHT-MAVWAP-01 / r261201_10a36785, 28股)。"
+            "对应 M600 在役右侧趋势 MA+VWAP+ATR (STRAT-TREND-RIGHT-01 / r261201_10a36785, 28股)。"
             "注：看板 r261003 24M 精调样本内 3x 回放为 CAGR +48.7%/Sh 4.33，严禁跨口径直卡素颜 OOS；"
-            "可导入严格 WFO 样本外段 + 实盘/影子盘逐日收益轨开启三通道同窗裁决。"
+            "导入严格 WFO 样本外段 + 实盘/影子盘逐日收益轨后可开启三通道裁决。"
         ),
     },
 )
@@ -1369,12 +1398,27 @@ def promote_pipeline_candidate(
 # ── Pillar 4: Production Baselines Registry, 6+1 Graduation Gate & Optimizer Contract ─
 
 
+def _normalize_style_scope(raw: Any) -> str:
+    s = str(raw or "all").strip().lower()
+    if s == "left_osc":
+        return "osc"
+    return s
+
+
+def _style_matches(baseline_scope: str, candidate_style: str) -> bool:
+    bs = _normalize_style_scope(baseline_scope)
+    cs = _normalize_style_scope(candidate_style)
+    return bs in {cs, "all"}
+
+
 def _default_strategy_uid(baseline_id: str, style_scope: str) -> str:
-    if baseline_id == "bl_live_left_osc":
-        return "STRAT-LEFT-BBMACD-01"
+    if baseline_id in {"bl_live_osc_nextopen", "bl_live_left_osc"}:
+        return "STRAT-OSC-NEXTOPEN-01"
+    if baseline_id == "bl_live_left_trend":
+        return "STRAT-TREND-LEFT-01"
     if baseline_id == "bl_live_right_trend":
-        return "STRAT-RIGHT-MAVWAP-01"
-    prefix = {"left_osc": "LEFT", "right_trend": "RIGHT"}.get(style_scope, "GEN")
+        return "STRAT-TREND-RIGHT-01"
+    prefix = {"osc": "OSC", "left_osc": "OSC", "left_trend": "TREND-L", "right_trend": "TREND-R"}.get(style_scope, "GEN")
     tail = "".join(ch for ch in baseline_id.upper() if ch.isalnum())[-6:] or "01"
     return f"STRAT-{prefix}-{tail}"
 
@@ -1959,9 +2003,57 @@ def discover_m600_baselines(
         )
 
     discovered: list[dict[str, Any]] = []
+
+    # 1) Discover Live / Active Oscillation Strategy from D:\quant_stock\osc\state_next_open (strictly read-only!)
+    osc_state_dir = root / "osc" / "state_next_open"
+    osc_hist: list[dict[str, Any]] = []
+    if osc_state_dir.is_dir():
+        for jf in sorted(osc_state_dir.glob("u*.json")):
+            try:
+                od = json.loads(jf.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            rid = str(od.get("run_id") or jf.stem)
+            osc_hist.append(
+                {
+                    "release_id": f"osc-{od.get('target_month') or rid}",
+                    "run_id": rid,
+                    "as_of": str(od.get("as_of") or ""),
+                    "effective_from": str(od.get("finished_at") or od.get("created_at") or "")[:10],
+                    "publish_count": int(od.get("qualified_count") or 0),
+                    "objective": str(od.get("objective") or ""),
+                    "code_sha256": str(od.get("native_code_hash") or "")[:16],
+                }
+            )
+    if osc_hist:
+        osc_hist.sort(key=lambda x: (x.get("as_of") or "", x.get("run_id") or ""))
+        latest_osc = osc_hist[-1]
+        uid = "STRAT-OSC-NEXTOPEN-01"
+        ex = by_uid.get(uid)
+        discovered.append(
+            {
+                "strategy_uid": uid,
+                "suggested_baseline_id": ex["baseline_id"] if ex else "bl_live_osc_nextopen",
+                "name": ex["name"] if ex else "线上基线 · 原生震荡策略 (M600/9950 在役)",
+                "style_scope": "osc",
+                "source_system": "quant-opt-board / osc",
+                "latest_run_id": latest_osc["run_id"],
+                "latest_release_id": latest_osc["release_id"],
+                "as_of": latest_osc["as_of"],
+                "effective_from": latest_osc["effective_from"],
+                "publish_count": latest_osc["publish_count"],
+                "release_count": len(osc_hist),
+                "release_history": osc_hist,
+                "already_registered": bool(ex),
+                "has_daily_track": bool(ex and (ex.get("track_summary") or {}).get("has_track")),
+                "default_metrics": {"sharpe": 0.55, "cagr_pct": 4.0, "max_drawdown": 0.15},
+            }
+        )
+
+    # 2) Discover Active Left-Trend & Right-Trend Strategies from M600 release-status.json
     specs = (
-        ("left", "STRAT-LEFT-BBMACD-01", "bl_live_left_osc", "线上基线 · 左侧震荡/均值回归 (M600 在役)", "left_osc", 0.55, 4.0, 0.15),
-        ("right", "STRAT-RIGHT-MAVWAP-01", "bl_live_right_trend", "线上基线 · 右侧趋势/动量 (M600 在役)", "right_trend", 0.65, 5.5, 0.16),
+        ("left", "STRAT-TREND-LEFT-01", "bl_live_left_trend", "线上基线 · 左侧反转趋势 (M600 在役)", "left_trend", 0.60, 5.0, 0.16),
+        ("right", "STRAT-TREND-RIGHT-01", "bl_live_right_trend", "线上基线 · 右侧动量趋势 (M600 在役)", "right_trend", 0.65, 5.5, 0.16),
     )
     for side, uid, bid, title, scope, def_sh, def_cg, def_dd in specs:
         hist = sorted(grouped.get(side) or [], key=lambda x: (x.get("effective_from") or "", x.get("run_id") or ""))
@@ -2044,12 +2136,14 @@ def infer_candidate_style(quest: dict[str, Any], candidate: dict[str, Any]) -> s
     vid = str(quest.get("verifier_id") or "")
     spec = candidate.get("spec") or {}
     if vid == "osc_e2a2b1c_lab":
-        return "left_osc"
+        return "osc"
     if vid == "right_trend_v1":
         return "right_trend"
     style = str(spec.get("strategy_style") or "").strip().lower()
-    if style in {"oscillation", "mean_reversion", "left"}:
-        return "left_osc"
+    if style in {"osc", "oscillation", "mean_reversion"}:
+        return "osc"
+    if style in {"left", "left_trend", "reversal"}:
+        return "left_trend"
     return "right_trend"
 
 
@@ -2746,14 +2840,14 @@ def evaluate_graduation_gate(
         if b.get("enabled") and b.get("verdict_eligible", True)
     }
     matched_baselines = [
-        b for b in baselines if b.get("enabled") and b.get("verdict_eligible", True) and b.get("style_scope") in {style_scope, "all"}
+        b for b in baselines if b.get("enabled") and b.get("verdict_eligible", True) and _style_matches(b.get("style_scope") or "all", style_scope)
     ]
     other_style_baselines = [
         b
         for b in baselines
         if b.get("enabled")
         and b.get("verdict_eligible", True)
-        and b.get("style_scope") not in {style_scope, "all"}
+        and not _style_matches(b.get("style_scope") or "all", style_scope)
         and bool(eligible_tracks_by_bid.get(b["baseline_id"]))
     ]
     baseline_checks = [
@@ -2910,7 +3004,7 @@ def compare_candidate_against_baselines(
                     "IN_SAMPLE_REPLAY": ts.get("replay_days", 0),
                 },
             }
-        chk["is_matched_style"] = bl.get("style_scope") in {style_scope, "all"}
+        chk["is_matched_style"] = _style_matches(bl.get("style_scope") or "all", style_scope)
         chk["enabled"] = bool(bl.get("enabled"))
         chk["verdict_eligible"] = bool(bl.get("verdict_eligible", True))
         chk["cost_basis"] = bl.get("cost_basis") or "1.5x"
