@@ -27,10 +27,13 @@ challenger loop into a disciplined autonomous strategy factory:
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 import math
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from .domain import CollaborationError, canonical_json
@@ -89,16 +92,34 @@ CREATE TABLE IF NOT EXISTS studio_production_baselines(
  enabled INTEGER NOT NULL DEFAULT 1,
  updated_at TEXT NOT NULL,
  data_json TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS studio_baseline_tracks(
+ baseline_id TEXT PRIMARY KEY,
+ strategy_uid TEXT NOT NULL,
+ points_count INTEGER NOT NULL DEFAULT 0,
+ verdict_eligible INTEGER NOT NULL DEFAULT 0,
+ updated_at TEXT NOT NULL,
+ track_json TEXT NOT NULL);
 """
 
 VALID_STYLE_SCOPES = frozenset({"left_osc", "right_trend", "all"})
 VALID_BEAT_RULES = frozenset({"sharpe", "return", "calmar", "strict_all"})
+VALID_TRACK_SEGMENTS = frozenset({"STRICT_WFO_OOS", "PAPER_SHADOW", "LIVE_REAL", "IN_SAMPLE_REPLAY"})
+ELIGIBLE_TRACK_SEGMENTS = frozenset({"STRICT_WFO_OOS", "PAPER_SHADOW", "LIVE_REAL"})
+SEGMENT_TRUST_RANK = {
+    "IN_SAMPLE_REPLAY": 1,
+    "STRICT_WFO_OOS": 2,
+    "PAPER_SHADOW": 3,
+    "LIVE_REAL": 4,
+}
+DEFAULT_QUANT_STOCK_ROOT = r"D:\quant_stock"
 
 # Default 2 live production baselines anchored to M600 / quant-opt-board active tracks
 # (editable anytime via UI/API; thresholds use comparable raw-OOS / live yardstick, NEVER in-sample tuned replay!)
 DEFAULT_PRODUCTION_BASELINES: tuple[dict[str, Any], ...] = (
     {
         "baseline_id": "bl_live_left_osc",
+        "strategy_uid": "STRAT-LEFT-BBMACD-01",
         "name": "线上基线 · 左侧震荡/均值回归 (M600 在役)",
         "style_scope": "left_osc",
         "enabled": True,
@@ -106,6 +127,8 @@ DEFAULT_PRODUCTION_BASELINES: tuple[dict[str, Any], ...] = (
         "live_run_id": "l261130_69d37f2a",
         "live_release_id": "stock-b5c15d5a",
         "as_of": "2026-11-30",
+        "cost_basis": "1.5x",
+        "includes_idle_etf": False,
         "eval_basis": "comparable_raw_oos",
         "beat_rule": "sharpe",
         "cagr_pct": 4.0,
@@ -113,14 +136,20 @@ DEFAULT_PRODUCTION_BASELINES: tuple[dict[str, Any], ...] = (
         "max_drawdown": 0.15,
         "calmar": 0.30,
         "dd_tolerance": 0.03,
+        "release_history": [
+            {"release_id": "stock-b3a1c5c0fd0f", "run_id": "l261002_b1a5d3ca", "as_of": "2026-09-30", "effective_from": "2026-10-08", "publish_count": 25},
+            {"release_id": "stock-af0b98d4dea8", "run_id": "l261031_16ff6091", "as_of": "2026-10-30", "effective_from": "2026-11-02", "publish_count": 29},
+            {"release_id": "stock-b5c15d5a454a", "run_id": "l261130_69d37f2a", "as_of": "2026-11-30", "effective_from": "2026-12-01", "publish_count": 25},
+        ],
         "notes": (
-            "对应 M600 在役左侧 BB+MACD (l261130_69d37f2a, 25股) 及原生震荡 e2a2b1c 标尺。"
+            "对应 M600 在役左侧 BB+MACD (STRAT-LEFT-BBMACD-01 / l261130_69d37f2a, 25股)。"
             "注：看板 24M 精调样本内 3x 回放为 CAGR +30.8%/Sh 4.31，严禁跨口径直卡素颜 OOS；"
-            "此处为同口径样本外换代门槛，可按实际实盘/OOS 统计随时微调。"
+            "可导入严格 WFO 样本外段 + 实盘/影子盘逐日收益轨开启三通道同窗裁决。"
         ),
     },
     {
         "baseline_id": "bl_live_right_trend",
+        "strategy_uid": "STRAT-RIGHT-MAVWAP-01",
         "name": "线上基线 · 右侧趋势/动量 (M600 在役)",
         "style_scope": "right_trend",
         "enabled": True,
@@ -128,6 +157,8 @@ DEFAULT_PRODUCTION_BASELINES: tuple[dict[str, Any], ...] = (
         "live_run_id": "r261201_10a36785",
         "live_release_id": "stock-8a6d4d67",
         "as_of": "2026-11-30",
+        "cost_basis": "1.5x",
+        "includes_idle_etf": False,
         "eval_basis": "comparable_raw_oos",
         "beat_rule": "sharpe",
         "cagr_pct": 5.5,
@@ -135,10 +166,16 @@ DEFAULT_PRODUCTION_BASELINES: tuple[dict[str, Any], ...] = (
         "max_drawdown": 0.16,
         "calmar": 0.40,
         "dd_tolerance": 0.03,
+        "release_history": [
+            {"release_id": "stock-b3a1c5c0fd0f", "run_id": "r261003_d63d1d2e", "as_of": "2026-09-30", "effective_from": "2026-10-08", "publish_count": 30},
+            {"release_id": "stock-c884ba006a31", "run_id": "r261031_72ecb601", "as_of": "2026-10-30", "effective_from": "2026-11-02", "publish_count": 30},
+            {"release_id": "stock-33d9735de78e", "run_id": "r261104_63621653", "as_of": "2026-10-30", "effective_from": "2026-11-05", "publish_count": 30},
+            {"release_id": "stock-8a6d4d6759bf", "run_id": "r261201_10a36785", "as_of": "2026-11-30", "effective_from": "2026-12-01", "publish_count": 28},
+        ],
         "notes": (
-            "对应 M600 在役右侧 MA+VWAP+ATR (r261201_10a36785, 28股) 及 WFO 同口径基准。"
+            "对应 M600 在役右侧 MA+VWAP+ATR (STRAT-RIGHT-MAVWAP-01 / r261201_10a36785, 28股)。"
             "注：看板 r261003 24M 精调样本内 3x 回放为 CAGR +48.7%/Sh 4.33，严禁跨口径直卡素颜 OOS；"
-            "此处为同口径样本外换代门槛，可按实际实盘/OOS 统计随时微调。"
+            "可导入严格 WFO 样本外段 + 实盘/影子盘逐日收益轨开启三通道同窗裁决。"
         ),
     },
 )
@@ -1332,6 +1369,185 @@ def promote_pipeline_candidate(
 # ── Pillar 4: Production Baselines Registry, 6+1 Graduation Gate & Optimizer Contract ─
 
 
+def _default_strategy_uid(baseline_id: str, style_scope: str) -> str:
+    if baseline_id == "bl_live_left_osc":
+        return "STRAT-LEFT-BBMACD-01"
+    if baseline_id == "bl_live_right_trend":
+        return "STRAT-RIGHT-MAVWAP-01"
+    prefix = {"left_osc": "LEFT", "right_trend": "RIGHT"}.get(style_scope, "GEN")
+    tail = "".join(ch for ch in baseline_id.upper() if ch.isalnum())[-6:] or "01"
+    return f"STRAT-{prefix}-{tail}"
+
+
+def _normalize_segment(raw: Any, default_segment: str = "STRICT_WFO_OOS") -> str:
+    txt = str(raw or "").strip().upper().replace("-", "_").replace(" ", "_")
+    if not txt:
+        return default_segment
+    if txt in VALID_TRACK_SEGMENTS:
+        return txt
+    if any(k in txt for k in ("LIVE", "REAL", "实盘")):
+        return "LIVE_REAL"
+    if any(k in txt for k in ("SHADOW", "PAPER", "SIM", "模拟", "影子")):
+        return "PAPER_SHADOW"
+    if any(k in txt for k in ("REPLAY", "IN_SAMPLE", "IS_", "回放", "样本内")):
+        return "IN_SAMPLE_REPLAY"
+    if any(k in txt for k in ("WFO", "OOS", "WALK", "样本外")):
+        return "STRICT_WFO_OOS"
+    raise _err(
+        "invalid_track_segment",
+        f"无法识别的数据分段来源「{raw}」，仅支持 STRICT_WFO_OOS / PAPER_SHADOW / LIVE_REAL / IN_SAMPLE_REPLAY。",
+        422,
+    )
+
+
+def _downsample_points(points: list[dict[str, Any]], max_points: int = 160) -> list[dict[str, Any]]:
+    n = len(points)
+    if n <= max_points:
+        return list(points)
+    # Preserve exact segment transition boundaries + endpoints
+    keep: set[int] = {0, n - 1}
+    for i in range(1, n):
+        if points[i].get("segment") != points[i - 1].get("segment"):
+            keep.add(i - 1)
+            keep.add(i)
+    step = (n - 1) / max(1, max_points - 1)
+    for k in range(max_points):
+        keep.add(min(n - 1, int(round(k * step))))
+    return [points[i] for i in sorted(keep)]
+
+
+def summarize_baseline_track(points: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Compute segment breakdown, confidence tier, admission status, and mini-sparkline from daily track."""
+    pts = list(points or [])
+    if not pts:
+        return {
+            "has_track": False,
+            "total_days": 0,
+            "wfo_days": 0,
+            "shadow_days": 0,
+            "live_days": 0,
+            "replay_days": 0,
+            "eligible_days": 0,
+            "start_date": None,
+            "end_date": None,
+            "shadow_start_date": None,
+            "live_start_date": None,
+            "confidence_tier": "SCALAR_ONLY",
+            "confidence_label": "静态标尺（未导日收益轨）",
+            "verdict_eligible": True,  # scalar-only baseline still participates in scalar fallback
+            "segment_metrics": {},
+            "sparkline": [],
+        }
+
+    wfo_pts = [p for p in pts if p.get("segment") == "STRICT_WFO_OOS"]
+    shadow_pts = [p for p in pts if p.get("segment") == "PAPER_SHADOW"]
+    live_pts = [p for p in pts if p.get("segment") == "LIVE_REAL"]
+    replay_pts = [p for p in pts if p.get("segment") == "IN_SAMPLE_REPLAY"]
+    elig_pts = [p for p in pts if p.get("segment") in ELIGIBLE_TRACK_SEGMENTS]
+
+    verdict_eligible = len(elig_pts) > 0
+    live_days = len(live_pts)
+    shadow_days = len(shadow_pts)
+    wfo_days = len(wfo_pts)
+    replay_days = len(replay_pts)
+
+    if not verdict_eligible:
+        tier = "REPLAY_LOCKED"
+        tier_label = "仅样本内重放 · 禁止裁决"
+    elif live_days >= 250:
+        tier = "LIVE_MATURE"
+        tier_label = f"实盘成熟主基线 ({live_days}交易日)"
+    elif live_days >= 60:
+        tier = "LIVE_MIXED"
+        tier_label = f"实盘+WFO混合置信 (实盘{live_days}日)"
+    elif live_days > 0:
+        tier = "LIVE_EARLY_WFO_PRIMARY"
+        tier_label = f"实盘初期({live_days}日) · WFO主裁决"
+    elif wfo_days + shadow_days >= 60:
+        tier = "WFO_OOS_ONLY"
+        tier_label = f"严格WFO/前向模拟基线 ({wfo_days + shadow_days}日)"
+    else:
+        tier = "SHORT_TRACK"
+        tier_label = f"短样本轨道 ({len(elig_pts)}日)"
+
+    def _seg_m(sub: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if len(sub) < 5:
+            return {"days": len(sub), "sharpe": None, "cagr_pct": None, "max_drawdown": None, "calmar": None} if sub else None
+        m = metrics_from_daily_returns([p["date"] for p in sub], [float(p["daily_return"]) for p in sub])
+        return {"days": len(sub), **m}
+
+    seg_metrics: dict[str, Any] = {}
+    if elig_pts:
+        seg_metrics["eligible_combined"] = _seg_m(elig_pts)
+    for seg_name, sub in (
+        ("STRICT_WFO_OOS", wfo_pts),
+        ("PAPER_SHADOW", shadow_pts),
+        ("LIVE_REAL", live_pts),
+        ("IN_SAMPLE_REPLAY", replay_pts),
+    ):
+        sm = _seg_m(sub)
+        if sm:
+            seg_metrics[seg_name] = sm
+
+    # Rebase clean NAV for sparkline on eligible points (or full points if replay-only for visual display)
+    spark_src = elig_pts if elig_pts else pts
+    nav = 1.0
+    spark_full: list[dict[str, Any]] = []
+    for p in spark_src:
+        nav *= max(1e-6, 1.0 + float(p["daily_return"]))
+        spark_full.append({"date": p["date"], "nav": round(nav, 4), "segment": p["segment"]})
+    sparkline = _downsample_points(spark_full, max_points=48)
+
+    return {
+        "has_track": True,
+        "total_days": len(pts),
+        "wfo_days": wfo_days,
+        "shadow_days": shadow_days,
+        "live_days": live_days,
+        "replay_days": replay_days,
+        "eligible_days": len(elig_pts),
+        "start_date": pts[0]["date"],
+        "end_date": pts[-1]["date"],
+        "shadow_start_date": shadow_pts[0]["date"] if shadow_pts else None,
+        "live_start_date": live_pts[0]["date"] if live_pts else None,
+        "confidence_tier": tier,
+        "confidence_label": tier_label,
+        "verdict_eligible": verdict_eligible,
+        "segment_metrics": seg_metrics,
+        "sparkline": sparkline,
+    }
+
+
+def load_baseline_tracks(conn: sqlite3.Connection) -> dict[str, list[dict[str, Any]]]:
+    ensure_factory_schema(conn)
+    rows = conn.execute("SELECT baseline_id, track_json FROM studio_baseline_tracks").fetchall()
+    out: dict[str, list[dict[str, Any]]] = {}
+    for bid, tj in rows:
+        try:
+            pts = json.loads(tj)
+            if isinstance(pts, list):
+                out[bid] = pts
+        except ValueError:
+            continue
+    return out
+
+
+def _normalize_baseline_record(rec: dict[str, Any], track_pts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    out = dict(rec)
+    bid = str(out.get("baseline_id") or "")
+    scope = str(out.get("style_scope") or "all")
+    out["strategy_uid"] = str(out.get("strategy_uid") or _default_strategy_uid(bid, scope))
+    out["cost_basis"] = str(out.get("cost_basis") or "1.5x")
+    out["includes_idle_etf"] = bool(out.get("includes_idle_etf", False))
+    out["release_history"] = list(out.get("release_history") or [])
+    summary = summarize_baseline_track(track_pts)
+    out["track_summary"] = summary
+    out["verdict_eligible"] = bool(summary["verdict_eligible"])
+    if not summary["verdict_eligible"]:
+        out["enabled"] = False
+    return out
+
+
 def _seed_default_baselines_if_empty(conn: sqlite3.Connection) -> None:
     ensure_factory_schema(conn)
     cnt = int(conn.execute("SELECT COUNT(*) FROM studio_production_baselines").fetchone()[0])
@@ -1349,15 +1565,17 @@ def _seed_default_baselines_if_empty(conn: sqlite3.Connection) -> None:
 
 def list_production_baselines(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     _seed_default_baselines_if_empty(conn)
+    tracks = load_baseline_tracks(conn)
     rows = conn.execute(
         "SELECT data_json FROM studio_production_baselines ORDER BY enabled DESC, style_scope ASC, updated_at DESC"
     ).fetchall()
     out: list[dict[str, Any]] = []
     for (dj,) in rows:
         try:
-            out.append(json.loads(dj))
+            raw = json.loads(dj)
         except ValueError:
             continue
+        out.append(_normalize_baseline_record(raw, tracks.get(raw.get("baseline_id") or "")))
     return out
 
 
@@ -1397,16 +1615,37 @@ def upsert_production_baseline(
     bid = str(payload.get("baseline_id") or "").strip()[:64] or _id("bl")
     existing_row = conn.execute("SELECT data_json FROM studio_production_baselines WHERE baseline_id=?", (bid,)).fetchone()
     existing = json.loads(existing_row[0]) if existing_row else {}
+    existing_track_row = conn.execute("SELECT track_json, verdict_eligible FROM studio_baseline_tracks WHERE baseline_id=?", (bid,)).fetchone()
+    existing_track = json.loads(existing_track_row[0]) if existing_track_row else None
+    track_verdict_eligible = bool(existing_track_row[1]) if existing_track_row else True
+
+    want_enabled = bool(payload.get("enabled", True))
+    if want_enabled and not track_verdict_eligible:
+        raise _err(
+            "replay_baseline_blocked",
+            "该基线目前仅包含样本内重放数据（IN_SAMPLE_REPLAY），按反过拟合协议禁止启用 G7 裁决；请先导入 STRICT_WFO_OOS、PAPER_SHADOW 或 LIVE_REAL 日收益轨。",
+            422,
+        )
+
+    strategy_uid = (
+        str(payload.get("strategy_uid") or existing.get("strategy_uid") or _default_strategy_uid(bid, style_scope))
+        .strip()
+        .upper()[:64]
+    )
+    release_history = payload.get("release_history") if isinstance(payload.get("release_history"), list) else existing.get("release_history") or []
     now = _now()
     rec = {
         "baseline_id": bid,
+        "strategy_uid": strategy_uid,
         "name": name,
         "style_scope": style_scope,
-        "enabled": bool(payload.get("enabled", True)),
+        "enabled": want_enabled,
         "source_system": str(payload.get("source_system") or existing.get("source_system") or "quant-opt-board / M600")[:80],
         "live_run_id": str(payload.get("live_run_id") if payload.get("live_run_id") is not None else existing.get("live_run_id") or "")[:80],
         "live_release_id": str(payload.get("live_release_id") if payload.get("live_release_id") is not None else existing.get("live_release_id") or "")[:80],
         "as_of": str(payload.get("as_of") if payload.get("as_of") is not None else existing.get("as_of") or "")[:24],
+        "cost_basis": str(payload.get("cost_basis") if payload.get("cost_basis") is not None else existing.get("cost_basis") or "1.5x")[:24],
+        "includes_idle_etf": bool(payload.get("includes_idle_etf") if payload.get("includes_idle_etf") is not None else existing.get("includes_idle_etf", False)),
         "eval_basis": str(payload.get("eval_basis") or existing.get("eval_basis") or "comparable_raw_oos")[:40],
         "beat_rule": beat_rule,
         "cagr_pct": _round(cagr_pct, 2),
@@ -1414,6 +1653,7 @@ def upsert_production_baseline(
         "max_drawdown": _round(max_dd, 4),
         "calmar": _round(calmar, 2),
         "dd_tolerance": _round(max(0.0, min(0.20, dd_tol)), 4),
+        "release_history": release_history[:40],
         "notes": str(payload.get("notes") if payload.get("notes") is not None else existing.get("notes") or "")[:800],
         "updated_by": actor,
         "created_at": existing.get("created_at") or now,
@@ -1430,13 +1670,374 @@ def upsert_production_baseline(
              data_json=excluded.data_json""",
         (bid, rec["name"], rec["style_scope"], 1 if rec["enabled"] else 0, now, json.dumps(rec, ensure_ascii=False)),
     )
-    return rec
+    return _normalize_baseline_record(rec, existing_track)
 
 
 def delete_production_baseline(conn: sqlite3.Connection, baseline_id: str) -> bool:
     ensure_factory_schema(conn)
+    conn.execute("DELETE FROM studio_baseline_tracks WHERE baseline_id=?", (baseline_id,))
     cur = conn.execute("DELETE FROM studio_production_baselines WHERE baseline_id=?", (baseline_id,))
     return cur.rowcount > 0
+
+
+def _parse_return_cell(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    txt = str(raw).strip()
+    if not txt:
+        return None
+    is_pct = txt.endswith("%")
+    if is_pct:
+        txt = txt[:-1].strip()
+    val = _to_float(txt)
+    if val is None:
+        return None
+    return val / 100.0 if is_pct else val
+
+
+def parse_baseline_track_input(
+    *,
+    records: list[dict[str, Any]] | None = None,
+    csv_text: str | None = None,
+    default_segment: str = "STRICT_WFO_OOS",
+    default_release_id: str = "",
+) -> list[dict[str, Any]]:
+    """Parse structured JSON records or CSV text into sorted daily (date, daily_return, segment, release_id) points."""
+    def_seg = _normalize_segment(default_segment, "STRICT_WFO_OOS")
+    raw_rows: list[dict[str, Any]] = []
+    if isinstance(records, list) and records:
+        raw_rows = [r for r in records if isinstance(r, dict)]
+    elif isinstance(csv_text, str) and csv_text.strip():
+        reader = csv.DictReader(io.StringIO(csv_text.strip()))
+        for row in reader:
+            if row:
+                raw_rows.append({str(k or "").strip().lower(): v for k, v in row.items()})
+    if not raw_rows:
+        raise _err("empty_baseline_track", "导入的日收益轨为空，请提供有效的 JSON 数组或 CSV 文本。", 422)
+
+    parsed_raw: list[dict[str, Any]] = []
+    for row in raw_rows:
+        norm = {str(k).strip().lower(): v for k, v in row.items()}
+        day = str(norm.get("date") or norm.get("day") or norm.get("trade_date") or norm.get("交易日") or norm.get("日期") or "").strip()[:10]
+        if len(day) < 8:
+            continue
+        ret = _parse_return_cell(
+            norm.get("daily_return")
+            if norm.get("daily_return") is not None
+            else (norm.get("return") if norm.get("return") is not None else (norm.get("ret") if norm.get("ret") is not None else norm.get("日收益") or norm.get("日收益率")))
+        )
+        nav = _to_float(norm.get("nav") if norm.get("nav") is not None else (norm.get("equity") if norm.get("equity") is not None else norm.get("net_value") or norm.get("净值") or norm.get("账户净值")))
+        seg = _normalize_segment(
+            norm.get("segment") or norm.get("regime_source") or norm.get("source") or norm.get("阶段") or norm.get("来源"),
+            def_seg,
+        )
+        rel = str(norm.get("release_id") or norm.get("run_id") or norm.get("版本") or default_release_id or "").strip()[:80]
+        if ret is None and (nav is None or nav <= 0):
+            continue
+        parsed_raw.append({"date": day, "daily_return": ret, "nav": nav, "segment": seg, "release_id": rel})
+
+    if not parsed_raw:
+        raise _err("invalid_baseline_track_rows", "未解析到有效的交易日收益/净值行（需包含 date 以及 daily_return 或 nav 列）。", 422)
+
+    parsed_raw.sort(key=lambda x: x["date"])
+    # Derive daily_return from nav where needed
+    out_by_day: dict[str, dict[str, Any]] = {}
+    prev_nav: float | None = None
+    for row in parsed_raw:
+        ret = row["daily_return"]
+        nav = row["nav"]
+        if ret is None:
+            if nav is not None and prev_nav is not None and prev_nav > 0:
+                ret = (nav / prev_nav) - 1.0
+            else:
+                ret = 0.0
+        if nav is not None and nav > 0:
+            prev_nav = nav
+        elif prev_nav is not None:
+            prev_nav = prev_nav * max(1e-6, 1.0 + ret)
+        if not math.isfinite(ret) or abs(ret) > 1.0:
+            continue
+        cand_pt = {
+            "date": row["date"],
+            "daily_return": round(float(ret), 6),
+            "segment": row["segment"],
+            "release_id": row["release_id"],
+        }
+        prev_pt = out_by_day.get(row["date"])
+        if prev_pt is None or SEGMENT_TRUST_RANK.get(cand_pt["segment"], 0) >= SEGMENT_TRUST_RANK.get(prev_pt["segment"], 0):
+            out_by_day[row["date"]] = cand_pt
+
+    points = [out_by_day[d] for d in sorted(out_by_day.keys())]
+    if len(points) < 5:
+        raise _err("track_too_short", f"有效交易日仅 {len(points)} 天（至少需 5 个交易日）。", 422)
+    return points
+
+
+def import_production_baseline_track(
+    conn: sqlite3.Connection,
+    baseline_id: str,
+    *,
+    records: list[dict[str, Any]] | None = None,
+    csv_text: str | None = None,
+    source_candidate_id: str | None = None,
+    default_segment: str = "STRICT_WFO_OOS",
+    default_release_id: str = "",
+    merge_mode: str = "replace",
+    actor: str = "local_owner",
+) -> dict[str, Any]:
+    """Import segmented daily returns (JSON, CSV, or Phoenix WFO candidate) into a live baseline with admission checks."""
+    _seed_default_baselines_if_empty(conn)
+    row = conn.execute("SELECT data_json FROM studio_production_baselines WHERE baseline_id=?", (baseline_id,)).fetchone()
+    if not row:
+        raise _err("baseline_not_found", f"未找到上线基线：{baseline_id}", 404)
+    bl = json.loads(row[0])
+
+    if source_candidate_id:
+        r_row = conn.execute(
+            "SELECT dates_json, returns_json FROM studio_candidate_returns WHERE candidate_id=?",
+            (source_candidate_id,),
+        ).fetchone()
+        if not r_row:
+            raise _err(
+                "candidate_returns_not_found",
+                f"候选 {source_candidate_id} 尚未回填日收益序列，请先点击「回填冠军日收益」。",
+                404,
+            )
+        dates = json.loads(r_row[0])
+        vals = json.loads(r_row[1])
+        records = [
+            {"date": d, "daily_return": v, "segment": _normalize_segment(default_segment, "STRICT_WFO_OOS"), "release_id": default_release_id or source_candidate_id}
+            for d, v in zip(dates, vals)
+        ]
+
+    incoming = parse_baseline_track_input(
+        records=records,
+        csv_text=csv_text,
+        default_segment=default_segment,
+        default_release_id=default_release_id or str(bl.get("live_run_id") or ""),
+    )
+
+    if str(merge_mode).strip().lower() == "append":
+        old_row = conn.execute("SELECT track_json FROM studio_baseline_tracks WHERE baseline_id=?", (baseline_id,)).fetchone()
+        old_pts = json.loads(old_row[0]) if old_row else []
+        merged: dict[str, dict[str, Any]] = {p["date"]: p for p in old_pts if isinstance(p, dict) and p.get("date")}
+        for p in incoming:
+            ex = merged.get(p["date"])
+            if ex is None or SEGMENT_TRUST_RANK.get(p["segment"], 0) >= SEGMENT_TRUST_RANK.get(ex["segment"], 0):
+                merged[p["date"]] = p
+        points = [merged[d] for d in sorted(merged.keys())]
+    else:
+        points = incoming
+
+    summary = summarize_baseline_track(points)
+    now = _now()
+    strategy_uid = str(bl.get("strategy_uid") or _default_strategy_uid(baseline_id, str(bl.get("style_scope") or "all")))
+    conn.execute(
+        """INSERT INTO studio_baseline_tracks(baseline_id, strategy_uid, points_count, verdict_eligible, updated_at, track_json)
+           VALUES(?,?,?,?,?,?)
+           ON CONFLICT(baseline_id) DO UPDATE SET
+             strategy_uid=excluded.strategy_uid,
+             points_count=excluded.points_count,
+             verdict_eligible=excluded.verdict_eligible,
+             updated_at=excluded.updated_at,
+             track_json=excluded.track_json""",
+        (baseline_id, strategy_uid, len(points), 1 if summary["verdict_eligible"] else 0, now, json.dumps(points, ensure_ascii=False)),
+    )
+
+    warning = ""
+    if not summary["verdict_eligible"]:
+        bl["enabled"] = False
+        bl["eval_basis"] = "in_sample_replay_locked"
+        warning = (
+            "检测到导入数据全部为样本内重放（IN_SAMPLE_REPLAY）：已按反过拟合硬准入协议自动锁定为仅参考展示并禁用 G7 裁决，"
+            "请导入 STRICT_WFO_OOS / PAPER_SHADOW / LIVE_REAL 收益轨后再启用。"
+        )
+    else:
+        primary_m = (
+            summary["segment_metrics"].get("LIVE_REAL")
+            if summary["live_days"] >= 250 and summary["segment_metrics"].get("LIVE_REAL")
+            else summary["segment_metrics"].get("eligible_combined")
+        ) or {}
+        if primary_m.get("sharpe") is not None:
+            bl["sharpe"] = primary_m["sharpe"]
+        if primary_m.get("cagr_pct") is not None:
+            bl["cagr_pct"] = primary_m["cagr_pct"]
+        if primary_m.get("max_drawdown") is not None:
+            bl["max_drawdown"] = primary_m["max_drawdown"]
+        if primary_m.get("calmar") is not None:
+            bl["calmar"] = primary_m["calmar"]
+        bl["as_of"] = summary["end_date"] or bl.get("as_of") or ""
+        if summary["live_days"] >= 250:
+            bl["eval_basis"] = "live_real"
+        elif summary["live_days"] > 0:
+            bl["eval_basis"] = "stitched_live_wfo"
+        elif summary["shadow_days"] > 0 and summary["wfo_days"] == 0:
+            bl["eval_basis"] = "paper_shadow"
+        else:
+            bl["eval_basis"] = "strict_wfo_oos"
+        if summary["replay_days"] > 0:
+            warning = f"轨道中含 {summary['replay_days']} 天样本内重放段（IN_SAMPLE_REPLAY），裁决计算已自动剔除该段，仅保留 {summary['eligible_days']} 天合法段。"
+
+    bl["strategy_uid"] = strategy_uid
+    bl["updated_by"] = actor
+    bl["updated_at"] = now
+    conn.execute(
+        """UPDATE studio_production_baselines
+           SET enabled=?, updated_at=?, data_json=?
+           WHERE baseline_id=?""",
+        (1 if bl.get("enabled") else 0, now, json.dumps(bl, ensure_ascii=False), baseline_id),
+    )
+    return {
+        "baseline": _normalize_baseline_record(bl, points),
+        "imported_points": len(incoming),
+        "total_points": len(points),
+        "warning": warning,
+    }
+
+
+def discover_m600_baselines(
+    conn: sqlite3.Connection,
+    *,
+    quant_stock_root: str | Path = DEFAULT_QUANT_STOCK_ROOT,
+) -> dict[str, Any]:
+    """Strictly read-only discovery of active M600 strategy families & release history from D:\\quant_stock."""
+    root = Path(quant_stock_root)
+    rel_file = root / "board" / "state" / "release-status.json"
+    if not rel_file.is_file():
+        return {
+            "available": False,
+            "source_path": str(rel_file),
+            "message": f"未在本机发现 M600 发布状态文件：{rel_file}",
+            "discovered": [],
+            "shadow_record_dates": [],
+        }
+
+    try:
+        data = json.loads(rel_file.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {
+            "available": False,
+            "source_path": str(rel_file),
+            "message": f"读取 M600 发布状态失败：{exc}",
+            "discovered": [],
+            "shadow_record_dates": [],
+        }
+
+    m600 = (data.get("nodes") or {}).get("M600") or {}
+    releases = m600.get("releases") or []
+    existing_bls = list_production_baselines(conn)
+    by_uid = {b.get("strategy_uid"): b for b in existing_bls}
+
+    grouped: dict[str, list[dict[str, Any]]] = {"left": [], "right": []}
+    for rel in releases:
+        rel_id = str(rel.get("release_id") or "")
+        eff = str(rel.get("effective_from") or "")
+        as_of_rel = str(rel.get("as_of") or "")
+        for src in rel.get("sources") or []:
+            side = str(src.get("side") or "").lower()
+            if side not in grouped:
+                continue
+            grouped[side].append(
+                {
+                    "release_id": rel_id[:18],
+                    "full_release_id": rel_id,
+                    "run_id": str(src.get("run_id") or ""),
+                    "as_of": str(src.get("as_of") or as_of_rel),
+                    "effective_from": eff,
+                    "publish_count": int(src.get("publish_count") or 0),
+                    "code_sha256": str(src.get("source_tree_sha256") or "")[:16],
+                    "pool_sha256": str(src.get("execution_pool_sha256") or "")[:16],
+                }
+            )
+
+    # Check read-only shadow simulation record dates if present
+    sim_dir = root / "monitoring" / "market_pointer" / "模拟记录"
+    shadow_dates: list[str] = []
+    if sim_dir.is_dir():
+        shadow_dates = sorted(
+            d.name for d in sim_dir.iterdir() if d.is_dir() and len(d.name) == 10 and d.name[4] == "-"
+        )
+
+    discovered: list[dict[str, Any]] = []
+    specs = (
+        ("left", "STRAT-LEFT-BBMACD-01", "bl_live_left_osc", "线上基线 · 左侧震荡/均值回归 (M600 在役)", "left_osc", 0.55, 4.0, 0.15),
+        ("right", "STRAT-RIGHT-MAVWAP-01", "bl_live_right_trend", "线上基线 · 右侧趋势/动量 (M600 在役)", "right_trend", 0.65, 5.5, 0.16),
+    )
+    for side, uid, bid, title, scope, def_sh, def_cg, def_dd in specs:
+        hist = sorted(grouped.get(side) or [], key=lambda x: (x.get("effective_from") or "", x.get("run_id") or ""))
+        if not hist:
+            continue
+        latest = hist[-1]
+        ex = by_uid.get(uid)
+        discovered.append(
+            {
+                "strategy_uid": uid,
+                "suggested_baseline_id": ex["baseline_id"] if ex else bid,
+                "name": ex["name"] if ex else title,
+                "style_scope": scope,
+                "source_system": "quant-opt-board / M600",
+                "latest_run_id": latest["run_id"],
+                "latest_release_id": latest["release_id"],
+                "as_of": latest["as_of"],
+                "effective_from": latest["effective_from"],
+                "publish_count": latest["publish_count"],
+                "release_count": len(hist),
+                "release_history": hist,
+                "already_registered": bool(ex),
+                "has_daily_track": bool(ex and (ex.get("track_summary") or {}).get("has_track")),
+                "default_metrics": {"sharpe": def_sh, "cagr_pct": def_cg, "max_drawdown": def_dd},
+            }
+        )
+
+    # Also detect ETF simulation authorizations on M600 (informational)
+    etf_auths = m600.get("etf_simulation_authorizations") or []
+    if etf_auths:
+        latest_etf = etf_auths[-1]
+        for etf_code, etf_label, sh_def, cg_def, dd_def in (
+            ("v4", "线上基线 · ETF V4 防御型 (M600 模拟)", 0.70, 5.0, 0.06),
+            ("v5", "线上基线 · ETF V5 收益型 (M600 模拟)", 0.75, 7.0, 0.10),
+        ):
+            if etf_code in (latest_etf.get("strategies") or []):
+                uid = f"STRAT-ETF-{etf_code.upper()}-01"
+                ex = by_uid.get(uid)
+                discovered.append(
+                    {
+                        "strategy_uid": uid,
+                        "suggested_baseline_id": ex["baseline_id"] if ex else f"bl_live_etf_{etf_code}",
+                        "name": ex["name"] if ex else etf_label,
+                        "style_scope": "all",
+                        "source_system": "quant-opt-board / M600 ETF",
+                        "latest_run_id": str(latest_etf.get("run_id") or ""),
+                        "latest_release_id": str(latest_etf.get("authorization_id") or "")[:18],
+                        "as_of": str(latest_etf.get("as_of") or ""),
+                        "effective_from": str(latest_etf.get("planned_execution_date") or ""),
+                        "publish_count": 0,
+                        "release_count": len(etf_auths),
+                        "release_history": [
+                            {
+                                "release_id": str(a.get("authorization_id") or "")[:18],
+                                "run_id": str(a.get("run_id") or ""),
+                                "as_of": str(a.get("as_of") or ""),
+                                "effective_from": str(a.get("planned_execution_date") or ""),
+                                "publish_count": 0,
+                            }
+                            for a in etf_auths
+                        ],
+                        "already_registered": bool(ex),
+                        "has_daily_track": bool(ex and (ex.get("track_summary") or {}).get("has_track")),
+                        "default_metrics": {"sharpe": sh_def, "cagr_pct": cg_def, "max_drawdown": dd_def},
+                    }
+                )
+
+    return {
+        "available": True,
+        "read_only": True,
+        "source_path": str(rel_file),
+        "observed_at": m600.get("observed_at"),
+        "m600_online": bool(m600.get("online")),
+        "shadow_record_dates": shadow_dates,
+        "discovered": discovered,
+    }
 
 
 def infer_candidate_style(quest: dict[str, Any], candidate: dict[str, Any]) -> str:
@@ -1452,8 +2053,296 @@ def infer_candidate_style(quest: dict[str, Any], candidate: dict[str, Any]) -> s
     return "right_trend"
 
 
-def _check_single_live_baseline(stage1_raw: dict[str, Any], bl: dict[str, Any]) -> dict[str, Any]:
+def _compute_compound_and_dd(vals: list[float]) -> tuple[float, float]:
+    nav = 1.0
+    peak = 1.0
+    max_dd = 0.0
+    for r in vals:
+        nav *= max(1e-6, 1.0 + r)
+        if nav > peak:
+            peak = nav
+        dd = (peak - nav) / peak if peak > 0 else 0.0
+        if dd > max_dd:
+            max_dd = dd
+    return nav - 1.0, max_dd
+
+
+def _check_single_live_baseline(
+    stage1_raw: dict[str, Any],
+    bl: dict[str, Any],
+    *,
+    cand_returns: dict[str, Any] | None = None,
+    baseline_track: list[dict[str, Any]] | None = None,
+    all_eligible_tracks: dict[str, list[dict[str, Any]]] | None = None,
+    include_chart: bool = False,
+) -> dict[str, Any]:
+    """Evaluate a candidate against a single production baseline (3-channel aligned track if available, else scalar)."""
+    bid = str(bl.get("baseline_id") or "")
+    uid = str(bl.get("strategy_uid") or _default_strategy_uid(bid, str(bl.get("style_scope") or "all")))
     rule = str(bl.get("beat_rule") or "sharpe")
+    track_summary = bl.get("track_summary") or summarize_baseline_track(baseline_track)
+
+    elig_pts = [p for p in (baseline_track or []) if p.get("segment") in ELIGIBLE_TRACK_SEGMENTS]
+    cand_map: dict[str, float] = {}
+    if isinstance(cand_returns, dict) and cand_returns.get("dates") and cand_returns.get("values"):
+        cand_map = {
+            str(d): float(v)
+            for d, v in zip(cand_returns["dates"], cand_returns["values"])
+            if _to_float(v) is not None
+        }
+    base_map: dict[str, dict[str, Any]] = {p["date"]: p for p in elig_pts}
+    overlap_dates = sorted(set(cand_map.keys()) & set(base_map.keys())) if (cand_map and base_map) else []
+
+    # ── Mode 1: Exact Calendar-Aligned 3-Channel Track Adjudication ──
+    if len(overlap_dates) >= 40:
+        rc = [cand_map[d] for d in overlap_dates]
+        rb = [float(base_map[d]["daily_return"]) for d in overlap_dates]
+        segs = [base_map[d]["segment"] for d in overlap_dates]
+        cm = metrics_from_daily_returns(overlap_dates, rc)
+        bm = metrics_from_daily_returns(overlap_dates, rb)
+        c_sh, c_cg, c_dd, c_cal = cm["sharpe"] or 0.0, cm["cagr_pct"] or 0.0, cm["max_drawdown"] or 0.0, cm["calmar"] or 0.0
+        b_sh, b_cg, b_dd, b_cal = bm["sharpe"] or 0.0, bm["cagr_pct"] or 0.0, bm["max_drawdown"] or 0.0, bm["calmar"] or 0.0
+        rho, _ = pearson_daily_corr(overlap_dates, rc, overlap_dates, rb, min_overlap=20)
+        rho = float(rho) if rho is not None else 0.0
+
+        # Rolling beat rate (252d if >=300d overlap, else 63d if >=80d, else half)
+        n_ov = len(overlap_dates)
+        roll_w = 252 if n_ov >= 300 else (63 if n_ov >= 80 else max(20, n_ov // 2))
+        # Prefix log-nav for O(N) rolling compound return
+        lc = [0.0]
+        lb = [0.0]
+        for x, y in zip(rc, rb):
+            lc.append(lc[-1] + math.log(max(1e-6, 1.0 + x)))
+            lb.append(lb[-1] + math.log(max(1e-6, 1.0 + y)))
+        wins = 0
+        total_w = max(1, n_ov - roll_w + 1)
+        for i in range(roll_w, n_ov + 1):
+            if (lc[i] - lc[i - roll_w]) > (lb[i] - lb[i - roll_w]):
+                wins += 1
+        rolling_beat_rate = round(wins / total_w, 4)
+
+        # Channel A: Full Risk-Adjusted Dominance
+        delta_sh = round(c_sh - b_sh, 2)
+        calmar_ratio = round(c_cal / b_cal, 2) if b_cal > 1e-6 else (2.0 if c_cal > 0 else 0.0)
+        ch_a_dd_ok = (c_dd <= b_dd + 0.02) and (c_dd <= 0.18)
+        ch_a_gain_ok = (delta_sh >= 0.15) or (b_cal > 1e-6 and c_cal >= b_cal * 1.20)
+        ch_a_cons_ok = rolling_beat_rate >= 0.60
+        ch_a_pass = ch_a_dd_ok and ch_a_gain_ok and ch_a_cons_ok
+        channel_a = {
+            "id": "A",
+            "label": "通道A · 风险调整全面胜出",
+            "positioning": "主线替代候选",
+            "passed": ch_a_pass,
+            "delta_sharpe": delta_sh,
+            "calmar_ratio": calmar_ratio,
+            "rolling_window_days": roll_w,
+            "rolling_beat_rate": rolling_beat_rate,
+            "checks": [
+                {"name": "回撤底线 (≤基线+2% 且 ≤18%)", "passed": ch_a_dd_ok, "actual": f"{c_dd*100:.1f}% vs {b_dd*100:.1f}%"},
+                {"name": "显著增益 (ΔSh≥+0.15 或 Calmar≥1.2x)", "passed": ch_a_gain_ok, "actual": f"ΔSh {delta_sh:+.2f} · Calmar {calmar_ratio:.2f}x"},
+                {"name": f"滚动{roll_w}日超额胜率 (≥60%)", "passed": ch_a_cons_ok, "actual": f"{rolling_beat_rate*100:.1f}%"},
+            ],
+        }
+
+        # Channel B: Regime Specialist / Baseline Pain-Zone Alpha
+        block_size = 63 if n_ov >= 252 else max(15, n_ov // 4)
+        blocks: list[tuple[int, int, float]] = []
+        for s in range(0, n_ov, block_size):
+            e = min(n_ov, s + block_size)
+            if e - s < max(10, block_size // 3):
+                continue
+            b_blk_ret, _ = _compute_compound_and_dd(rb[s:e])
+            blocks.append((s, e, b_blk_ret))
+        blocks_sorted = sorted(blocks, key=lambda x: x[2])
+        pain_k = max(1, int(round(len(blocks_sorted) * 0.25)))
+        pain_spans = sorted([(s, e) for s, e, _ in blocks_sorted[:pain_k]])
+        pain_idx: set[int] = set()
+        for s, e in pain_spans:
+            pain_idx.update(range(s, e))
+        rc_pain = [rc[i] for i in range(n_ov) if i in pain_idx]
+        rb_pain = [rb[i] for i in range(n_ov) if i in pain_idx]
+        rc_norm = [rc[i] for i in range(n_ov) if i not in pain_idx]
+
+        c_pain_tot, c_pain_dd = _compute_compound_and_dd(rc_pain)
+        b_pain_tot, b_pain_dd = _compute_compound_and_dd(rb_pain)
+        pain_years = max(0.15, len(rc_pain) / 243.0)
+        c_pain_ann = ((1.0 + c_pain_tot) ** (1.0 / pain_years) - 1.0) * 100.0
+        b_pain_ann = ((1.0 + b_pain_tot) ** (1.0 / pain_years) - 1.0) * 100.0
+        pain_excess_ann = round(c_pain_ann - b_pain_ann, 2)
+        pain_dd_red = round((b_pain_dd - c_pain_dd) / max(b_pain_dd, 1e-6), 4) if b_pain_dd > 1e-4 else 0.0
+        _, non_pain_dd = _compute_compound_and_dd(rc_norm) if rc_norm else (0.0, 0.0)
+        net15 = _to_float(stage1_raw.get("net_pnl_1_5x"))
+        full_pos = (net15 is None or net15 > 0) and (c_cg > 0)
+
+        ch_b_pain_ok = (pain_excess_ann >= 5.0) or (pain_dd_red >= 0.30 and pain_excess_ann > 0)
+        ch_b_drag_ok = (non_pain_dd <= 0.12) and full_pos
+        ch_b_pass = ch_b_pain_ok and ch_b_drag_ok
+        channel_b = {
+            "id": "B",
+            "label": "通道B · 基线痛苦期统治",
+            "positioning": "分状态切换兵种",
+            "passed": ch_b_pass,
+            "pain_days": len(rc_pain),
+            "pain_excess_ann_pct": pain_excess_ann,
+            "pain_dd_reduction": pain_dd_red,
+            "non_pain_max_dd": round(non_pain_dd, 4),
+            "pain_windows": [{"start": overlap_dates[s], "end": overlap_dates[e - 1]} for s, e in pain_spans],
+            "checks": [
+                {"name": "痛苦期超额 (≥+5%年化 或 回撤缩≥30%)", "passed": ch_b_pain_ok, "actual": f"超额 {pain_excess_ann:+.1f}%/年 · 缩回撤 {pain_dd_red*100:+.0f}%"},
+                {"name": "非优势期不拖后腿 (DD≤12% 且全段正利)", "passed": ch_b_drag_ok, "actual": f"非优势期DD {non_pain_dd*100:.1f}% · 年化 {c_cg:+.1f}%"},
+            ],
+        }
+
+        # Channel C: Cross-Style Portfolio Marginal Improvement (70/30 blend)
+        max_corr_all = rho
+        if all_eligible_tracks:
+            for obid, opts in all_eligible_tracks.items():
+                if not opts:
+                    continue
+                odates = [p["date"] for p in opts]
+                ovals = [float(p["daily_return"]) for p in opts]
+                r_o, ov_o = pearson_daily_corr(
+                    list(cand_returns.get("dates") or []),
+                    [float(v) for v in (cand_returns.get("values") or [])],
+                    odates,
+                    ovals,
+                    min_overlap=20,
+                )
+                if r_o is not None and ov_o >= 20 and r_o > max_corr_all:
+                    max_corr_all = float(r_o)
+        r_mix = [0.70 * y + 0.30 * x for x, y in zip(rc, rb)]
+        mm = metrics_from_daily_returns(overlap_dates, r_mix)
+        mix_sh = mm["sharpe"] or 0.0
+        mix_dd = mm["max_drawdown"] or 0.0
+        mix_cg = mm["cagr_pct"] or 0.0
+        blend_dsh = round(mix_sh - b_sh, 2)
+        blend_dd_red = round((b_dd - mix_dd) / max(b_dd, 1e-6), 4) if b_dd > 1e-4 else 0.0
+        sr_hurdle = round(max(0.55, max_corr_all * b_sh + 0.20), 2)
+
+        ch_c_ortho_ok = max_corr_all <= 0.45
+        ch_c_sr_ok = c_sh > sr_hurdle
+        ch_c_blend_ok = (blend_dsh >= 0.10) or (blend_dd_red >= 0.15)
+        ch_c_pass = ch_c_ortho_ok and ch_c_sr_ok and ch_c_blend_ok
+        channel_c = {
+            "id": "C",
+            "label": "通道C · 低相关组合增厚 (70/30)",
+            "positioning": "正交增厚兵种",
+            "passed": ch_c_pass,
+            "corr_with_baseline": round(rho, 4),
+            "max_corr_all_baselines": round(max_corr_all, 4),
+            "sr_hurdle": sr_hurdle,
+            "blend_sharpe": mix_sh,
+            "blend_cagr_pct": mix_cg,
+            "blend_max_drawdown": mix_dd,
+            "blend_delta_sharpe": blend_dsh,
+            "blend_dd_reduction": blend_dd_red,
+            "checks": [
+                {"name": "低相关门槛 (max ρ ≤ 0.45)", "passed": ch_c_ortho_ok, "actual": f"ρ={rho:.2f} (全库max {max_corr_all:.2f})"},
+                {"name": f"边际夏普门槛 (> {sr_hurdle:.2f})", "passed": ch_c_sr_ok, "actual": f"Sh {c_sh:.2f}"},
+                {"name": "70/30 组合增益 (ΔSh≥+0.10 或 降DD≥15%)", "passed": ch_c_blend_ok, "actual": f"ΔSh {blend_dsh:+.2f} · 降DD {blend_dd_red*100:+.1f}%"},
+            ],
+        }
+
+        passed_channels = [ch for ch in (channel_a, channel_b, channel_c) if ch["passed"]]
+        is_tuned_live = (
+            (track_summary.get("live_days", 0) + track_summary.get("shadow_days", 0) >= 20)
+            or str(bl.get("eval_basis") or "") in {"live_real", "stitched_live_wfo", "paper_shadow", "tuned_wfo_oos"}
+        )
+        challenger_trial = (
+            (not passed_channels)
+            and is_tuned_live
+            and b_sh > 0
+            and c_sh >= round(0.85 * b_sh, 2)
+            and c_sh >= 0.50
+            and c_dd <= b_dd + 0.02
+        )
+
+        if passed_channels:
+            outcome = "pass"
+            positioning = " + ".join(ch["positioning"] for ch in passed_channels)
+            ch_ids = "/".join(ch["id"] for ch in passed_channels)
+            detail = (
+                f"通过通道 {ch_ids}（{positioning}）vs「{bl['name']}」"
+                f"（重叠{n_ov}日: Sh {c_sh:.2f} vs {b_sh:.2f}, ρ={rho:.2f}, 滚胜{rolling_beat_rate*100:.0f}%）"
+            )
+        elif challenger_trial:
+            outcome = "challenger_trial"
+            positioning = "素颜试训挑战者 (85%–100%)"
+            detail = (
+                f"素颜进入「{bl['name']}」85%–100% 试训区（Sh {c_sh:.2f} vs 精装 {b_sh:.2f}）："
+                "允许进 9950 打磨，但盲测后须 100% 超越方准上线"
+            )
+        else:
+            outcome = "fail"
+            positioning = "未通过三通道"
+            detail = (
+                f"未通过「{bl['name']}」三通道裁决（重叠{n_ov}日: ΔSh {delta_sh:+.2f}, "
+                f"滚胜{rolling_beat_rate*100:.0f}%, 痛苦期超额{pain_excess_ann:+.1f}%, ρ={rho:.2f}, 70/30 ΔSh {blend_dsh:+.2f}）"
+            )
+
+        res: dict[str, Any] = {
+            "baseline_id": bid,
+            "strategy_uid": uid,
+            "baseline_name": bl["name"],
+            "style_scope": bl["style_scope"],
+            "beat_rule": rule,
+            "live_run_id": bl.get("live_run_id") or "",
+            "comparison_mode": "aligned_track",
+            "overlap_days": n_ov,
+            "overlap_window": f"{overlap_dates[0]}..{overlap_dates[-1]}",
+            "confidence_tier": track_summary.get("confidence_tier"),
+            "passed": outcome == "pass",
+            "outcome": outcome,
+            "positioning": positioning,
+            "passed_channels": [ch["id"] for ch in passed_channels],
+            "challenger_trial": challenger_trial,
+            "candidate_metrics": cm,
+            "baseline_metrics": bm,
+            "delta_sharpe": delta_sh,
+            "delta_cagr_pct": round(c_cg - b_cg, 2),
+            "corr_with_baseline": round(rho, 4),
+            "rolling_beat_rate": rolling_beat_rate,
+            "channels": {"A": channel_a, "B": channel_b, "C": channel_c},
+            "detail": detail,
+        }
+
+        if include_chart:
+            # Build compact aligned chart telemetry series (rebased to 1.0 on overlap start)
+            nav_c, nav_b, nav_m = 1.0, 1.0, 1.0
+            pk_c, pk_b, pk_m = 1.0, 1.0, 1.0
+            raw_series: list[dict[str, Any]] = []
+            for idx, d in enumerate(overlap_dates):
+                nav_c *= max(1e-6, 1.0 + rc[idx])
+                nav_b *= max(1e-6, 1.0 + rb[idx])
+                nav_m *= max(1e-6, 1.0 + r_mix[idx])
+                pk_c, pk_b, pk_m = max(pk_c, nav_c), max(pk_b, nav_b), max(pk_m, nav_m)
+                raw_series.append(
+                    {
+                        "date": d,
+                        "segment": segs[idx],
+                        "in_pain": idx in pain_idx,
+                        "cand_nav": round(nav_c, 4),
+                        "base_nav": round(nav_b, 4),
+                        "blend_nav": round(nav_m, 4),
+                        "cand_dd": round((nav_c - pk_c) / pk_c, 4),
+                        "base_dd": round((nav_b - pk_b) / pk_b, 4),
+                        "blend_dd": round((nav_m - pk_m) / pk_m, 4),
+                    }
+                )
+            res["chart"] = {
+                "series": _downsample_points(raw_series, max_points=180),
+                "pain_windows": channel_b["pain_windows"],
+                "shadow_start_date": track_summary.get("shadow_start_date"),
+                "live_start_date": track_summary.get("live_start_date"),
+                "segment_counts": {
+                    "STRICT_WFO_OOS": sum(1 for s in segs if s == "STRICT_WFO_OOS"),
+                    "PAPER_SHADOW": sum(1 for s in segs if s == "PAPER_SHADOW"),
+                    "LIVE_REAL": sum(1 for s in segs if s == "LIVE_REAL"),
+                },
+            }
+        return res
+
+    # ── Mode 2: Scalar Threshold Fallback (when baseline has no daily track or low overlap) ──
     c_sh = _to_float(stage1_raw.get("sharpe"))
     c_cg = _to_float(stage1_raw.get("cagr_pct"))
     c_dd = _to_float(stage1_raw.get("max_drawdown"))
@@ -1509,16 +2398,27 @@ def _check_single_live_baseline(stage1_raw: dict[str, Any], bl: dict[str, Any]) 
 
     passed = len(reasons) == 0
     return {
-        "baseline_id": bl["baseline_id"],
+        "baseline_id": bid,
+        "strategy_uid": uid,
         "baseline_name": bl["name"],
         "style_scope": bl["style_scope"],
         "beat_rule": rule,
         "live_run_id": bl.get("live_run_id") or "",
+        "comparison_mode": "scalar_low_overlap" if (elig_pts and cand_map) else "scalar_fallback",
+        "overlap_days": len(overlap_dates),
+        "confidence_tier": track_summary.get("confidence_tier"),
         "passed": passed,
+        "outcome": "pass" if passed else "fail",
+        "positioning": "标量基线通过" if passed else "未超标量基线",
+        "passed_channels": [],
+        "challenger_trial": False,
         "candidate_metrics": {"sharpe": c_sh, "cagr_pct": c_cg, "max_drawdown": c_dd, "calmar": c_cal},
         "baseline_metrics": {"sharpe": b_sh, "cagr_pct": b_cg, "max_drawdown": b_dd, "calmar": b_cal},
         "delta_sharpe": _round((c_sh - b_sh), 2) if (c_sh is not None and b_sh is not None) else None,
         "delta_cagr_pct": _round((c_cg - b_cg), 2) if (c_cg is not None and b_cg is not None) else None,
+        "corr_with_baseline": None,
+        "rolling_beat_rate": None,
+        "channels": None,
         "detail": (
             f"超越「{bl['name']}」({rule}: Sh {c_sh} vs {b_sh}, CAGR {c_cg}% vs {b_cg}%)"
             if passed
@@ -1673,6 +2573,8 @@ def evaluate_graduation_gate(
     stage1_raw: dict[str, Any],
     trial_budget: dict[str, Any],
     baselines: list[dict[str, Any]],
+    cand_returns: dict[str, Any] | None = None,
+    baseline_tracks: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate the 6+1 Phoenix -> Optimizer Board Graduation Gate (including Live Baseline redline)."""
     vid = str(quest.get("verifier_id") or "")
@@ -1836,19 +2738,68 @@ def evaluate_graduation_gate(
         }
     )
 
-    # G7: Beat Active Live Production Baselines (Hard Veto Gate!)
+    # G7: Beat Active Live Production Baselines (Dual-Tier + 3-Channel Hard Veto Gate!)
+    tracks_map = baseline_tracks or {}
+    eligible_tracks_by_bid = {
+        b["baseline_id"]: [p for p in (tracks_map.get(b["baseline_id"]) or []) if p.get("segment") in ELIGIBLE_TRACK_SEGMENTS]
+        for b in baselines
+        if b.get("enabled") and b.get("verdict_eligible", True)
+    }
     matched_baselines = [
-        b for b in baselines if b.get("enabled") and b.get("style_scope") in {style_scope, "all"}
+        b for b in baselines if b.get("enabled") and b.get("verdict_eligible", True) and b.get("style_scope") in {style_scope, "all"}
     ]
-    baseline_checks = [_check_single_live_baseline(stage1_raw, b) for b in matched_baselines]
+    other_style_baselines = [
+        b
+        for b in baselines
+        if b.get("enabled")
+        and b.get("verdict_eligible", True)
+        and b.get("style_scope") not in {style_scope, "all"}
+        and bool(eligible_tracks_by_bid.get(b["baseline_id"]))
+    ]
+    baseline_checks = [
+        _check_single_live_baseline(
+            stage1_raw,
+            b,
+            cand_returns=cand_returns,
+            baseline_track=tracks_map.get(b["baseline_id"]),
+            all_eligible_tracks=eligible_tracks_by_bid,
+        )
+        for b in matched_baselines
+    ]
+    cross_style_checks = [
+        _check_single_live_baseline(
+            stage1_raw,
+            b,
+            cand_returns=cand_returns,
+            baseline_track=tracks_map.get(b["baseline_id"]),
+            all_eligible_tracks=eligible_tracks_by_bid,
+        )
+        for b in other_style_baselines
+    ]
+
+    g7_positioning = ""
     if not matched_baselines:
-        g7_status = "conditional"
-        g7_detail = "尚未启用对应方向的上线在役基线，请先在上方设定至少 1 条线上基线"
+        # New style with no matched baseline yet: allow Cross-Style Channel C portfolio proof if available
+        cross_c_pass = [chk for chk in cross_style_checks if "C" in (chk.get("passed_channels") or [])]
+        if cross_c_pass:
+            g7_status = "pass"
+            g7_positioning = "跨流派正交增厚兵种 (通道C)"
+            g7_detail = "；".join(chk["detail"] for chk in cross_c_pass)
+        else:
+            g7_status = "conditional"
+            g7_detail = "尚未启用对应方向的上线在役基线，请先在上方设定至少 1 条线上基线"
     elif all(chk["passed"] for chk in baseline_checks):
         g7_status = "pass"
+        pos_list = [chk.get("positioning") for chk in baseline_checks if chk.get("positioning")]
+        g7_positioning = " / ".join(dict.fromkeys(pos_list))
         g7_detail = "；".join(chk["detail"] for chk in baseline_checks)
+    elif all(chk["outcome"] in {"pass", "challenger_trial"} for chk in baseline_checks):
+        g7_status = "conditional"
+        g7_positioning = "素颜试训挑战者 (85%–100%)"
+        g7_detail = "；".join(chk["detail"] for chk in baseline_checks if chk["outcome"] != "pass")
     else:
         g7_status = "fail"
+        g7_positioning = "未通过上线基线"
         g7_detail = "；".join(chk["detail"] for chk in baseline_checks if not chk["passed"])
     gates.append({"id": "G7", "label": "超越上线在役基线", "status": g7_status, "detail": g7_detail})
 
@@ -1864,22 +2815,126 @@ def evaluate_graduation_gate(
         verdict_label = f"未达毕业线 ({','.join(failed_ids)})"
     elif cond_ids:
         status = "CONDITIONAL_SANDBOX"
-        verdict_label = f"条件准出 · 限沙盒A/B ({','.join(cond_ids)})"
+        if cond_ids == ["G7"] and g7_positioning.startswith("素颜试训"):
+            verdict_label = "⚡ 试训准出 (85%–100%) · 盲测须100%超越"
+        else:
+            verdict_label = f"条件准出 · 限沙盒A/B ({','.join(cond_ids)})"
     else:
         status = "READY_FOR_OPTIMIZER"
-        verdict_label = "✓ 7关全绿 · 允许移交寻优"
+        verdict_label = f"✓ 7关全绿 · {g7_positioning or '允许移交寻优'}"
 
     return {
         "status": status,
         "verdict_label": verdict_label,
         "style_scope": style_scope,
+        "g7_positioning": g7_positioning,
         "passed_count": passed_count,
         "total_gates": len(gates),
         "failed_ids": failed_ids,
         "conditional_ids": cond_ids,
         "gates": gates,
         "baseline_checks": baseline_checks,
+        "cross_style_checks": cross_style_checks,
         "handoff_authorized": status == "READY_FOR_OPTIMIZER",
+    }
+
+
+def compare_candidate_against_baselines(
+    conn: sqlite3.Connection,
+    *,
+    quest: dict[str, Any],
+    candidate: dict[str, Any],
+    baseline_id: str | None = None,
+) -> dict[str, Any]:
+    """Build full F1-telemetry head-to-head aligned comparison (stitched NAV, drawdown, pain zones, 3-channel scorecard)."""
+    ensure_factory_schema(conn)
+    qid = quest["quest_id"]
+    cid = candidate["candidate_id"]
+    baselines = list_production_baselines(conn)
+    tracks = load_baseline_tracks(conn)
+    returns_map = load_quest_returns(conn, qid)
+    cand_ret = returns_map.get(cid)
+    stage1 = _extract_stage1_raw(candidate, cand_ret)
+    style_scope = infer_candidate_style(quest, candidate)
+
+    eligible_tracks_by_bid = {
+        b["baseline_id"]: [p for p in (tracks.get(b["baseline_id"]) or []) if p.get("segment") in ELIGIBLE_TRACK_SEGMENTS]
+        for b in baselines
+        if b.get("enabled") and b.get("verdict_eligible", True)
+    }
+
+    target_baselines = [b for b in baselines if b["baseline_id"] == baseline_id] if baseline_id else baselines
+    comparisons: list[dict[str, Any]] = []
+    for bl in target_baselines:
+        bid = bl["baseline_id"]
+        tr = tracks.get(bid)
+        chk = _check_single_live_baseline(
+            stage1,
+            bl,
+            cand_returns=cand_ret,
+            baseline_track=tr,
+            all_eligible_tracks=eligible_tracks_by_bid,
+            include_chart=True,
+        )
+        # If no aligned overlap chart yet, still attach standalone baseline track curve so user can inspect WFO/Shadow/Live segments!
+        if "chart" not in chk and tr:
+            nav = 1.0
+            pk = 1.0
+            solo: list[dict[str, Any]] = []
+            for p in tr:
+                nav *= max(1e-6, 1.0 + float(p["daily_return"]))
+                pk = max(pk, nav)
+                solo.append(
+                    {
+                        "date": p["date"],
+                        "segment": p["segment"],
+                        "in_pain": False,
+                        "cand_nav": None,
+                        "base_nav": round(nav, 4),
+                        "blend_nav": None,
+                        "cand_dd": None,
+                        "base_dd": round((nav - pk) / pk, 4),
+                        "blend_dd": None,
+                    }
+                )
+            ts = bl.get("track_summary") or {}
+            chk["chart"] = {
+                "series": _downsample_points(solo, max_points=180),
+                "pain_windows": [],
+                "shadow_start_date": ts.get("shadow_start_date"),
+                "live_start_date": ts.get("live_start_date"),
+                "segment_counts": {
+                    "STRICT_WFO_OOS": ts.get("wfo_days", 0),
+                    "PAPER_SHADOW": ts.get("shadow_days", 0),
+                    "LIVE_REAL": ts.get("live_days", 0),
+                    "IN_SAMPLE_REPLAY": ts.get("replay_days", 0),
+                },
+            }
+        chk["is_matched_style"] = bl.get("style_scope") in {style_scope, "all"}
+        chk["enabled"] = bool(bl.get("enabled"))
+        chk["verdict_eligible"] = bool(bl.get("verdict_eligible", True))
+        chk["cost_basis"] = bl.get("cost_basis") or "1.5x"
+        chk["includes_idle_etf"] = bool(bl.get("includes_idle_etf", False))
+        chk["track_summary"] = bl.get("track_summary") or {}
+        comparisons.append(chk)
+
+    comparisons.sort(
+        key=lambda x: (
+            1 if x.get("is_matched_style") else 0,
+            1 if x.get("comparison_mode") == "aligned_track" else 0,
+            1 if x.get("enabled") else 0,
+        ),
+        reverse=True,
+    )
+    return {
+        "quest_id": qid,
+        "candidate_id": cid,
+        "candidate_name": candidate.get("name") or cid,
+        "style_scope": style_scope,
+        "has_candidate_returns": bool(cand_ret and cand_ret.get("points_count", 0) >= 20),
+        "candidate_points": int((cand_ret or {}).get("points_count") or 0),
+        "stage1_raw": stage1,
+        "comparisons": comparisons,
     }
 
 
@@ -1895,6 +2950,7 @@ def build_factory_overview(
     trial_budget = get_trial_budget_state(conn, quest=quest, candidates=candidates, next_trial_offset=0)
     corr_matrix = build_correlation_matrix(conn, quest=quest, candidates=candidates)
     baselines = list_production_baselines(conn)
+    baseline_tracks = load_baseline_tracks(conn)
     returns_map = load_quest_returns(conn, qid)
     pipe_map = _load_pipeline_rows(conn, qid)
 
@@ -1927,7 +2983,8 @@ def build_factory_overview(
     for c in pipeline_candidates:
         cid = c["candidate_id"]
         rec = pipe_map.get(cid) or {}
-        stage1 = _extract_stage1_raw(c, returns_map.get(cid))
+        cand_ret = returns_map.get(cid)
+        stage1 = _extract_stage1_raw(c, cand_ret)
         # Enrich max_corr from current matrix if not already recorded on candidate
         if stage1.get("max_corr") is None and cid in idx_by_cid:
             row_i = idx_by_cid[cid]
@@ -1948,6 +3005,8 @@ def build_factory_overview(
             stage1_raw=stage1,
             trial_budget=trial_budget,
             baselines=baselines,
+            cand_returns=cand_ret,
+            baseline_tracks=baseline_tracks,
         )
         st = decay["lifecycle_stage"]
         stage_counts[st] = stage_counts.get(st, 0) + 1

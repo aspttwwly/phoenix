@@ -1538,9 +1538,73 @@ class StudioService:
             all_items = list_production_baselines(conn)
         return {"deleted": True, "baseline_id": baseline_id, "baselines": all_items}
 
+    def import_factory_baseline_track(
+        self,
+        baseline_id: str,
+        payload: dict[str, Any],
+        *,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        from .strategy_factory import import_production_baseline_track, list_production_baselines
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            result = import_production_baseline_track(
+                conn,
+                baseline_id,
+                records=payload.get("records"),
+                csv_text=payload.get("csv_text"),
+                source_candidate_id=payload.get("source_candidate_id"),
+                default_segment=str(payload.get("default_segment") or "STRICT_WFO_OOS"),
+                default_release_id=str(payload.get("default_release_id") or ""),
+                merge_mode=str(payload.get("merge_mode") or "replace"),
+                actor=actor,
+            )
+            conn.commit()
+            all_items = list_production_baselines(conn)
+        return {**result, "baselines": all_items}
+
+    def discover_factory_m600_baselines(self, *, quant_stock_root: str | None = None) -> dict[str, Any]:
+        from .strategy_factory import DEFAULT_QUANT_STOCK_ROOT, discover_m600_baselines
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            res = discover_m600_baselines(conn, quant_stock_root=quant_stock_root or DEFAULT_QUANT_STOCK_ROOT)
+            conn.commit()
+        return res
+
+    def compare_factory_candidate_baselines(
+        self,
+        quest_id: str,
+        candidate_id: str,
+        *,
+        baseline_id: str | None = None,
+    ) -> dict[str, Any]:
+        from .strategy_factory import compare_candidate_against_baselines
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
+            cand = json.loads(row[0])
+            res = compare_candidate_against_baselines(conn, quest=quest, candidate=cand, baseline_id=baseline_id)
+            conn.commit()
+        return res
+
     def export_candidate_handoff(self, quest_id: str, candidate_id: str) -> dict[str, Any]:
         """Export a single prototype's structured optimizer handoff JSON package (v3 with 6+1 gate & search contract)."""
-        from .strategy_factory import build_optimizer_contract, evaluate_graduation_gate, list_production_baselines
+        from .strategy_factory import (
+            build_optimizer_contract,
+            evaluate_graduation_gate,
+            list_production_baselines,
+            load_baseline_tracks,
+            load_quest_returns,
+        )
 
         with self.store._connection() as conn:
             _ensure_schema(conn)
@@ -1553,6 +1617,8 @@ class StudioService:
                 raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
             cand = json.loads(row[0])
             baselines = list_production_baselines(conn)
+            baseline_tracks = load_baseline_tracks(conn)
+            cand_ret = load_quest_returns(conn, quest_id).get(candidate_id)
             conn.commit()
 
         overview = self.get_factory_overview(quest_id)
@@ -1564,6 +1630,8 @@ class StudioService:
             stage1_raw=stage1_raw,
             trial_budget=overview["trial_budget"],
             baselines=baselines,
+            cand_returns=cand_ret,
+            baseline_tracks=baseline_tracks,
         )
         optimizer_contract = build_optimizer_contract(quest, cand, stage1_raw, graduation)
         vcfg = quest.get("verifier_config") or {}

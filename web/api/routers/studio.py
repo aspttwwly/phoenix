@@ -188,6 +188,7 @@ class StudioFactoryPromoteRequest(CollaborationRequest):
 
 class StudioFactoryBaselineRequest(CollaborationRequest):
     baseline_id: str | None = Field(default=None, max_length=64)
+    strategy_uid: str | None = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=120)
     style_scope: Literal["left_osc", "right_trend", "all"] = "all"
     enabled: bool = True
@@ -195,6 +196,8 @@ class StudioFactoryBaselineRequest(CollaborationRequest):
     live_run_id: str | None = Field(default=None, max_length=80)
     live_release_id: str | None = Field(default=None, max_length=80)
     as_of: str | None = Field(default=None, max_length=24)
+    cost_basis: str | None = Field(default=None, max_length=24)
+    includes_idle_etf: bool | None = None
     eval_basis: str | None = Field(default=None, max_length=40)
     beat_rule: Literal["sharpe", "return", "calmar", "strict_all"] = "sharpe"
     cagr_pct: float | None = None
@@ -202,7 +205,17 @@ class StudioFactoryBaselineRequest(CollaborationRequest):
     max_drawdown: float | None = None
     calmar: float | None = None
     dd_tolerance: float | None = Field(default=0.03, ge=0.0, le=20.0)
+    release_history: list[dict[str, Any]] | None = None
     notes: str | None = Field(default=None, max_length=800)
+
+
+class StudioFactoryBaselineTrackImportRequest(CollaborationRequest):
+    records: list[dict[str, Any]] | None = None
+    csv_text: str | None = Field(default=None, max_length=500000)
+    source_candidate_id: str | None = Field(default=None, max_length=80)
+    default_segment: Literal["STRICT_WFO_OOS", "PAPER_SHADOW", "LIVE_REAL", "IN_SAMPLE_REPLAY"] = "STRICT_WFO_OOS"
+    default_release_id: str | None = Field(default="", max_length=80)
+    merge_mode: Literal["replace", "append"] = "replace"
 
 
 @router.get("/bootstrap")
@@ -579,6 +592,30 @@ async def export_studio_factory_handoff(
     return collaboration_call(service.export_candidate_handoff, quest_id, candidate_id)
 
 
+@router.get("/quests/{quest_id}/factory/compare/{candidate_id}")
+async def compare_studio_factory_candidate(
+    quest_id: str,
+    candidate_id: str,
+    baseline_id: str | None = Query(default=None, max_length=64),
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.compare_factory_candidate_baselines,
+        quest_id,
+        candidate_id,
+        baseline_id=baseline_id,
+    )
+
+
+@router.get("/factory/baselines/discover-m600")
+async def discover_studio_factory_m600_baselines(
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.discover_factory_m600_baselines)
+
+
 @router.get("/factory/baselines")
 async def list_studio_factory_baselines(
     _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
@@ -595,6 +632,21 @@ async def upsert_studio_factory_baseline(
 ) -> dict[str, Any]:
     return collaboration_call(
         service.upsert_factory_baseline,
+        request.model_dump(exclude_none=True),
+        actor=context.actor,
+    )
+
+
+@router.post("/factory/baselines/{baseline_id}/import-track")
+async def import_studio_factory_baseline_track(
+    baseline_id: str,
+    request: StudioFactoryBaselineTrackImportRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.import_factory_baseline_track,
+        baseline_id,
         request.model_dump(exclude_none=True),
         actor=context.actor,
     )

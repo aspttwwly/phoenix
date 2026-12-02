@@ -1556,6 +1556,200 @@ class StudioServiceTests(unittest.TestCase):
             self.assertEqual(rh_osc.json()["recommended_optimizer"]["paradigm"], "two_stage_nsga2_plus_fixed_overlay")
             self.assertEqual(rh_osc.json()["parameter_contract"]["fixed_overlay_params"]["trend_ma_window"], 15)
 
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "optional FastAPI dependency")
+    def test_strategy_factory_segmented_baseline_tracks_admission_and_three_channel_g7(self) -> None:
+        """Segmented daily track admission (REPLAY lock), WFO+Shadow+Live stitching, 3-channel G7 (A/B/C), & compare API."""
+        import datetime
+        import math
+        import os
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from collaboration.strategy_factory import save_candidate_returns
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+
+        service = StudioService(self.store, REPO_ROOT)
+        q = service.create_quest(
+            title="分段基线与三通道 G7 裁决测试",
+            domain="strategy",
+            objective="验证 IN_SAMPLE_REPLAY 硬锁、分段拼接轨、通道A/B/C 与遥测对比接口",
+            hard_constraints=["严禁样本内重放参与裁决"],
+            verifier_id="walk_forward_v1",
+            verifier_config={"dataset_path": "osc-wfo-universe120-2020-202608.json"},
+        )
+        qid = q["quest_id"]
+        service.freeze_quest(qid)
+        imp = service.import_proposals(
+            qid,
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "通道A 全面碾压候选",
+                            "cross_domain_lens": "贝叶斯收缩",
+                            "hypothesis": "全周期风险调整胜出",
+                            "mechanism": "per_stock_shrunk",
+                            "failure_conditions": "无",
+                            "spec": {"pool_mode": "monthly_balanced", "opt_mode": "per_stock_shrunk", "shrinkage": 0.45},
+                        },
+                        {
+                            "name": "通道BC 痛苦期保护+低相关候选",
+                            "cross_domain_lens": "正交对冲",
+                            "hypothesis": "基线回撤期大赚且与基线低相关",
+                            "mechanism": "orthogonal_regime_hedge",
+                            "failure_conditions": "无",
+                            "spec": {"pool_mode": "monthly_balanced", "opt_mode": "per_stock_shrunk", "shrinkage": 0.50},
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=False,
+        )
+        cid_a = imp["candidates"][0]["candidate_id"]
+        cid_bc = imp["candidates"][1]["candidate_id"]
+
+        # Build 360 deterministic synthetic trading dates (2025-01-02 .. 2026-06-xx)
+        dates: list[str] = []
+        d0 = datetime.date(2025, 1, 2)
+        cur = d0
+        while len(dates) < 360:
+            if cur.weekday() < 5:
+                dates.append(cur.isoformat())
+            cur += datetime.timedelta(days=1)
+
+        # Baseline daily returns: positive drift overall, with a sharp pain slump in days [63..125] (Q2)
+        base_rets: list[float] = []
+        for i in range(360):
+            cyc = 0.004 * math.sin(i * 0.45)
+            if 63 <= i < 126:
+                base_rets.append(round(-0.0022 + cyc, 6))  # pain quarter (~-13% slump)
+            else:
+                base_rets.append(round(0.0008 + cyc, 6))
+
+        # Candidate A: strictly beats baseline consistently with higher drift & lower volatility
+        cand_a_rets = [round(r * 0.72 + 0.00055, 6) for r in base_rets]
+
+        # Candidate BC: orthogonal oscillation (cos vs sin -> low corr), shines strongly in baseline's pain quarter [63..125]
+        cand_bc_rets: list[float] = []
+        for i in range(360):
+            ortho_wave = 0.0032 * math.cos(i * 0.45)
+            if 63 <= i < 126:
+                cand_bc_rets.append(round(0.0018 + ortho_wave, 6))  # strong gain while baseline bleeds
+            else:
+                cand_bc_rets.append(round(0.00035 + ortho_wave, 6))
+
+        with self.store._connection() as conn:
+            for cid, rvals in ((cid_a, cand_a_rets), (cid_bc, cand_bc_rets)):
+                row = json.loads(conn.execute("SELECT data_json FROM studio_candidates WHERE candidate_id=?", (cid,)).fetchone()[0])
+                row["verdict"] = "GO"
+                row["status"] = "verified"
+                row["score"] = 94.0
+                row["evaluation"] = {
+                    "verdict": "GO",
+                    "score": 94.0,
+                    "data_source": "osc-wfo-universe120-2020-202608.json",
+                    "eval_window": f"{dates[0]}..{dates[-1]}",
+                    "checks": [{"name": "T-1 因果截断校验", "passed": True}],
+                    "metrics": {"net_pnl_1x": 120000.0, "stress_1_5x_net_pnl": 112000.0, "closed_trades": 220, "top1_profit_share": 0.16},
+                }
+                conn.execute("UPDATE studio_candidates SET verdict='GO', status='verified', score=94.0, data_json=? WHERE candidate_id=?", (json.dumps(row, ensure_ascii=False), cid))
+                save_candidate_returns(
+                    conn,
+                    candidate_id=cid,
+                    quest_id=qid,
+                    verifier_id="walk_forward_v1",
+                    eval_window=f"{dates[0]}..{dates[-1]}",
+                    daily_returns={"dates": dates, "values": rvals},
+                )
+            conn.commit()
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+            _n = 0
+
+            def _hdr() -> dict[str, str]:
+                nonlocal _n
+                _n += 1
+                return {"X-Phoenix-CSRF": csrf, "Idempotency-Key": f"seg-test-{_n}"}
+
+            # 1) Hard admission lock: importing IN_SAMPLE_REPLAY-only CSV auto-disables & blocks enabling
+            replay_csv = "date,daily_return,segment\n" + "\n".join(
+                f"{dates[i]},{base_rets[i]},IN_SAMPLE_REPLAY" for i in range(30)
+            )
+            r_rep = client.post(
+                "/api/collaboration/studio/factory/baselines/bl_live_left_osc/import-track",
+                json={"csv_text": replay_csv, "default_segment": "IN_SAMPLE_REPLAY", "merge_mode": "replace"},
+                headers=_hdr(),
+            )
+            self.assertEqual(r_rep.status_code, 200, r_rep.text)
+            self.assertFalse(r_rep.json()["baseline"]["verdict_eligible"])
+            self.assertFalse(r_rep.json()["baseline"]["enabled"])
+            self.assertEqual(r_rep.json()["baseline"]["track_summary"]["confidence_tier"], "REPLAY_LOCKED")
+
+            # Attempting to force-enable a REPLAY_LOCKED baseline must fail with 422
+            r_force = client.post(
+                "/api/collaboration/studio/factory/baselines",
+                json={"baseline_id": "bl_live_left_osc", "name": "左侧回放测试", "style_scope": "left_osc", "enabled": True, "sharpe": 0.55},
+                headers=_hdr(),
+            )
+            self.assertEqual(r_force.status_code, 422)
+
+            # 2) Import stitched track into bl_live_right_trend: 295d STRICT_WFO_OOS + append 40d PAPER_SHADOW + 25d LIVE_REAL
+            wfo_records = [{"date": dates[i], "daily_return": base_rets[i], "segment": "STRICT_WFO_OOS", "release_id": "r261003"} for i in range(295)]
+            r_wfo = client.post(
+                "/api/collaboration/studio/factory/baselines/bl_live_right_trend/import-track",
+                json={"records": wfo_records, "default_segment": "STRICT_WFO_OOS", "merge_mode": "replace"},
+                headers=_hdr(),
+            )
+            self.assertEqual(r_wfo.status_code, 200, r_wfo.text)
+
+            tail_records = (
+                [{"date": dates[i], "daily_return": base_rets[i], "segment": "PAPER_SHADOW", "release_id": "r261104"} for i in range(295, 335)]
+                + [{"date": dates[i], "daily_return": base_rets[i], "segment": "LIVE_REAL", "release_id": "r261201"} for i in range(335, 360)]
+            )
+            r_app = client.post(
+                "/api/collaboration/studio/factory/baselines/bl_live_right_trend/import-track",
+                json={"records": tail_records, "default_segment": "LIVE_REAL", "merge_mode": "append"},
+                headers=_hdr(),
+            )
+            self.assertEqual(r_app.status_code, 200, r_app.text)
+            ts = r_app.json()["baseline"]["track_summary"]
+            self.assertTrue(ts["verdict_eligible"])
+            self.assertEqual(ts["wfo_days"], 295)
+            self.assertEqual(ts["shadow_days"], 40)
+            self.assertEqual(ts["live_days"], 25)
+            self.assertEqual(ts["confidence_tier"], "LIVE_EARLY_WFO_PRIMARY")
+            self.assertGreaterEqual(len(ts["sparkline"]), 10)
+
+            # 3) Verify 3-channel aligned G7 adjudication on both candidates via compare endpoint
+            r_cmp_a = client.get(f"/api/collaboration/studio/quests/{qid}/factory/compare/{cid_a}?baseline_id=bl_live_right_trend")
+            self.assertEqual(r_cmp_a.status_code, 200, r_cmp_a.text)
+            cmp_a = r_cmp_a.json()["comparisons"][0]
+            self.assertEqual(cmp_a["comparison_mode"], "aligned_track")
+            self.assertEqual(cmp_a["overlap_days"], 360)
+            self.assertTrue(cmp_a["channels"]["A"]["passed"])
+            self.assertTrue(cmp_a["passed"])
+            self.assertGreaterEqual(len(cmp_a["chart"]["series"]), 40)
+
+            r_cmp_bc = client.get(f"/api/collaboration/studio/quests/{qid}/factory/compare/{cid_bc}?baseline_id=bl_live_right_trend")
+            self.assertEqual(r_cmp_bc.status_code, 200, r_cmp_bc.text)
+            cmp_bc = r_cmp_bc.json()["comparisons"][0]
+            self.assertEqual(cmp_bc["comparison_mode"], "aligned_track")
+            self.assertTrue(cmp_bc["channels"]["B"]["passed"], cmp_bc["channels"]["B"])
+            self.assertTrue(cmp_bc["channels"]["C"]["passed"], cmp_bc["channels"]["C"])
+            self.assertTrue(cmp_bc["passed"])
+            self.assertTrue(any(p["in_pain"] for p in cmp_bc["chart"]["series"]))
+
+            # 4) Read-only M600 discovery endpoint responds cleanly
+            r_disc = client.get("/api/collaboration/studio/factory/baselines/discover-m600")
+            self.assertEqual(r_disc.status_code, 200, r_disc.text)
+            self.assertIn("discovered", r_disc.json())
+
 
 if __name__ == "__main__":
     unittest.main()
