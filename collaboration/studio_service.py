@@ -1507,8 +1507,41 @@ class StudioService:
             conn.commit()
         return {"item": item, "factory": self.get_factory_overview(quest_id)}
 
+    def list_factory_baselines(self) -> list[dict[str, Any]]:
+        from .strategy_factory import list_production_baselines
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            res = list_production_baselines(conn)
+            conn.commit()
+            return res
+
+    def upsert_factory_baseline(self, payload: dict[str, Any], *, actor: str = "local_owner") -> dict[str, Any]:
+        from .strategy_factory import list_production_baselines, upsert_production_baseline
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            item = upsert_production_baseline(conn, payload, actor=actor)
+            conn.commit()
+            all_items = list_production_baselines(conn)
+        return {"baseline": item, "baselines": all_items}
+
+    def delete_factory_baseline(self, baseline_id: str) -> dict[str, Any]:
+        from .strategy_factory import delete_production_baseline, list_production_baselines
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            deleted = delete_production_baseline(conn, baseline_id)
+            if not deleted:
+                raise _err("baseline_not_found", f"未找到上线基线：{baseline_id}", 404)
+            conn.commit()
+            all_items = list_production_baselines(conn)
+        return {"deleted": True, "baseline_id": baseline_id, "baselines": all_items}
+
     def export_candidate_handoff(self, quest_id: str, candidate_id: str) -> dict[str, Any]:
-        """Export a single prototype's structured optimizer handoff JSON package."""
+        """Export a single prototype's structured optimizer handoff JSON package (v3 with 6+1 gate & search contract)."""
+        from .strategy_factory import build_optimizer_contract, evaluate_graduation_gate, list_production_baselines
+
         with self.store._connection() as conn:
             _ensure_schema(conn)
             quest = self._read_quest(conn, quest_id)
@@ -1519,27 +1552,49 @@ class StudioService:
             if not row:
                 raise _err("candidate_not_found", f"未找到候选：{candidate_id}", 404)
             cand = json.loads(row[0])
+            baselines = list_production_baselines(conn)
+            conn.commit()
 
         overview = self.get_factory_overview(quest_id)
         pipe_item = next((x for x in overview["pipeline"]["items"] if x["candidate_id"] == candidate_id), None)
+        stage1_raw = (pipe_item or {}).get("stage1_raw") or {}
+        graduation = (pipe_item or {}).get("graduation") or evaluate_graduation_gate(
+            quest=quest,
+            candidate=cand,
+            stage1_raw=stage1_raw,
+            trial_budget=overview["trial_budget"],
+            baselines=baselines,
+        )
+        optimizer_contract = build_optimizer_contract(quest, cand, stage1_raw, graduation)
         vcfg = quest.get("verifier_config") or {}
         return {
-            "schema": "phoenix-strategy-handoff/v2",
+            "schema": "phoenix-strategy-handoff/v3",
             "exported_at": _now(),
             "quest_id": quest_id,
             "quest_title": quest.get("title"),
             "verifier_id": quest.get("verifier_id"),
+            "graduation_verdict": graduation,
+            "active_live_baselines": [b for b in baselines if b.get("enabled")],
             "candidate": {
                 "candidate_id": candidate_id,
                 "name": cand.get("name"),
                 "verdict": cand.get("verdict"),
                 "score": cand.get("score"),
+                "style_scope": graduation.get("style_scope"),
                 "cross_domain_lens": cand.get("cross_domain_lens"),
                 "hypothesis": cand.get("hypothesis"),
                 "mechanism": cand.get("mechanism"),
                 "failure_conditions": cand.get("failure_conditions"),
                 "spec": cand.get("spec") or {},
             },
+            "parameter_contract": {
+                "dof_count": optimizer_contract["dof_count"],
+                "total_grid_points": optimizer_contract["total_grid_points"],
+                "fixed_invariants": optimizer_contract["fixed_invariants"],
+                "fixed_overlay_params": optimizer_contract["fixed_overlay_params"],
+                "tunable_search_space": optimizer_contract["tunable_search_space"],
+            },
+            "recommended_optimizer": optimizer_contract["recommended_optimizer"],
             "wfo_protocol": {
                 "data_start": vcfg.get("data_start") or "2023-01-01",
                 "eval_start": vcfg.get("eval_start") or "2025-01-01",
@@ -1550,7 +1605,7 @@ class StudioService:
                 "opt_objectives_supported": ["sharpe", "return", "drawdown"],
                 "medium_freq_indicator_cycles": vcfg.get("cycle_candidates") or [10, 20, 60, 90],
             },
-            "stage1_raw_baseline": (pipe_item or {}).get("stage1_raw") or {},
+            "stage1_raw_baseline": stage1_raw,
             "factory_guardrails": {
                 "trial_budget": overview["trial_budget"],
                 "max_champion_corr": overview["orthogonality"]["threshold"],

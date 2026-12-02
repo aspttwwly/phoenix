@@ -1321,11 +1321,18 @@ class StudioServiceTests(unittest.TestCase):
             )
             self.assertEqual(rb_prom.status_code, 409)
 
-            # 7) Export structured handoff JSON for Candidate A
+            # 7) Export structured handoff JSON for Candidate A (v3 with 6+1 gate & optimizer contract)
             rh = client.get(f"/api/collaboration/studio/quests/{qid}/factory/pipeline/{cid_a}/handoff")
             self.assertEqual(rh.status_code, 200, rh.text)
-            self.assertEqual(rh.json()["schema"], "phoenix-strategy-handoff/v2")
-            self.assertEqual(rh.json()["wfo_protocol"]["medium_freq_indicator_cycles"], [10, 20, 60, 90])
+            handoff = rh.json()
+            self.assertEqual(handoff["schema"], "phoenix-strategy-handoff/v3")
+            self.assertEqual(handoff["wfo_protocol"]["medium_freq_indicator_cycles"], [10, 20, 60, 90])
+            self.assertIn("graduation_verdict", handoff)
+            self.assertEqual(handoff["graduation_verdict"]["total_gates"], 7)
+            self.assertGreaterEqual(len(handoff["active_live_baselines"]), 2)
+            self.assertLessEqual(handoff["parameter_contract"]["dof_count"], 6)
+            self.assertGreaterEqual(len(handoff["parameter_contract"]["tunable_search_space"]), 3)
+            self.assertIn("paradigm", handoff["recommended_optimizer"])
 
             # 8) Explicit audit override on Candidate A permanently marks contaminated & revokes promotion
             r_ov = client.post(
@@ -1337,6 +1344,217 @@ class StudioServiceTests(unittest.TestCase):
             self.assertTrue(r_ov.json()["item"]["contaminated"])
             self.assertFalse(r_ov.json()["item"]["paper_live_promoted"])
             self.assertEqual(r_ov.json()["item"]["lifecycle_stage"], "DECAY_REJECTED")
+
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "optional FastAPI dependency")
+    def test_strategy_factory_live_baselines_and_graduation_gate_http_api(self) -> None:
+        """Production Baselines CRUD + G7 Hard Veto Gate + v3 Optimizer Contract on both WFO and OSC styles."""
+        import os
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+
+        service = StudioService(self.store, REPO_ROOT)
+
+        # 1) Create a broad-pool walk_forward_v1 quest (right_trend style)
+        q_wfo = service.create_quest(
+            title="广域 WFO 毕业体检测试",
+            domain="strategy",
+            objective="测试 6+1 毕业体检与在役上线基线 G7 一票否决",
+            hard_constraints=["严禁未来函数，所有信号 T 日收盘仅用 <=T 数据"],
+            verifier_id="walk_forward_v1",
+            verifier_config={"dataset_path": "osc-wfo-universe120-2020-202608.json"},
+            gates={"max_drawdown": 0.18},
+        )
+        qid_wfo = q_wfo["quest_id"]
+        service.freeze_quest(qid_wfo)
+        imp_wfo = service.import_proposals(
+            qid_wfo,
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "WFO 广域稳健胚子",
+                            "cross_domain_lens": "经验贝叶斯",
+                            "hypothesis": "超越上线右侧基线",
+                            "mechanism": "per_stock_shrunk",
+                            "failure_conditions": "大盘极端单边跌",
+                            "spec": {"pool_mode": "monthly_balanced", "opt_mode": "per_stock_shrunk", "shrinkage": 0.45},
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=False,
+        )
+        cid_wfo = imp_wfo["candidates"][0]["candidate_id"]
+
+        # 2) Create a 13-stock osc_e2a2b1c_lab quest (left_osc style -> G4 conditional sandbox)
+        q_osc = service.create_quest(
+            title="左侧震荡 13 股沙盒体检测试",
+            domain="strategy",
+            objective="验证小池左侧震荡走 CONDITIONAL_SANDBOX 与两阶段解耦契约",
+            hard_constraints=["必须保留两段止盈，禁止前视泄露"],
+            verifier_id="osc_e2a2b1c_lab",
+            verifier_config={"dataset_path": "osc-research-202608-v2.json"},
+        )
+        qid_osc = q_osc["quest_id"]
+        service.freeze_quest(qid_osc)
+        imp_osc = service.import_proposals(
+            qid_osc,
+            raw_text=json.dumps(
+                {
+                    "hypotheses": [
+                        {
+                            "name": "左侧低吸胚子1",
+                            "cross_domain_lens": "筹码偏离回归",
+                            "hypothesis": "震荡低吸",
+                            "mechanism": "vwap_mad_two_stage",
+                            "failure_conditions": "大池退化",
+                            "spec": {"trend_ma_window": 15, "entry_scale": 0.86, "max_positions": 4, "rank_mode": "composite"},
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            auto_verify=False,
+        )
+        cid_osc = imp_osc["candidates"][0]["candidate_id"]
+
+        with self.store._connection() as conn:
+            row_wfo = json.loads(conn.execute("SELECT data_json FROM studio_candidates WHERE candidate_id=?", (cid_wfo,)).fetchone()[0])
+            row_wfo["verdict"] = "GO"
+            row_wfo["status"] = "verified"
+            row_wfo["score"] = 93.5
+            row_wfo["evaluation"] = {
+                "verdict": "GO",
+                "score": 93.5,
+                "data_source": "osc-wfo-universe120-2020-202608.json",
+                "eval_window": "2020-09-01..2026-08-31",
+                "checks": [{"name": "T-1 因果截断防泄露校验", "passed": True}],
+                "metrics": {
+                    "cagr_pct": 7.61,
+                    "sharpe": 0.91,
+                    "max_drawdown": 0.1273,
+                    "calmar": 0.60,
+                    "net_pnl_1x": 118000.0,
+                    "stress_1_5x_net_pnl": 110201.0,
+                    "closed_trades": 398,
+                    "top1_profit_share": 0.18,
+                },
+            }
+            conn.execute("UPDATE studio_candidates SET verdict='GO', status='verified', score=93.5, data_json=? WHERE candidate_id=?", (json.dumps(row_wfo, ensure_ascii=False), cid_wfo))
+
+            row_osc = json.loads(conn.execute("SELECT data_json FROM studio_candidates WHERE candidate_id=?", (cid_osc,)).fetchone()[0])
+            row_osc["verdict"] = "GO"
+            row_osc["status"] = "verified"
+            row_osc["score"] = 107.2
+            row_osc["robustness_audit"] = {"label": "ROBUST"}
+            row_osc["evaluation"] = {
+                "verdict": "GO",
+                "score": 107.2,
+                "data_source": "osc-research-202608-v2.json",
+                "eval_window": "2024-08-01..2026-08-31",
+                "checks": [{"name": "T-1 因果截断校验", "passed": True}],
+                "metrics": {
+                    "net_return": 0.2217,
+                    "eval_days": 507,
+                    "sharpe": 1.15,
+                    "max_drawdown": 0.0543,
+                    "net_pnl": 22170.0,
+                    "stress_1_5x_net_pnl": 20973.0,
+                    "closed_trades": 29,
+                    "top1_profit_share": 0.24,
+                },
+            }
+            conn.execute("UPDATE studio_candidates SET verdict='GO', status='verified', score=107.2, data_json=? WHERE candidate_id=?", (json.dumps(row_osc, ensure_ascii=False), cid_osc))
+            conn.commit()
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            sess = client.get("/api/collaboration/session").json()
+            csrf = sess["csrf_token"]
+            _idem_n = 0
+
+            def _hdr() -> dict[str, str]:
+                nonlocal _idem_n
+                _idem_n += 1
+                return {"X-Phoenix-CSRF": csrf, "Idempotency-Key": f"bl-test-{_idem_n}"}
+
+            # A) Auto-seeded 2 active live production baselines
+            r_bl = client.get("/api/collaboration/studio/factory/baselines")
+            self.assertEqual(r_bl.status_code, 200, r_bl.text)
+            baselines = r_bl.json()["baselines"]
+            ids = {b["baseline_id"] for b in baselines}
+            self.assertIn("bl_live_left_osc", ids)
+            self.assertIn("bl_live_right_trend", ids)
+
+            # B) Broad-pool WFO candidate passes all 7 gates (incl. G7 beating default right_trend Sh 0.65)
+            rf1 = client.get(f"/api/collaboration/studio/quests/{qid_wfo}/factory")
+            self.assertEqual(rf1.status_code, 200, rf1.text)
+            item_wfo = rf1.json()["factory"]["pipeline"]["items"][0]
+            self.assertEqual(item_wfo["graduation"]["status"], "READY_FOR_OPTIMIZER")
+            self.assertEqual(item_wfo["graduation"]["passed_count"], 7)
+            self.assertTrue(item_wfo["graduation"]["handoff_authorized"])
+            self.assertEqual(rf1.json()["factory"]["pipeline"]["graduation_counts"]["READY_FOR_OPTIMIZER"], 1)
+
+            # C) Raise live right_trend baseline Sharpe above candidate (1.20 > 0.91) -> G7 HARD VETO blocks optimizer entry!
+            r_up = client.post(
+                "/api/collaboration/studio/factory/baselines",
+                json={
+                    "baseline_id": "bl_live_right_trend",
+                    "name": "线上右侧趋势 · 升级严苛基线",
+                    "style_scope": "right_trend",
+                    "enabled": True,
+                    "beat_rule": "sharpe",
+                    "sharpe": 1.20,
+                    "cagr_pct": 10.0,
+                    "max_drawdown": 0.12,
+                },
+                headers=_hdr(),
+            )
+            self.assertEqual(r_up.status_code, 200, r_up.text)
+
+            rf2 = client.get(f"/api/collaboration/studio/quests/{qid_wfo}/factory")
+            item_wfo_blocked = rf2.json()["factory"]["pipeline"]["items"][0]
+            self.assertEqual(item_wfo_blocked["graduation"]["status"], "BLOCKED_BY_LIVE_BASELINE")
+            self.assertIn("G7", item_wfo_blocked["graduation"]["failed_ids"])
+            self.assertFalse(item_wfo_blocked["graduation"]["handoff_authorized"])
+
+            rh_blocked = client.get(f"/api/collaboration/studio/quests/{qid_wfo}/factory/pipeline/{cid_wfo}/handoff")
+            self.assertEqual(rh_blocked.status_code, 200)
+            self.assertEqual(rh_blocked.json()["graduation_verdict"]["status"], "BLOCKED_BY_LIVE_BASELINE")
+
+            # D) Create a 3rd custom baseline & delete it
+            r_new = client.post(
+                "/api/collaboration/studio/factory/baselines",
+                json={"name": "临时全局对照基线", "style_scope": "all", "beat_rule": "return", "cagr_pct": 6.0, "max_drawdown": 0.15},
+                headers=_hdr(),
+            )
+            self.assertEqual(r_new.status_code, 200, r_new.text)
+            custom_bid = r_new.json()["baseline"]["baseline_id"]
+            r_del = client.delete(f"/api/collaboration/studio/factory/baselines/{custom_bid}", headers=_hdr())
+            self.assertEqual(r_del.status_code, 200, r_del.text)
+            self.assertTrue(r_del.json()["deleted"])
+            self.assertNotIn(custom_bid, {b["baseline_id"] for b in r_del.json()["baselines"]})
+
+            # E) 13-stock osc_e2a2b1c_lab beats left_osc baseline (G7 pass) but G4 is conditional -> CONDITIONAL_SANDBOX
+            rf_osc = client.get(f"/api/collaboration/studio/quests/{qid_osc}/factory")
+            self.assertEqual(rf_osc.status_code, 200, rf_osc.text)
+            item_osc = rf_osc.json()["factory"]["pipeline"]["items"][0]
+            self.assertEqual(item_osc["style_scope"], "left_osc")
+            self.assertIsNotNone(item_osc["stage1_raw"]["cagr_pct"])  # derived from net_return + eval_days
+            self.assertEqual(item_osc["graduation"]["status"], "CONDITIONAL_SANDBOX")
+            self.assertEqual(item_osc["graduation"]["conditional_ids"], ["G4"])
+            self.assertEqual(item_osc["graduation"]["failed_ids"], [])
+
+            rh_osc = client.get(f"/api/collaboration/studio/quests/{qid_osc}/factory/pipeline/{cid_osc}/handoff")
+            self.assertEqual(rh_osc.status_code, 200)
+            self.assertEqual(rh_osc.json()["recommended_optimizer"]["paradigm"], "two_stage_nsga2_plus_fixed_overlay")
+            self.assertEqual(rh_osc.json()["parameter_contract"]["fixed_overlay_params"]["trend_ma_window"], 15)
 
 
 if __name__ == "__main__":

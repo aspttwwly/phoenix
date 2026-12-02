@@ -95,6 +95,119 @@
         </article>
       </section>
 
+      <!-- ── Section 0: Active Live Production Baselines (G7 Hard Gate) ── -->
+      <section class="panel sf-section">
+        <div class="sf-sec-head">
+          <div>
+            <h3 class="sf-h3">当前上线在役基线红线（G7 · 未超越者禁止移交寻优）</h3>
+            <p class="sf-sub">
+              锚定 M600 / quant-opt-board 当前在役策略，按同口径样本外标尺把关准出门槛（默认夏普优先；严禁拿样本内精调回放直卡素颜胚子）。随时可编辑为最新实盘/OOS 标尺。
+            </p>
+          </div>
+          <button type="button" class="btn-tech sf-btn-xs" @click="openBaselineEditor(null)">
+            + 新增上线基线
+          </button>
+        </div>
+
+        <!-- Inline Baseline Editor -->
+        <form v-if="baselineEditor" class="sf-editor" @submit.prevent="submitBaseline">
+          <div class="sf-editor-head">
+            <strong>{{ baselineEditor.baseline_id ? '编辑上线在役基线' : '新增上线在役基线' }}</strong>
+            <button type="button" class="sf-close-btn" @click="baselineEditor = null">取消 ×</button>
+          </div>
+          <div class="sf-form-grid">
+            <label class="sf-field sf-field-wide">
+              <span>基线名称 *</span>
+              <input v-model="baselineEditor.name" class="sf-input" required placeholder="如：线上基线 · 左侧震荡 (M600 在役)" />
+            </label>
+            <label class="sf-field">
+              <span>适用策略方向</span>
+              <select v-model="baselineEditor.style_scope" class="sf-input">
+                <option value="left_osc">左侧震荡 / 均值回归</option>
+                <option value="right_trend">右侧趋势 / 动量</option>
+                <option value="all">全局通用（所有策略）</option>
+              </select>
+            </label>
+            <label class="sf-field">
+              <span>超越判定规则</span>
+              <select v-model="baselineEditor.beat_rule" class="sf-input">
+                <option value="sharpe">夏普优先（默认）</option>
+                <option value="return">年化收益优先</option>
+                <option value="calmar">卡玛比率优先</option>
+                <option value="strict_all">全指标严格超越</option>
+              </select>
+            </label>
+            <label class="sf-field">
+              <span>基线夏普 Sharpe</span>
+              <input v-model.number="baselineEditor.sharpe" type="number" step="0.01" class="sf-input" />
+            </label>
+            <label class="sf-field">
+              <span>基线年化 CAGR (%)</span>
+              <input v-model.number="baselineEditor.cagr_pct" type="number" step="0.1" class="sf-input" />
+            </label>
+            <label class="sf-field">
+              <span>基线最大回撤 (如 0.15 或 15%)</span>
+              <input v-model.number="baselineEditor.max_drawdown" type="number" step="0.01" class="sf-input" />
+            </label>
+            <label class="sf-field">
+              <span>基线卡玛 Calmar</span>
+              <input v-model.number="baselineEditor.calmar" type="number" step="0.01" class="sf-input" />
+            </label>
+            <label class="sf-field">
+              <span>线上版本 Run ID</span>
+              <input v-model="baselineEditor.live_run_id" class="sf-input" placeholder="如 l261130_69d37f2a" />
+            </label>
+            <label class="sf-field">
+              <span>截止日期 as_of</span>
+              <input v-model="baselineEditor.as_of" class="sf-input" placeholder="2026-11-30" />
+            </label>
+            <label class="sf-field sf-field-wide">
+              <span>口径说明 / 备注</span>
+              <input v-model="baselineEditor.notes" class="sf-input" placeholder="标注对应的 M600 实盘口径或样本外标尺依据" />
+            </label>
+          </div>
+          <div class="sf-editor-foot">
+            <button type="submit" class="btn-ignition sf-btn-xs" :disabled="busy === 'baseline'">
+              {{ busy === 'baseline' ? '保存并重算毕业门控…' : '保存上线基线并重算准出门控' }}
+            </button>
+          </div>
+        </form>
+
+        <div class="sf-bl-grid">
+          <article
+            v-for="bl in baselines"
+            :key="bl.baseline_id"
+            class="sf-bl-card"
+            :class="{ 'is-disabled': !bl.enabled }"
+          >
+            <div class="sf-bl-head">
+              <div class="sf-row-gap">
+                <span class="sf-pill" :class="bl.enabled ? 'sf-pill--info' : 'sf-pill--warn'">
+                  {{ styleScopeZh(bl.style_scope) }}
+                </span>
+                <strong class="sf-bl-title">{{ bl.name }}</strong>
+              </div>
+              <div class="sf-row-gap">
+                <button type="button" class="sf-mini-btn" @click="toggleBaselineEnabled(bl)">
+                  {{ bl.enabled ? '停用' : '启用' }}
+                </button>
+                <button type="button" class="sf-mini-btn" @click="openBaselineEditor(bl)">编辑</button>
+                <button type="button" class="sf-mini-btn" @click="removeBaseline(bl)">删</button>
+              </div>
+            </div>
+            <div class="sf-meta-chips">
+              <span>规则 <strong>{{ beatRuleZh(bl.beat_rule) }}</strong></span>
+              <span>Sh <strong>&gt; {{ fmtNum(bl.sharpe) }}</strong></span>
+              <span>CAGR <strong>&gt; {{ fmtNum(bl.cagr_pct, '%') }}</strong></span>
+              <span>DD <strong>≤ {{ fmtDd(bl.max_drawdown) }}</strong></span>
+              <span>Cal <strong>&gt; {{ fmtNum(bl.calmar) }}</strong></span>
+              <span v-if="bl.live_run_id">在役 <strong>{{ bl.live_run_id }}</strong></span>
+            </div>
+            <p v-if="bl.notes" class="sf-bl-note">{{ bl.notes }}</p>
+          </article>
+        </div>
+      </section>
+
       <!-- ── Section A: Champion Pool Daily-Return Correlation Matrix ── -->
       <section class="panel sf-section">
         <div class="sf-sec-head">
@@ -265,10 +378,33 @@
         <!-- Exported Handoff JSON Drawer -->
         <div v-if="handoffPreview" class="sf-handoff-box">
           <div class="sf-editor-head">
-            <strong>下游寻优交接规格 JSON — {{ handoffPreview.candidate?.name }}</strong>
+            <strong>下游寻优交接契约 ({{ handoffPreview.schema }}) — {{ handoffPreview.candidate?.name }}</strong>
             <div class="sf-row-gap">
+              <span
+                v-if="handoffPreview.graduation_verdict"
+                class="sf-grad-badge"
+                :class="gradBadgeClass(handoffPreview.graduation_verdict.status)"
+              >
+                {{ handoffPreview.graduation_verdict.verdict_label }}
+              </span>
               <button type="button" class="btn-ignition sf-btn-xs" @click="copyHandoff">复制 JSON</button>
               <button type="button" class="sf-close-btn" @click="handoffPreview = null">关闭 ×</button>
+            </div>
+          </div>
+          <div v-if="handoffPreview.recommended_optimizer" class="sf-contract-strip">
+            <div>
+              <strong>推荐寻优算法：</strong>{{ handoffPreview.recommended_optimizer.label }}
+              <span class="sf-muted">（目标：{{ handoffPreview.recommended_optimizer.objective }} · 弹性自由度 {{ handoffPreview.parameter_contract?.dof_count }} 轴 · 总网格 {{ handoffPreview.parameter_contract?.total_grid_points }} 点）</span>
+            </div>
+            <div v-if="handoffPreview.parameter_contract?.tunable_search_space?.length" class="sf-axis-pills">
+              <span
+                v-for="ax in handoffPreview.parameter_contract.tunable_search_space"
+                :key="ax.axis"
+                class="sf-fam-pill"
+                :title="ax.rationale"
+              >
+                {{ ax.axis }}: {{ ax.values ? `[${ax.values.join(',')}]` : `${ax.low}..${ax.high} (步长${ax.step})` }}
+              </span>
             </div>
           </div>
           <pre class="sf-pre">{{ JSON.stringify(handoffPreview, null, 2) }}</pre>
@@ -280,6 +416,7 @@
             <thead>
               <tr>
                 <th>策略胚子 / 正交度</th>
+                <th>6+1 毕业准出灯 (含上线基线)</th>
                 <th>阶段 1 · Phoenix 素颜</th>
                 <th>阶段 2 · 下游寻优精调</th>
                 <th>阶段 3 · 封存池单次盲测</th>
@@ -294,11 +431,34 @@
                     {{ item.name }}
                   </button>
                   <div class="sf-sub-row">
-                    <span>{{ item.route_label }}</span>
+                    <span>{{ styleScopeZh(item.style_scope) }}</span>
                     <span>· 分 {{ Number(item.score || 0).toFixed(1) }}</span>
                     <span v-if="item.stage1_raw?.max_corr !== null && item.stage1_raw?.max_corr !== undefined" class="sf-corr-mini" :class="item.stage1_raw.max_corr <= (ortho.threshold || 0.6) ? 'is-ok' : 'is-warn'">
                       max r={{ Number(item.stage1_raw.max_corr).toFixed(2) }}
                     </span>
+                  </div>
+                </td>
+
+                <!-- 6+1 Graduation Gate Lights -->
+                <td class="sf-col-grad">
+                  <div v-if="item.graduation" class="sf-grad-wrap">
+                    <span class="sf-grad-badge" :class="gradBadgeClass(item.graduation.status)">
+                      {{ item.graduation.verdict_label }}
+                    </span>
+                    <div class="sf-light-row">
+                      <span
+                        v-for="g in item.graduation.gates"
+                        :key="`${item.candidate_id}-${g.id}`"
+                        class="sf-light-dot"
+                        :class="`is-${g.status}`"
+                        :title="`${g.id} ${g.label}: ${g.detail}`"
+                      >
+                        {{ g.id }}
+                      </span>
+                    </div>
+                    <div v-if="item.graduation.baseline_checks?.length" class="sf-tiny sf-muted">
+                      {{ item.graduation.baseline_checks[0].detail }}
+                    </div>
                   </div>
                 </td>
 
@@ -416,11 +576,128 @@ const busy = ref('')
 const errorMsg = ref('')
 const okMsg = ref('')
 const stageEditor = ref(null)
+const baselineEditor = ref(null)
 const handoffPreview = ref(null)
 
 const trialBudget = computed(() => props.factory?.trial_budget || {})
 const ortho = computed(() => props.factory?.orthogonality || {})
+const baselines = computed(() => props.factory?.production_baselines || [])
 const pipeline = computed(() => props.factory?.pipeline || { items: [], counts: {} })
+
+const styleScopeZh = (s) => ({ left_osc: '左侧/震荡', right_trend: '右侧/趋势', all: '全局通用' })[s] || s
+const beatRuleZh = (r) => ({ sharpe: '夏普优先', return: '收益优先', calmar: '卡玛优先', strict_all: '全面超越' })[r] || r
+const gradBadgeClass = (st) => ({
+  READY_FOR_OPTIMIZER: 'is-ready',
+  CONDITIONAL_SANDBOX: 'is-cond',
+  BLOCKED_BY_LIVE_BASELINE: 'is-blocked',
+  NOT_READY: 'is-fail',
+})[st] || 'is-fail'
+
+const openBaselineEditor = (bl) => {
+  errorMsg.value = ''
+  okMsg.value = ''
+  baselineEditor.value = bl
+    ? {
+        baseline_id: bl.baseline_id,
+        name: bl.name,
+        style_scope: bl.style_scope || 'all',
+        enabled: bl.enabled !== false,
+        beat_rule: bl.beat_rule || 'sharpe',
+        sharpe: bl.sharpe ?? null,
+        cagr_pct: bl.cagr_pct ?? null,
+        max_drawdown: bl.max_drawdown ?? null,
+        calmar: bl.calmar ?? null,
+        live_run_id: bl.live_run_id || '',
+        as_of: bl.as_of || '',
+        notes: bl.notes || '',
+      }
+    : {
+        baseline_id: null,
+        name: '',
+        style_scope: 'right_trend',
+        enabled: true,
+        beat_rule: 'sharpe',
+        sharpe: 0.65,
+        cagr_pct: 5.5,
+        max_drawdown: 0.16,
+        calmar: 0.4,
+        live_run_id: '',
+        as_of: '2026-11-30',
+        notes: '',
+      }
+}
+
+const submitBaseline = async () => {
+  if (!baselineEditor.value) return
+  busy.value = 'baseline'
+  errorMsg.value = ''
+  okMsg.value = ''
+  try {
+    const ed = baselineEditor.value
+    await studioApi.saveFactoryBaseline({
+      ...(ed.baseline_id ? { baseline_id: ed.baseline_id } : {}),
+      name: ed.name.trim(),
+      style_scope: ed.style_scope,
+      enabled: !!ed.enabled,
+      beat_rule: ed.beat_rule,
+      sharpe: ed.sharpe,
+      cagr_pct: ed.cagr_pct,
+      max_drawdown: ed.max_drawdown,
+      calmar: ed.calmar,
+      live_run_id: ed.live_run_id,
+      as_of: ed.as_of,
+      notes: ed.notes,
+    })
+    baselineEditor.value = null
+    okMsg.value = '上线在役基线已保存，已重新核验全部候选的 6+1 毕业准出门控。'
+    emit('updated')
+  } catch (err) {
+    errorMsg.value = taskErrorText(err)
+  } finally {
+    busy.value = ''
+  }
+}
+
+const toggleBaselineEnabled = async (bl) => {
+  busy.value = `bl-${bl.baseline_id}`
+  errorMsg.value = ''
+  try {
+    await studioApi.saveFactoryBaseline({
+      baseline_id: bl.baseline_id,
+      name: bl.name,
+      style_scope: bl.style_scope,
+      enabled: !bl.enabled,
+      beat_rule: bl.beat_rule,
+      sharpe: bl.sharpe,
+      cagr_pct: bl.cagr_pct,
+      max_drawdown: bl.max_drawdown,
+      calmar: bl.calmar,
+      live_run_id: bl.live_run_id,
+      as_of: bl.as_of,
+      notes: bl.notes,
+    })
+    okMsg.value = `已${bl.enabled ? '停用' : '启用'}上线基线「${bl.name}」。`
+    emit('updated')
+  } catch (err) {
+    errorMsg.value = taskErrorText(err)
+  } finally {
+    busy.value = ''
+  }
+}
+
+const removeBaseline = async (bl) => {
+  busy.value = `bl-del-${bl.baseline_id}`
+  errorMsg.value = ''
+  try {
+    await studioApi.deleteFactoryBaseline(bl.baseline_id)
+    okMsg.value = `已删除上线基线「${bl.name}」。`
+    emit('updated')
+  } catch (err) {
+    errorMsg.value = taskErrorText(err)
+  } finally {
+    busy.value = ''
+  }
+}
 
 const budgetTone = computed(() => {
   const st = trialBudget.value.budget_status
@@ -748,11 +1025,33 @@ const copyHandoff = async () => {
 .sf-editor-foot { display: flex; justify-content: flex-end; }
 
 .sf-handoff-box { padding: 12px 14px; background: #f8f9f4; border: 1px solid #b5c6dc; border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+.sf-contract-strip { padding: 8px 10px; background: #ffffff; border: 1px solid #cfd8e5; border-radius: 6px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+.sf-axis-pills { display: flex; flex-wrap: wrap; gap: 5px; }
 .sf-pre { margin: 0; max-height: 280px; overflow: auto; font: 11.5px/1.45 var(--mono); background: #ffffff; border: 1px solid #d5d9ce; border-radius: 6px; padding: 10px; }
 .sf-inline-empty { padding: 14px; text-align: center; font-size: 12.5px; color: var(--ink-soft); background: #fafaf6; border: 1px dashed #cdd1c5; border-radius: 6px; }
 
+.sf-bl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sf-bl-card { padding: 10px 12px; background: #fafaf6; border: 1px solid #c9d1c2; border-left: 4px solid #1f4b82; border-radius: 7px; display: flex; flex-direction: column; gap: 6px; }
+.sf-bl-card.is-disabled { opacity: 0.58; border-left-color: #9ba196; }
+.sf-bl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sf-bl-title { font-size: 12.5px; color: var(--ink); }
+.sf-bl-note { margin: 0; font-size: 11px; color: var(--ink-soft); line-height: 1.45; }
+
+.sf-col-grad { min-width: 195px; }
+.sf-grad-wrap { display: flex; flex-direction: column; gap: 4px; }
+.sf-grad-badge { display: inline-block; width: fit-content; font: 11px var(--mono); font-weight: 700; padding: 2px 7px; border-radius: 5px; border: 1px solid; }
+.sf-grad-badge.is-ready { background: #e6f6ec; border-color: #82c499; color: #14532d; }
+.sf-grad-badge.is-cond { background: #fef4dc; border-color: #e2b857; color: #875000; }
+.sf-grad-badge.is-blocked { background: #fde8e8; border-color: #e09a95; color: #991b1b; }
+.sf-grad-badge.is-fail { background: #f1f3ee; border-color: #c4c8be; color: #52574f; }
+.sf-light-row { display: flex; flex-wrap: wrap; gap: 3px; }
+.sf-light-dot { font: 10px var(--mono); font-weight: 700; padding: 1px 4px; border-radius: 4px; border: 1px solid; cursor: help; }
+.sf-light-dot.is-pass { background: #e6f6ec; border-color: #8ac9a0; color: #165630; }
+.sf-light-dot.is-conditional { background: #fef3dc; border-color: #e0b75b; color: #875000; }
+.sf-light-dot.is-fail { background: #fde8e8; border-color: #e29e99; color: #991b1b; }
+
 @media (max-width: 960px) {
-  .sf-kpi-grid { grid-template-columns: 1fr; }
+  .sf-kpi-grid, .sf-bl-grid { grid-template-columns: 1fr; }
   .sf-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

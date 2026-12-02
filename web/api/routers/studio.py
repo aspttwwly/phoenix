@@ -186,6 +186,25 @@ class StudioFactoryPromoteRequest(CollaborationRequest):
     note: str = Field(default="", max_length=400)
 
 
+class StudioFactoryBaselineRequest(CollaborationRequest):
+    baseline_id: str | None = Field(default=None, max_length=64)
+    name: str = Field(min_length=1, max_length=120)
+    style_scope: Literal["left_osc", "right_trend", "all"] = "all"
+    enabled: bool = True
+    source_system: str | None = Field(default=None, max_length=80)
+    live_run_id: str | None = Field(default=None, max_length=80)
+    live_release_id: str | None = Field(default=None, max_length=80)
+    as_of: str | None = Field(default=None, max_length=24)
+    eval_basis: str | None = Field(default=None, max_length=40)
+    beat_rule: Literal["sharpe", "return", "calmar", "strict_all"] = "sharpe"
+    cagr_pct: float | None = None
+    sharpe: float | None = None
+    max_drawdown: float | None = None
+    calmar: float | None = None
+    dd_tolerance: float | None = Field(default=0.03, ge=0.0, le=20.0)
+    notes: str | None = Field(default=None, max_length=800)
+
+
 @router.get("/bootstrap")
 async def studio_bootstrap(
     _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
@@ -558,6 +577,36 @@ async def export_studio_factory_handoff(
     service: Any = Depends(get_studio_service),
 ) -> dict[str, Any]:
     return collaboration_call(service.export_candidate_handoff, quest_id, candidate_id)
+
+
+@router.get("/factory/baselines")
+async def list_studio_factory_baselines(
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"baselines": collaboration_call(service.list_factory_baselines)}
+
+
+@router.post("/factory/baselines")
+async def upsert_studio_factory_baseline(
+    request: StudioFactoryBaselineRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.upsert_factory_baseline,
+        request.model_dump(exclude_none=True),
+        actor=context.actor,
+    )
+
+
+@router.delete("/factory/baselines/{baseline_id}")
+async def delete_studio_factory_baseline(
+    baseline_id: str,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.delete_factory_baseline, baseline_id)
 
 
 @router.get("/memories")

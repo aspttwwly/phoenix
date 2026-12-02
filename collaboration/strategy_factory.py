@@ -81,7 +81,67 @@ CREATE TABLE IF NOT EXISTS studio_factory_pipeline(
  updated_at TEXT NOT NULL,
  data_json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS studio_factory_pipeline_quest ON studio_factory_pipeline(quest_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS studio_production_baselines(
+ baseline_id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ style_scope TEXT NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 1,
+ updated_at TEXT NOT NULL,
+ data_json TEXT NOT NULL);
 """
+
+VALID_STYLE_SCOPES = frozenset({"left_osc", "right_trend", "all"})
+VALID_BEAT_RULES = frozenset({"sharpe", "return", "calmar", "strict_all"})
+
+# Default 2 live production baselines anchored to M600 / quant-opt-board active tracks
+# (editable anytime via UI/API; thresholds use comparable raw-OOS / live yardstick, NEVER in-sample tuned replay!)
+DEFAULT_PRODUCTION_BASELINES: tuple[dict[str, Any], ...] = (
+    {
+        "baseline_id": "bl_live_left_osc",
+        "name": "线上基线 · 左侧震荡/均值回归 (M600 在役)",
+        "style_scope": "left_osc",
+        "enabled": True,
+        "source_system": "quant-opt-board / M600",
+        "live_run_id": "l261130_69d37f2a",
+        "live_release_id": "stock-b5c15d5a",
+        "as_of": "2026-11-30",
+        "eval_basis": "comparable_raw_oos",
+        "beat_rule": "sharpe",
+        "cagr_pct": 4.0,
+        "sharpe": 0.55,
+        "max_drawdown": 0.15,
+        "calmar": 0.30,
+        "dd_tolerance": 0.03,
+        "notes": (
+            "对应 M600 在役左侧 BB+MACD (l261130_69d37f2a, 25股) 及原生震荡 e2a2b1c 标尺。"
+            "注：看板 24M 精调样本内 3x 回放为 CAGR +30.8%/Sh 4.31，严禁跨口径直卡素颜 OOS；"
+            "此处为同口径样本外换代门槛，可按实际实盘/OOS 统计随时微调。"
+        ),
+    },
+    {
+        "baseline_id": "bl_live_right_trend",
+        "name": "线上基线 · 右侧趋势/动量 (M600 在役)",
+        "style_scope": "right_trend",
+        "enabled": True,
+        "source_system": "quant-opt-board / M600",
+        "live_run_id": "r261201_10a36785",
+        "live_release_id": "stock-8a6d4d67",
+        "as_of": "2026-11-30",
+        "eval_basis": "comparable_raw_oos",
+        "beat_rule": "sharpe",
+        "cagr_pct": 5.5,
+        "sharpe": 0.65,
+        "max_drawdown": 0.16,
+        "calmar": 0.40,
+        "dd_tolerance": 0.03,
+        "notes": (
+            "对应 M600 在役右侧 MA+VWAP+ATR (r261201_10a36785, 28股) 及 WFO 同口径基准。"
+            "注：看板 r261003 24M 精调样本内 3x 回放为 CAGR +48.7%/Sh 4.33，严禁跨口径直卡素颜 OOS；"
+            "此处为同口径样本外换代门槛，可按实际实盘/OOS 统计随时微调。"
+        ),
+    },
+)
 
 
 def _err(code: str, message: str, status: int = 409, details: dict[str, Any] | None = None) -> CollaborationError:
@@ -883,13 +943,23 @@ def _extract_stage1_raw(
     fg = ev.get("factory_gates") or {}
     ortho = fg.get("orthogonality") or {}
     tb = fg.get("trial_budget") or {}
+    cagr_pct = _to_float(m.get("cagr_pct")) if _to_float(m.get("cagr_pct")) is not None else derived.get("cagr_pct")
+    if cagr_pct is None:
+        net_ret = _to_float(m.get("net_return"))
+        eval_days = _to_float(m.get("eval_days"))
+        if net_ret is not None and eval_days is not None and eval_days >= 20 and net_ret > -0.99:
+            cagr_pct = round(((1.0 + net_ret) ** (252.0 / eval_days) - 1.0) * 100.0, 2)
+    max_dd = _to_float(m.get("max_drawdown")) if _to_float(m.get("max_drawdown")) is not None else derived.get("max_drawdown")
+    calmar = _to_float(m.get("calmar")) if _to_float(m.get("calmar")) is not None else derived.get("calmar")
+    if calmar is None and cagr_pct is not None and max_dd is not None and max_dd > 1e-6:
+        calmar = round(cagr_pct / (max_dd * 100.0), 2)
     return {
         "eval_window": str(ev.get("eval_window") or (returns_rec or {}).get("eval_window") or ""),
-        "cagr_pct": _to_float(m.get("cagr_pct")) if _to_float(m.get("cagr_pct")) is not None else derived.get("cagr_pct"),
+        "cagr_pct": cagr_pct,
         "sharpe": _to_float(m.get("sharpe")) if _to_float(m.get("sharpe")) is not None else derived.get("sharpe"),
         "sortino": _to_float(m.get("sortino")) if _to_float(m.get("sortino")) is not None else derived.get("sortino"),
-        "max_drawdown": _to_float(m.get("max_drawdown")) if _to_float(m.get("max_drawdown")) is not None else derived.get("max_drawdown"),
-        "calmar": _to_float(m.get("calmar")) if _to_float(m.get("calmar")) is not None else derived.get("calmar"),
+        "max_drawdown": max_dd,
+        "calmar": calmar,
         "net_pnl_1_5x": _to_float(m.get("stress_1_5x_net_pnl") if m.get("stress_1_5x_net_pnl") is not None else m.get("net_pnl")),
         "closed_trades": int(m.get("closed_trades") or 0),
         "win_rate": _to_float(m.get("win_rate")),
@@ -1259,17 +1329,572 @@ def promote_pipeline_candidate(
     }
 
 
+# ── Pillar 4: Production Baselines Registry, 6+1 Graduation Gate & Optimizer Contract ─
+
+
+def _seed_default_baselines_if_empty(conn: sqlite3.Connection) -> None:
+    ensure_factory_schema(conn)
+    cnt = int(conn.execute("SELECT COUNT(*) FROM studio_production_baselines").fetchone()[0])
+    if cnt > 0:
+        return
+    now = _now()
+    for item in DEFAULT_PRODUCTION_BASELINES:
+        rec = {**item, "created_at": now, "updated_at": now}
+        conn.execute(
+            """INSERT INTO studio_production_baselines(baseline_id, name, style_scope, enabled, updated_at, data_json)
+               VALUES(?,?,?,?,?,?)""",
+            (rec["baseline_id"], rec["name"], rec["style_scope"], 1 if rec["enabled"] else 0, now, json.dumps(rec, ensure_ascii=False)),
+        )
+
+
+def list_production_baselines(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    _seed_default_baselines_if_empty(conn)
+    rows = conn.execute(
+        "SELECT data_json FROM studio_production_baselines ORDER BY enabled DESC, style_scope ASC, updated_at DESC"
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for (dj,) in rows:
+        try:
+            out.append(json.loads(dj))
+        except ValueError:
+            continue
+    return out
+
+
+def upsert_production_baseline(
+    conn: sqlite3.Connection,
+    payload: dict[str, Any],
+    *,
+    actor: str = "local_owner",
+) -> dict[str, Any]:
+    _seed_default_baselines_if_empty(conn)
+    name = str(payload.get("name") or "").strip()[:120]
+    if not name:
+        raise _err("baseline_name_required", "上线基线名称不能为空。", 422)
+    style_scope = str(payload.get("style_scope") or "all").strip().lower()
+    if style_scope not in VALID_STYLE_SCOPES:
+        raise _err("invalid_style_scope", "策略方向仅支持 left_osc（左侧震荡）、right_trend（右侧趋势）或 all（全局通用）。", 422)
+    beat_rule = str(payload.get("beat_rule") or "sharpe").strip().lower()
+    if beat_rule not in VALID_BEAT_RULES:
+        raise _err("invalid_beat_rule", "超越判定规则仅支持 sharpe / return / calmar / strict_all。", 422)
+
+    sharpe = _to_float(payload.get("sharpe"))
+    cagr_pct = _to_float(payload.get("cagr_pct"))
+    max_dd = _to_float(payload.get("max_drawdown"))
+    if max_dd is not None and max_dd > 1.0:
+        max_dd = round(max_dd / 100.0, 4)
+    calmar = _to_float(payload.get("calmar"))
+    if calmar is None and cagr_pct is not None and max_dd is not None and max_dd > 1e-6:
+        calmar = round(cagr_pct / (max_dd * 100.0), 2)
+    dd_tol = _to_float(payload.get("dd_tolerance"))
+    if dd_tol is None:
+        dd_tol = 0.03
+    elif dd_tol > 1.0:
+        dd_tol = round(dd_tol / 100.0, 4)
+    if sharpe is None and cagr_pct is None and calmar is None:
+        raise _err("missing_baseline_metrics", "上线基线至少需提供 sharpe、cagr_pct 或 calmar 之一。", 422)
+
+    bid = str(payload.get("baseline_id") or "").strip()[:64] or _id("bl")
+    existing_row = conn.execute("SELECT data_json FROM studio_production_baselines WHERE baseline_id=?", (bid,)).fetchone()
+    existing = json.loads(existing_row[0]) if existing_row else {}
+    now = _now()
+    rec = {
+        "baseline_id": bid,
+        "name": name,
+        "style_scope": style_scope,
+        "enabled": bool(payload.get("enabled", True)),
+        "source_system": str(payload.get("source_system") or existing.get("source_system") or "quant-opt-board / M600")[:80],
+        "live_run_id": str(payload.get("live_run_id") if payload.get("live_run_id") is not None else existing.get("live_run_id") or "")[:80],
+        "live_release_id": str(payload.get("live_release_id") if payload.get("live_release_id") is not None else existing.get("live_release_id") or "")[:80],
+        "as_of": str(payload.get("as_of") if payload.get("as_of") is not None else existing.get("as_of") or "")[:24],
+        "eval_basis": str(payload.get("eval_basis") or existing.get("eval_basis") or "comparable_raw_oos")[:40],
+        "beat_rule": beat_rule,
+        "cagr_pct": _round(cagr_pct, 2),
+        "sharpe": _round(sharpe, 2),
+        "max_drawdown": _round(max_dd, 4),
+        "calmar": _round(calmar, 2),
+        "dd_tolerance": _round(max(0.0, min(0.20, dd_tol)), 4),
+        "notes": str(payload.get("notes") if payload.get("notes") is not None else existing.get("notes") or "")[:800],
+        "updated_by": actor,
+        "created_at": existing.get("created_at") or now,
+        "updated_at": now,
+    }
+    conn.execute(
+        """INSERT INTO studio_production_baselines(baseline_id, name, style_scope, enabled, updated_at, data_json)
+           VALUES(?,?,?,?,?,?)
+           ON CONFLICT(baseline_id) DO UPDATE SET
+             name=excluded.name,
+             style_scope=excluded.style_scope,
+             enabled=excluded.enabled,
+             updated_at=excluded.updated_at,
+             data_json=excluded.data_json""",
+        (bid, rec["name"], rec["style_scope"], 1 if rec["enabled"] else 0, now, json.dumps(rec, ensure_ascii=False)),
+    )
+    return rec
+
+
+def delete_production_baseline(conn: sqlite3.Connection, baseline_id: str) -> bool:
+    ensure_factory_schema(conn)
+    cur = conn.execute("DELETE FROM studio_production_baselines WHERE baseline_id=?", (baseline_id,))
+    return cur.rowcount > 0
+
+
+def infer_candidate_style(quest: dict[str, Any], candidate: dict[str, Any]) -> str:
+    vid = str(quest.get("verifier_id") or "")
+    spec = candidate.get("spec") or {}
+    if vid == "osc_e2a2b1c_lab":
+        return "left_osc"
+    if vid == "right_trend_v1":
+        return "right_trend"
+    style = str(spec.get("strategy_style") or "").strip().lower()
+    if style in {"oscillation", "mean_reversion", "left"}:
+        return "left_osc"
+    return "right_trend"
+
+
+def _check_single_live_baseline(stage1_raw: dict[str, Any], bl: dict[str, Any]) -> dict[str, Any]:
+    rule = str(bl.get("beat_rule") or "sharpe")
+    c_sh = _to_float(stage1_raw.get("sharpe"))
+    c_cg = _to_float(stage1_raw.get("cagr_pct"))
+    c_dd = _to_float(stage1_raw.get("max_drawdown"))
+    c_cal = _to_float(stage1_raw.get("calmar"))
+
+    b_sh = _to_float(bl.get("sharpe"))
+    b_cg = _to_float(bl.get("cagr_pct"))
+    b_dd = _to_float(bl.get("max_drawdown"))
+    b_cal = _to_float(bl.get("calmar"))
+    dd_tol = float(bl.get("dd_tolerance") or 0.03)
+
+    reasons: list[str] = []
+    if rule == "sharpe":
+        if b_sh is not None:
+            if c_sh is None:
+                reasons.append(f"缺素颜夏普（请先回填冠军日收益，须 > {b_sh:.2f}）")
+            elif c_sh <= b_sh:
+                reasons.append(f"夏普 {c_sh:.2f} ≤ 基线 {b_sh:.2f}")
+        if b_dd is not None and c_dd is not None and c_dd > (b_dd + dd_tol):
+            reasons.append(f"回撤 {c_dd*100:.1f}% > 基线容忍 {(b_dd+dd_tol)*100:.1f}%")
+    elif rule == "return":
+        if b_cg is not None:
+            if c_cg is None:
+                reasons.append(f"缺素颜年化（须 > {b_cg:.2f}%）")
+            elif c_cg <= b_cg:
+                reasons.append(f"年化 {c_cg:.2f}% ≤ 基线 {b_cg:.2f}%")
+        if b_dd is not None and c_dd is not None and c_dd > (b_dd + dd_tol):
+            reasons.append(f"回撤 {c_dd*100:.1f}% > 基线容忍 {(b_dd+dd_tol)*100:.1f}%")
+    elif rule == "calmar":
+        if b_cal is not None:
+            if c_cal is None:
+                reasons.append(f"缺素颜卡玛（须 > {b_cal:.2f}）")
+            elif c_cal <= b_cal:
+                reasons.append(f"卡玛 {c_cal:.2f} ≤ 基线 {b_cal:.2f}")
+    else:  # strict_all
+        if b_sh is not None:
+            if c_sh is None:
+                reasons.append(f"缺素颜夏普（须 > {b_sh:.2f}）")
+            elif c_sh <= b_sh:
+                reasons.append(f"夏普 {c_sh:.2f} ≤ {b_sh:.2f}")
+        if b_cg is not None:
+            if c_cg is None:
+                reasons.append(f"缺素颜年化（须 > {b_cg:.2f}%）")
+            elif c_cg <= b_cg:
+                reasons.append(f"年化 {c_cg:.2f}% ≤ {b_cg:.2f}%")
+        if b_cal is not None:
+            if c_cal is None:
+                reasons.append(f"缺素颜卡玛（须 > {b_cal:.2f}）")
+            elif c_cal <= b_cal:
+                reasons.append(f"卡玛 {c_cal:.2f} ≤ {b_cal:.2f}")
+        if b_dd is not None and c_dd is not None and c_dd > b_dd:
+            reasons.append(f"回撤 {c_dd*100:.1f}% > {b_dd*100:.1f}%")
+
+    passed = len(reasons) == 0
+    return {
+        "baseline_id": bl["baseline_id"],
+        "baseline_name": bl["name"],
+        "style_scope": bl["style_scope"],
+        "beat_rule": rule,
+        "live_run_id": bl.get("live_run_id") or "",
+        "passed": passed,
+        "candidate_metrics": {"sharpe": c_sh, "cagr_pct": c_cg, "max_drawdown": c_dd, "calmar": c_cal},
+        "baseline_metrics": {"sharpe": b_sh, "cagr_pct": b_cg, "max_drawdown": b_dd, "calmar": b_cal},
+        "delta_sharpe": _round((c_sh - b_sh), 2) if (c_sh is not None and b_sh is not None) else None,
+        "delta_cagr_pct": _round((c_cg - b_cg), 2) if (c_cg is not None and b_cg is not None) else None,
+        "detail": (
+            f"超越「{bl['name']}」({rule}: Sh {c_sh} vs {b_sh}, CAGR {c_cg}% vs {b_cg}%)"
+            if passed
+            else f"未超「{bl['name']}」：{'；'.join(reasons)}"
+        ),
+    }
+
+
+def build_optimizer_contract(
+    quest: dict[str, Any],
+    candidate: dict[str, Any],
+    stage1_raw: dict[str, Any],
+    graduation: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate Phoenix -> quant-opt-board parameter search boundaries, steps, and recommended solver."""
+    vid = str(quest.get("verifier_id") or "")
+    spec = candidate.get("spec") or {}
+    vcfg = quest.get("verifier_config") or {}
+    opt_obj = str(spec.get("opt_objective") or vcfg.get("opt_objective") or "sharpe")
+
+    if vid == "osc_e2a2b1c_lab":
+        # Two-stage decoupled design matching D:\quant_stock auxiliary overlay protocol
+        fixed_invariants = {
+            "two_stage_tp": True,
+            "signal_timing": "T_close_causal_only",
+            "fill_timing": "T_plus_1_open",
+            "price_space": "adj_factor_normalized",
+            "rank_zscore_window": 126,
+        }
+        fixed_overlay = {
+            k: spec.get(k)
+            for k in (
+                "trend_ma_window",
+                "trend_slope_min",
+                "vol_ratio_max",
+                "use_inflection",
+                "z_convergence_min",
+                "regime_vol_ratio_max",
+                "regime_autocorr_max",
+                "hysteresis_down_days_max",
+                "cooldown_days",
+                "rank_mode",
+                "rank_w_dev",
+                "rank_w_quiet",
+                "rank_w_repair",
+                "max_positions",
+            )
+            if k in spec
+        }
+        tunable_axes = [
+            {"axis": "n", "label": "VWAP筹码中枢窗", "default": int(spec.get("vwap_window") or 20), "low": 10, "high": 60, "step": 5, "grid_points": 11, "rationale": "中频大步长，弃用1日噪声步长"},
+            {"axis": "m", "label": "MAD波动带宽窗", "default": int(spec.get("mad_window") or 20), "low": 10, "high": 45, "step": 5, "grid_points": 8, "rationale": "平滑波动估计，抗极端涨跌停"},
+            {"axis": "entry", "label": "超跌入场倍数", "default": round(1.1 * float(spec.get("entry_scale") or 0.86), 2), "low": 0.7, "high": 1.6, "step": 0.1, "grid_points": 10, "rationale": "围绕高原区 ±0.45 留余量"},
+            {"axis": "stop", "label": "波动带宽硬止损倍数", "default": 1.6, "low": 1.2, "high": 2.4, "step": 0.15, "grid_points": 9, "rationale": "与目标盈亏比 R 联动控单笔风险"},
+            {"axis": "a", "label": "TP1半仓止盈偏移", "default": 0.2, "low": 0.0, "high": 0.4, "step": 0.1, "grid_points": 5, "rationale": "锁死两段止盈前提下微调落袋节奏"},
+        ]
+        recommended_optimizer = {
+            "paradigm": "two_stage_nsga2_plus_fixed_overlay",
+            "label": "两阶段解耦寻优（NSGA-II 基础轴密集区 + 固定叠加层重排）",
+            "stage_a_solver": "9950 现役 pymoo NSGA-II (30 restarts, 仅搜基础轴并取密集区 Top 候选)",
+            "stage_b_overlay": "固定 Phoenix 叠加层配置做严格因果组合回放 A/B 对比，严禁把叠加层阈值放进 NSGA-II 主轴",
+            "objective": opt_obj,
+            "min_trades_penalty": "训练窗成交 < 3 笔强惩罚；取密集区高原簇中心，严禁取单点尖峰",
+        }
+    elif vid == "right_trend_v1":
+        fixed_invariants = {
+            "signal_timing": "T_close_causal_only",
+            "fill_timing": "T_plus_1_open",
+            "price_space": "adj_factor_normalized",
+            "entry_mode": spec.get("entry_mode") or "breakout",
+        }
+        fixed_overlay = {
+            k: spec.get(k)
+            for k in ("breadth_entry_min", "breadth_exit_min", "vol_target_pos", "max_positions", "time_stop_days")
+            if k in spec
+        }
+        tunable_axes = [
+            {"axis": "fast_ma_window", "label": "快均线周期", "default": int(spec.get("fast_ma_window") or 20), "low": 10, "high": 30, "step": 5, "grid_points": 5, "rationale": "中频快线档位"},
+            {"axis": "slow_ma_window", "label": "慢均线周期", "default": int(spec.get("slow_ma_window") or 60), "low": 40, "high": 90, "step": 10, "grid_points": 6, "rationale": "中频 60/90 慢线体系，弃用 120 日"},
+            {"axis": "breakout_window", "label": "突破回看周期", "default": int(spec.get("breakout_window") or 20), "low": 10, "high": 60, "step": 10, "grid_points": 6, "rationale": "10–60 日波段突破"},
+            {"axis": "stop_loss_pct", "label": "初始硬止损比例", "default": float(spec.get("stop_loss_pct") or 0.07), "low": 0.05, "high": 0.10, "step": 0.01, "grid_points": 6, "rationale": "1% 步长避免噪声拟合"},
+            {"axis": "trail_stop_pct", "label": "移动止盈回撤比例", "default": float(spec.get("trail_stop_pct") or 0.14), "low": 0.09, "high": 0.18, "step": 0.015, "grid_points": 7, "rationale": "1.5% 步长保护大波段利润"},
+        ]
+        recommended_optimizer = {
+            "paradigm": "nsga2_multi_restart_dense_core",
+            "label": "多重启 NSGA-II / Optuna-TPE + 密集区簇中心代表选参",
+            "objective": opt_obj,
+            "min_trades_penalty": "单股训练期 < 3 笔强惩罚；按密集区高原中位数取参",
+        }
+    else:  # walk_forward_v1 (default WFO protocol)
+        fixed_invariants = {
+            "pool_mode": spec.get("pool_mode") or "monthly_balanced",
+            "opt_mode": "per_stock_shrunk",
+            "dropoff_policy": spec.get("dropoff_policy") or "keep_until_exit",
+            "dd_throttle_pct": None,
+            "idle_etf_511260": bool(spec.get("idle_etf_511260", True)),
+            "medium_freq_cycles": [10, 20, 60, 90],
+        }
+        fixed_overlay = {
+            "w_mom": spec.get("w_mom", 0.38),
+            "w_ma": spec.get("w_ma", 0.28),
+            "w_vwap": spec.get("w_vwap", 0.13),
+            "w_quiet": spec.get("w_quiet", 0.21),
+            "breadth_entry_min": spec.get("breadth_entry_min", 0.45),
+            "breadth_exit_min": spec.get("breadth_exit_min", 0.30),
+            "cooldown_days": spec.get("cooldown_days", 5),
+            "max_positions": spec.get("max_positions", 7),
+        }
+        tunable_axes = [
+            {"axis": "cycle_window", "label": "中频指标周期", "default": int(spec.get("cycle_window") or 20), "values": [10, 20, 60, 90], "low": 10, "high": 90, "step": None, "grid_points": 4, "rationale": "严格锚定中频 10/20/60/90 离散周期表"},
+            {"axis": "entry_threshold", "label": "复合指数入场门槛", "default": float(spec.get("entry_threshold") or 0.85), "low": 0.50, "high": 1.20, "step": 0.10, "grid_points": 8, "rationale": "0.10 分辨率兼顾信噪比与高原宽度"},
+            {"axis": "trail_stop_pct", "label": "移动止盈比例", "default": float(spec.get("trail_stop_pct") or 0.14), "low": 0.09, "high": 0.18, "step": 0.015, "grid_points": 7, "rationale": "1.5% 步长，共 7 格"},
+            {"axis": "stop_loss_pct", "label": "初始硬止损比例", "default": float(spec.get("stop_loss_pct") or 0.07), "low": 0.05, "high": 0.09, "step": 0.01, "grid_points": 5, "rationale": "1% 步长控单笔回撤"},
+            {"axis": "shrinkage", "label": "贝叶斯向全池收缩 λ", "default": float(spec.get("shrinkage") or 0.45), "low": 0.35, "high": 0.65, "step": 0.05, "grid_points": 7, "rationale": "单股样本 < 3 笔自动保底 λ>=0.70"},
+        ]
+        recommended_optimizer = {
+            "paradigm": "grid_sobol_dense_plateau_eb",
+            "label": "全网格/准随机密集区高原中位数 + 经验贝叶斯逐股收缩",
+            "inner_grid_size": 4 * 8 * 7,
+            "selection_rule": "0.75*单点得分 + 0.25*邻域均值平滑，取 Top 20% 高原中位数再按 λ 向全池共识收缩",
+            "wfo_schedule": "起点 2023-01-01 · 12/18/24M 三窗对照 · 步长 3 月（保留近端不足步长尾期）",
+            "objective": opt_obj,
+            "min_trades_penalty": "训练窗成交 < 2 笔罚 -0.35，< 3 笔罚 -0.12",
+        }
+
+    total_grid = 1
+    for ax in tunable_axes:
+        total_grid *= max(1, int(ax.get("grid_points") or 1))
+
+    return {
+        "dof_count": len(tunable_axes),
+        "total_grid_points": total_grid,
+        "fixed_invariants": fixed_invariants,
+        "fixed_overlay_params": fixed_overlay,
+        "tunable_search_space": tunable_axes,
+        "recommended_optimizer": recommended_optimizer,
+        "handoff_authorized": bool(graduation and graduation.get("status") == "READY_FOR_OPTIMIZER"),
+        "sandbox_only": bool(graduation and graduation.get("status") == "CONDITIONAL_SANDBOX"),
+        "stage1_raw_snapshot": {
+            "sharpe": stage1_raw.get("sharpe"),
+            "cagr_pct": stage1_raw.get("cagr_pct"),
+            "max_drawdown": stage1_raw.get("max_drawdown"),
+            "calmar": stage1_raw.get("calmar"),
+        },
+    }
+
+
+def evaluate_graduation_gate(
+    *,
+    quest: dict[str, Any],
+    candidate: dict[str, Any],
+    stage1_raw: dict[str, Any],
+    trial_budget: dict[str, Any],
+    baselines: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Evaluate the 6+1 Phoenix -> Optimizer Board Graduation Gate (including Live Baseline redline)."""
+    vid = str(quest.get("verifier_id") or "")
+    ev = candidate.get("evaluation") or {}
+    metrics = ev.get("metrics") or {}
+    checks = ev.get("checks") or []
+    fg = ev.get("factory_gates") or {}
+    ortho = fg.get("orthogonality") or {}
+    rob = candidate.get("robustness_audit") or {}
+    jev = candidate.get("jev_sentinel") or {}
+    spec = candidate.get("spec") or {}
+    style_scope = infer_candidate_style(quest, candidate)
+
+    gates: list[dict[str, Any]] = []
+
+    # G1: Causality + Definition Integrity
+    causality_checks = [c for c in checks if "因果" in str(c.get("name") or "") or "截断" in str(c.get("name") or "")]
+    causality_ok = bool(causality_checks and all(c.get("passed") for c in causality_checks)) or (
+        not causality_checks and candidate.get("verdict") == "GO"
+    )
+    jev_det = (jev.get("deterministic") or {}) if isinstance(jev, dict) else {}
+    jev_hard_breaches = list(jev_det.get("hard_constraint_breaches") or [])
+    jev_unknown_fields = list(jev_det.get("unknown_fields") or [])
+    jev_tag = str(jev.get("verdict_tag") or "").upper() if isinstance(jev, dict) and jev.get("status") == "ok" else ""
+    jev_hard_block = bool(jev_hard_breaches) or jev_tag in {"FAIL", "BLOCK", "REJECT"}
+    jev_soft_drift = bool(jev_unknown_fields) or (jev_tag == "WARN_DRIFT" and float(jev.get("contradiction_risk") or 0.0) >= 0.70)
+    if (not causality_ok) or candidate.get("verdict") == "FAIL_CLOSED" or jev_hard_block:
+        g1_status = "fail"
+        g1_detail = (
+            f"JEV 哨兵拦截（硬约束违背：{', '.join(jev_hard_breaches) or jev_tag}）"
+            if jev_hard_block
+            else "未通过 T-1 因果截断校验或已红线淘汰"
+        )
+    elif jev_soft_drift:
+        g1_status = "conditional"
+        g1_detail = (
+            f"T-1 因果通过，但 JEV 提示口径/字段漂移（{', '.join(jev_unknown_fields) or jev_tag}），移交前请核对 spec"
+        )
+    else:
+        g1_status = "pass"
+        g1_detail = "T-1 因果截断通过且无硬性定义漂移"
+    gates.append(
+        {
+            "id": "G1",
+            "label": "防泄露与定义一致",
+            "status": g1_status,
+            "detail": g1_detail,
+        }
+    )
+
+    # G2: Raw Performance & Risk (Default Params)
+    sh = _to_float(stage1_raw.get("sharpe"))
+    def_sh = _to_float(stage1_raw.get("deflated_sharpe"))
+    if def_sh is None and sh is not None:
+        def_sh = round(sh - float(trial_budget.get("sharpe_haircut") or 0.0), 3)
+    dd = _to_float(stage1_raw.get("max_drawdown"))
+    net15 = _to_float(stage1_raw.get("net_pnl_1_5x"))
+    trades = int(stage1_raw.get("closed_trades") or 0)
+    top1 = _to_float(metrics.get("top1_profit_share"))
+    pos_wins = metrics.get("positive_lookback_windows")
+    g2_fails: list[str] = []
+    if net15 is None or net15 <= 0:
+        g2_fails.append("1.5x 净利未转正")
+    if dd is not None and dd > 0.18:
+        g2_fails.append(f"回撤 {dd*100:.1f}% > 18%")
+    if def_sh is not None and def_sh < 0.25 and (sh is None or sh < 0.60):
+        g2_fails.append(f"校正夏普 {def_sh:.2f} < 0.25")
+    if trades < 20:
+        g2_fails.append(f"平仓样本 {trades} < 20")
+    if top1 is not None and top1 > 0.45:
+        g2_fails.append(f"Top1 占比 {top1*100:.1f}% > 45%")
+    if pos_wins is not None and int(pos_wins) < 2:
+        g2_fails.append(f"三窗仅 {pos_wins}/3 正收益")
+    g2_status = "pass" if not g2_fails else "fail"
+    gates.append(
+        {
+            "id": "G2",
+            "label": "素颜盈利与风控",
+            "status": g2_status,
+            "detail": (
+                f"1.5x 净利 {net15:+.0f} · Sh {sh if sh is not None else '—'} (校正 {def_sh if def_sh is not None else '—'}) · DD {(dd or 0)*100:.1f}%"
+                if g2_status == "pass"
+                else "；".join(g2_fails)
+            ),
+        }
+    )
+
+    # G3: Cost Stress & Parameter Plateau
+    net10 = _to_float(metrics.get("net_pnl_1x") if metrics.get("net_pnl_1x") is not None else metrics.get("net_pnl"))
+    cost_cliff = bool(net10 is not None and net15 is not None and net10 > 0 and net15 > net10 * 1.03)
+    rob_label = str(rob.get("label") or "").upper()
+    if cost_cliff or rob_label == "FRAGILE":
+        g3_status = "fail"
+        g3_detail = (
+            f"存在 1.0x→1.5x 成本倒挂悬崖（1.0x={net10:+.0f} < 1.5x={net15:+.0f}，排查离散阶跃风控）"
+            if cost_cliff
+            else "鲁棒性审计判定 FRAGILE"
+        )
+    elif rob_label == "ROBUST":
+        g3_status = "pass"
+        g3_detail = "已通过邻域高原 (>=70%) 与 2x 成本鲁棒审计 (ROBUST)"
+    elif net15 is not None and net15 > 0 and (net10 is None or net10 >= net15):
+        if vid == "walk_forward_v1" and spec.get("dd_throttle_pct"):
+            g3_status = "conditional"
+            g3_detail = f"1.0x→1.5x 单调平滑，但含离散风控开关 dd_throttle_pct={spec.get('dd_throttle_pct')}，移交前建议平滑或移除"
+        elif vid == "walk_forward_v1":
+            g3_status = "pass"
+            g3_detail = "无离散阶跃悬崖且 1.0x→1.5x 单调平滑"
+        else:
+            g3_status = "conditional"
+            g3_detail = "1.5x 通过但尚未附带完整邻域高原审计（建议补跑鲁棒体检）"
+    else:
+        g3_status = "conditional"
+        g3_detail = "待补 2x 成本与邻域高原体检"
+    gates.append({"id": "G3", "label": "成本抗压与高原", "status": g3_status, "detail": g3_detail})
+
+    # G4: Broad Universe Generalization (avoid false positive on YYYYMM dates like '202608' containing '60')
+    ds_text = str(ev.get("data_source") or (quest.get("verifier_config") or {}).get("dataset_path") or "").lower()
+    has_holdout_pass = bool((ev.get("holdout_validation") or {}).get("passed"))
+    broad_tokens = ("universe120", "independent60", "validation60", "pool60", "pool120", "60股", "120股")
+    is_broad_pool = (any(tok in ds_text for tok in broad_tokens) and "sealed" not in ds_text) or has_holdout_pass
+    if is_broad_pool:
+        g4_status = "pass"
+        g4_detail = "已在广域多板块开发池验证通过"
+    elif vid == "osc_e2a2b1c_lab":
+        g4_status = "conditional"
+        g4_detail = "仅在 13 股小池过关，扩至 60/120 股大池未通（限 9950 隔离沙盒叠加 A/B 试跑）"
+    else:
+        g4_status = "conditional"
+        g4_detail = "非 60–120 股广域池验证，建议先在大池复核"
+    gates.append({"id": "G4", "label": "广域扩池泛化", "status": g4_status, "detail": g4_detail})
+
+    # G5: Orthogonality & Trial Budget
+    ortho_st = str(ortho.get("status") or "")
+    tb_st = str(trial_budget.get("budget_status") or "healthy")
+    if ortho_st == "REDUNDANT_CORRELATED" or tb_st == "exhausted":
+        g5_status = "fail"
+        g5_detail = (
+            "高相关同质克隆被正交门控拦截"
+            if ortho_st == "REDUNDANT_CORRELATED"
+            else "开发池试验预算已超硬上限，建议更换样本窗"
+        )
+    else:
+        g5_status = "pass"
+        mc = stage1_raw.get("max_corr")
+        g5_detail = f"预算 {trial_budget.get('trials_used', 0)}/{trial_budget.get('soft_cap', 20)} · " + (
+            f"max r={mc:.2f}" if isinstance(mc, (int, float)) else "正交状态正常"
+        )
+    gates.append({"id": "G5", "label": "正交与试验预算", "status": g5_status, "detail": g5_detail})
+
+    # G6: Low DoF & Handoff Readiness
+    contract_preview = build_optimizer_contract(quest, candidate, stage1_raw)
+    dof = int(contract_preview.get("dof_count") or 0)
+    g6_ok = bool(spec) and (1 <= dof <= 6)
+    gates.append(
+        {
+            "id": "G6",
+            "label": "低自由度与契约",
+            "status": "pass" if g6_ok else "fail",
+            "detail": f"可调核心轴 {dof} 个 (<=6) · 推荐 {contract_preview['recommended_optimizer']['paradigm']}" if g6_ok else "缺少可执行 spec 或自由度超 6 轴",
+        }
+    )
+
+    # G7: Beat Active Live Production Baselines (Hard Veto Gate!)
+    matched_baselines = [
+        b for b in baselines if b.get("enabled") and b.get("style_scope") in {style_scope, "all"}
+    ]
+    baseline_checks = [_check_single_live_baseline(stage1_raw, b) for b in matched_baselines]
+    if not matched_baselines:
+        g7_status = "conditional"
+        g7_detail = "尚未启用对应方向的上线在役基线，请先在上方设定至少 1 条线上基线"
+    elif all(chk["passed"] for chk in baseline_checks):
+        g7_status = "pass"
+        g7_detail = "；".join(chk["detail"] for chk in baseline_checks)
+    else:
+        g7_status = "fail"
+        g7_detail = "；".join(chk["detail"] for chk in baseline_checks if not chk["passed"])
+    gates.append({"id": "G7", "label": "超越上线在役基线", "status": g7_status, "detail": g7_detail})
+
+    passed_count = sum(1 for g in gates if g["status"] == "pass")
+    failed_ids = [g["id"] for g in gates if g["status"] == "fail"]
+    cond_ids = [g["id"] for g in gates if g["status"] == "conditional"]
+
+    if "G7" in failed_ids:
+        status = "BLOCKED_BY_LIVE_BASELINE"
+        verdict_label = "未超上线基线 · 禁止寻优"
+    elif failed_ids:
+        status = "NOT_READY"
+        verdict_label = f"未达毕业线 ({','.join(failed_ids)})"
+    elif cond_ids:
+        status = "CONDITIONAL_SANDBOX"
+        verdict_label = f"条件准出 · 限沙盒A/B ({','.join(cond_ids)})"
+    else:
+        status = "READY_FOR_OPTIMIZER"
+        verdict_label = "✓ 7关全绿 · 允许移交寻优"
+
+    return {
+        "status": status,
+        "verdict_label": verdict_label,
+        "style_scope": style_scope,
+        "passed_count": passed_count,
+        "total_gates": len(gates),
+        "failed_ids": failed_ids,
+        "conditional_ids": cond_ids,
+        "gates": gates,
+        "baseline_checks": baseline_checks,
+        "handoff_authorized": status == "READY_FOR_OPTIMIZER",
+    }
+
+
 def build_factory_overview(
     conn: sqlite3.Connection,
     *,
     quest: dict[str, Any],
     candidates: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Assemble full Strategy Factory dashboard snapshot (all 3 guardrails in one read)."""
+    """Assemble full Strategy Factory dashboard snapshot (all guardrails + live baselines + graduation gate)."""
     ensure_factory_schema(conn)
     qid = quest["quest_id"]
     trial_budget = get_trial_budget_state(conn, quest=quest, candidates=candidates, next_trial_offset=0)
     corr_matrix = build_correlation_matrix(conn, quest=quest, candidates=candidates)
+    baselines = list_production_baselines(conn)
     returns_map = load_quest_returns(conn, qid)
     pipe_map = _load_pipeline_rows(conn, qid)
 
@@ -1291,6 +1916,12 @@ def build_factory_overview(
         "PAPER_LIVE_PROMOTED": 0,
         "DECAY_REJECTED": 0,
     }
+    graduation_counts = {
+        "READY_FOR_OPTIMIZER": 0,
+        "CONDITIONAL_SANDBOX": 0,
+        "BLOCKED_BY_LIVE_BASELINE": 0,
+        "NOT_READY": 0,
+    }
     blind_decays: list[float] = []
 
     for c in pipeline_candidates:
@@ -1311,8 +1942,17 @@ def build_factory_overview(
             paper_live_promoted=bool(rec.get("paper_live_promoted")),
             gates_cfg=quest.get("gates") or {},
         )
+        graduation = evaluate_graduation_gate(
+            quest=quest,
+            candidate=c,
+            stage1_raw=stage1,
+            trial_budget=trial_budget,
+            baselines=baselines,
+        )
         st = decay["lifecycle_stage"]
         stage_counts[st] = stage_counts.get(st, 0) + 1
+        gst = graduation["status"]
+        graduation_counts[gst] = graduation_counts.get(gst, 0) + 1
         if decay.get("effective_sharpe_decay") is not None:
             blind_decays.append(float(decay["effective_sharpe_decay"]))
         items.append(
@@ -1321,6 +1961,7 @@ def build_factory_overview(
                 "name": c.get("name") or cid,
                 "verdict": c.get("verdict"),
                 "score": float(c.get("score") or 0.0),
+                "style_scope": graduation["style_scope"],
                 "cross_domain_lens": c.get("cross_domain_lens") or "",
                 "route_label": (c.get("provenance") or {}).get("route_label") or "外部导入",
                 "selected_for_delivery": bool(c.get("selected_for_delivery")),
@@ -1334,6 +1975,7 @@ def build_factory_overview(
                 "promoted_at": rec.get("promoted_at"),
                 "promotion_note": rec.get("promotion_note") or "",
                 "decay": decay,
+                "graduation": graduation,
                 "lifecycle_stage": st,
             }
         )
@@ -1359,6 +2001,7 @@ def build_factory_overview(
         "quest_id": qid,
         "applicable": is_strategy_quest(quest),
         "trial_budget": trial_budget,
+        "production_baselines": baselines,
         "orthogonality": {
             **corr_matrix,
             "redundant_blocked_count": ortho_blocked,
@@ -1367,6 +2010,7 @@ def build_factory_overview(
         "pipeline": {
             "items": items,
             "counts": stage_counts,
+            "graduation_counts": graduation_counts,
             "total_prototypes": len(items),
             "paper_live_pool_count": stage_counts["PAPER_LIVE_READY"] + stage_counts["PAPER_LIVE_PROMOTED"],
             "avg_blind_sharpe_decay": round(sum(blind_decays) / len(blind_decays), 4) if blind_decays else None,
@@ -1375,11 +2019,12 @@ def build_factory_overview(
 
 
 def format_factory_prompt_section(overview: dict[str, Any]) -> str:
-    """Build concise prompt guidance section nudging LLMs toward orthogonal families & respecting trial budget."""
+    """Build concise prompt guidance section nudging LLMs toward orthogonal families, budget & live baselines."""
     if not overview.get("applicable"):
         return ""
     tb = overview.get("trial_budget") or {}
     ortho = overview.get("orthogonality") or {}
+    baselines = [b for b in (overview.get("production_baselines") or []) if b.get("enabled")]
     lines = [
         f"- **开发池试验预算（防刷榜衰减）**：已累计消耗 {tb.get('trials_used', 0)}/{tb.get('soft_cap', 20)} 次试验"
         f"（状态 `{tb.get('budget_status', 'healthy')}`），当前多重检验夏普扣减 `-{tb.get('sharpe_haircut', 0):.2f}`、"
@@ -1387,6 +2032,12 @@ def format_factory_prompt_section(overview: dict[str, Any]) -> str:
         f"- **正交性/低相关家族门控**：新候选与现有冠军池日收益相关系数须 `<= {ortho.get('threshold', DEFAULT_MAX_CHAMPION_CORR):.2f}`"
         " 才能作为独立互补新家族晋级 GO；禁止围绕现有冠军做微调换皮，若与既有冠军高相关须显著超越其综合分（含防刷榜溢价）才允许同族替代。",
     ]
+    if baselines:
+        bl_desc = "；".join(
+            f"{b['name']}({b['style_scope']}, {b['beat_rule']}优先: Sh>{b.get('sharpe')}, CAGR>{b.get('cagr_pct')}%, DD<={round((b.get('max_drawdown') or 0)*100,1)}%)"
+            for b in baselines[:4]
+        )
+        lines.append(f"- **当前上线在役基线红线（未超越者禁止进入下游寻优阶段）**：{bl_desc}")
     families = ortho.get("families") or []
     if families:
         fam_desc = "；".join(
@@ -1394,4 +2045,4 @@ def format_factory_prompt_section(overview: dict[str, Any]) -> str:
             for f in families[:5]
         )
         lines.append(f"- **已有冠军家族（请刻意寻找与之风格/节奏/因子正交的新家族）**：{fam_desc}")
-    return "## 策略工厂护栏（正交低相关 + 试验预算防刷榜）\n" + "\n".join(lines)
+    return "## 策略工厂护栏（正交低相关 + 试验预算防刷榜 + 上线基线红线）\n" + "\n".join(lines)
