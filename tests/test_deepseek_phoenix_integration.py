@@ -711,6 +711,115 @@ class StudioDeepInferAndWfoDeterminismTests(unittest.TestCase):
         self.assertIn("dd_smooth_span", g3_sm["detail"])
         self.assertEqual(g3_di["status"], "conditional")
 
+    def test_wfo_opt_cache_includes_stop_loss_and_supports_dataset_obj_routing(self):
+        from collaboration.walk_forward_verifier import _simulate_walk_forward, verify_walk_forward
+
+        ds = _synthetic_wfo_dataset()
+        spec_a = {
+            "pool_mode": "monthly_balanced",
+            "opt_mode": "per_stock_shrunk",
+            "strategy_style": "momentum",
+            "pool_size": 9,
+            "shrinkage": 0.45,
+            "stop_loss_pct": 0.05,
+        }
+        spec_b = {**spec_a, "stop_loss_pct": 0.09}
+        # Populate _WFO_OPT_CACHE with stop_loss=0.05, then verify stop_loss=0.09 stays 100% causal (no stale cache hit!)
+        _simulate_walk_forward(ds, spec_a, cost_multiplier=1.0)
+        quest = {
+            "quest_id": "q_cache_reg",
+            "domain": "strategy",
+            "verifier_id": "walk_forward_v1",
+            "verifier_config": {
+                "dataset_path": "nonexistent_should_not_be_loaded.json",
+                "dataset_obj": ds,
+                "dataset_label": "SEALED_UNIT_ROUTE_TEST",
+            },
+            "gates": {"min_closed_trades": 5, "max_drawdown": 0.35},
+        }
+        ev = verify_walk_forward(spec_b, quest)
+        self.assertEqual(ev["data_source"], "SEALED_UNIT_ROUTE_TEST")
+        causality_checks = [c for c in ev["checks"] if "因果" in c["name"]]
+        self.assertTrue(causality_checks and all(c["passed"] for c in causality_checks))
+
+    def test_m600_csv_incremental_1day_append_with_bom_and_chinese_headers(self):
+        from collaboration.strategy_factory import import_production_baseline_track, upsert_production_baseline
+
+        with self.store._connection() as conn:
+            bl = upsert_production_baseline(
+                conn,
+                {
+                    "baseline_id": "bl_test_csv",
+                    "strategy_uid": "STRAT-TEST-CSV-01",
+                    "name": "Test CSV Baseline",
+                    "style_scope": "osc",
+                    "sharpe": 0.5,
+                    "cagr_pct": 4.0,
+                    "max_drawdown": 0.12,
+                },
+            )
+            seed_rows = [
+                {"date": f"2026-11-{d:02d}", "daily_return": 0.002 if d % 2 == 0 else -0.001, "segment": "STRICT_WFO_OOS"}
+                for d in range(10, 20)
+            ]
+            r0 = import_production_baseline_track(
+                conn, bl["baseline_id"], records=seed_rows, default_segment="STRICT_WFO_OOS", merge_mode="replace"
+            )
+            self.assertEqual(r0["total_points"], 10)
+
+            # Append 2 live days with UTF-8 BOM, comment line, slash date, comma-formatted asset & Chinese headers
+            live_csv = "\ufeff# comment line ignored\n交易日,总资产,阶段\n2026/11/20,\"200,000.00\",LIVE_REAL\n20261123,\"201,600.00\",LIVE_REAL\n"
+            r1 = import_production_baseline_track(
+                conn, bl["baseline_id"], csv_text=live_csv, default_segment="LIVE_REAL", merge_mode="append"
+            )
+            self.assertEqual(r1["imported_points"], 2)
+            self.assertEqual(r1["total_points"], 12)
+            self.assertEqual(r1["baseline"]["track_summary"]["wfo_days"], 10)
+            self.assertEqual(r1["baseline"]["track_summary"]["live_days"], 2)
+
+            # Append a SINGLE 1-day LIVE_REAL update (must succeed when merge_mode='append'!)
+            one_day_csv = "\ufeffdate,daily_return\n2026-11-24,0.45%\n"
+            r2 = import_production_baseline_track(
+                conn, bl["baseline_id"], csv_text=one_day_csv, default_segment="LIVE_REAL", merge_mode="append"
+            )
+            self.assertEqual(r2["imported_points"], 1)
+            self.assertEqual(r2["total_points"], 13)
+            self.assertEqual(r2["baseline"]["track_summary"]["live_days"], 3)
+
+    def test_wfo_oscillation_max_hold_days_is_strictly_causal(self):
+        from collaboration.strategy_factory import build_optimizer_contract
+        from collaboration.walk_forward_verifier import verify_walk_forward
+
+        ds = _synthetic_wfo_dataset()
+        quest = {
+            "quest_id": "q_osc_mh",
+            "domain": "strategy",
+            "verifier_id": "walk_forward_v1",
+            "verifier_config": {"dataset_obj": ds, "dataset_label": "SYNTH_OSC_MH"},
+            "gates": {"min_closed_trades": 5, "max_drawdown": 0.35},
+        }
+        spec = {
+            "pool_mode": "monthly_balanced",
+            "opt_mode": "per_stock_shrunk",
+            "strategy_style": "oscillation",
+            "pool_size": 9,
+            "shrinkage": 0.55,
+            "w_mom": 0.15,
+            "w_ma": 0.50,
+            "w_vwap": -0.20,
+            "w_quiet": 0.40,
+            "dd_throttle_pct": None,
+            "dd_smooth_span": 0.12,
+            "dd_smooth_floor": 0.50,
+            "max_hold_days": 15,
+        }
+        ev = verify_walk_forward(spec, quest)
+        causality_checks = [c for c in ev["checks"] if "因果" in c["name"]]
+        self.assertTrue(causality_checks and all(c["passed"] for c in causality_checks))
+        contract = build_optimizer_contract(quest, {"spec": spec}, {"sharpe": 0.8})
+        self.assertLessEqual(contract["dof_count"], 6)
+        self.assertEqual(contract["fixed_overlay_params"]["max_hold_days"], 15)
+
 
 if __name__ == "__main__":
     unittest.main()

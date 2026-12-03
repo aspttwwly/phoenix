@@ -644,15 +644,32 @@
                 ⚠ 仅含样本内重放的轨道会被反过拟合协议自动锁定，禁止开启 G7 拦截裁决。
               </div>
 
-              <label v-if="trackImporter.inputMode === 'csv'" class="ck-field">
-                <span>CSV（<code>date,daily_return,segment,release_id</code> 或 <code>date,nav,segment</code>）或 JSON 数组</span>
+              <div v-if="trackImporter.inputMode === 'csv'" class="ck-field">
+                <div class="ck-row-between">
+                  <span>CSV（<code>date,daily_return,segment,release_id</code> 或 <code>date,nav/总资产</code>，支持 BOM &amp; 1 日增量追加）</span>
+                  <div class="ck-row-gap">
+                    <label class="ck-btn-sm is-accent" style="cursor: pointer;">
+                      📁 选择本地 CSV
+                      <input
+                        type="file"
+                        accept=".csv,.tsv,.txt,.json"
+                        style="display: none;"
+                        @change="handleTrackCsvFile"
+                      />
+                    </label>
+                    <button type="button" class="ck-btn-sm" @click="downloadTrackTemplate">⬇ 模板 CSV</button>
+                  </div>
+                </div>
+                <div v-if="trackImporter.loadedFileName" class="ck-mono ck-tiny-dim">
+                  已载入文件：{{ trackImporter.loadedFileName }}（约 {{ trackImporter.rawText.trim().split(/\r?\n/).length }} 行）
+                </div>
                 <textarea
                   v-model="trackImporter.rawText"
                   rows="5"
                   class="ck-textarea ck-mono"
-                  placeholder="date,daily_return,segment,release_id&#10;2025-01-02,0.0042,STRICT_WFO_OOS,u261202_4bdf4105&#10;2026-11-20,0.0081,PAPER_SHADOW,u261202_4bdf4105"
+                  placeholder="date,daily_return,segment,release_id&#10;2026-12-01,0.0042,LIVE_REAL,u261202_4bdf4105&#10;2026-12-02,-0.0018,LIVE_REAL,u261202_4bdf4105"
                 ></textarea>
-              </label>
+              </div>
               <label v-else class="ck-field">
                 <span>选择已回填日收益的严格 WFO 候选作为历史基准段</span>
                 <select v-model="trackImporter.source_candidate_id" class="ck-input">
@@ -1217,17 +1234,56 @@ const submitBaseline = async () => {
 const openTrackImporter = (bl) => {
   errorMsg.value = ''
   okMsg.value = ''
+  const hasTrack = !!bl.track_summary?.has_track
   trackImporter.value = {
     baseline_id: bl.baseline_id,
     baseline_name: bl.name,
     strategy_uid: bl.strategy_uid || bl.baseline_id,
     inputMode: 'csv',
-    default_segment: 'STRICT_WFO_OOS',
+    default_segment: hasTrack ? 'LIVE_REAL' : 'STRICT_WFO_OOS',
     default_release_id: bl.live_run_id || '',
-    merge_mode: bl.track_summary?.has_track ? 'append' : 'replace',
+    merge_mode: hasTrack ? 'append' : 'replace',
     rawText: '',
+    loadedFileName: '',
     source_candidate_id: '',
   }
+}
+
+const handleTrackCsvFile = (evt) => {
+  const file = evt?.target?.files?.[0]
+  if (!file || !trackImporter.value) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    if (!trackImporter.value) return
+    trackImporter.value.rawText = String(reader.result || '')
+    trackImporter.value.loadedFileName = file.name
+    okMsg.value = `已读取本地文件「${file.name}」，核对分段标签与合并方式后点击导入即可。`
+  }
+  reader.onerror = () => {
+    errorMsg.value = `无法读取文件「${file.name}」。`
+  }
+  reader.readAsText(file, 'utf-8')
+  if (evt?.target) evt.target.value = ''
+}
+
+const downloadTrackTemplate = () => {
+  if (!trackImporter.value) return
+  const uid = trackImporter.value.strategy_uid || trackImporter.value.baseline_id
+  const rel = trackImporter.value.default_release_id || 'live_release_id'
+  const seg = trackImporter.value.default_segment || 'LIVE_REAL'
+  const csv = [
+    'date,daily_return,nav,segment,release_id',
+    `# 说明: 填写 daily_return (如 0.0042 或 0.42%) 或 nav/总资产 任选其一即可; 支持 1 日起增量追加 (${uid})`,
+    `2026-12-01,0.0042,,${seg},${rel}`,
+    `2026-12-02,-0.0018,,${seg},${rel}`,
+  ].join('\n')
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${uid.toLowerCase()}_${seg.toLowerCase()}_template.csv`
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 const submitTrackImport = async () => {

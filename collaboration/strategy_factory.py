@@ -1727,7 +1727,7 @@ def delete_production_baseline(conn: sqlite3.Connection, baseline_id: str) -> bo
 def _parse_return_cell(raw: Any) -> float | None:
     if raw is None or isinstance(raw, bool):
         return None
-    txt = str(raw).strip()
+    txt = str(raw).strip().replace(",", "")
     if not txt:
         return None
     is_pct = txt.endswith("%")
@@ -1739,38 +1739,80 @@ def _parse_return_cell(raw: Any) -> float | None:
     return val / 100.0 if is_pct else val
 
 
+def _parse_nav_cell(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    txt = str(raw).strip().replace(",", "").replace("¥", "").replace("$", "")
+    if not txt:
+        return None
+    return _to_float(txt)
+
+
+def _normalize_iso_date(raw: Any) -> str:
+    txt = str(raw or "").strip()
+    if not txt:
+        return ""
+    head = txt.split(" ")[0].split("T")[0].strip()
+    if len(head) == 8 and head.isdigit():
+        return f"{head[:4]}-{head[4:6]}-{head[6:8]}"
+    sep = "/" if "/" in head else ("." if "." in head else "-")
+    parts = head.split(sep)
+    if len(parts) == 3 and all(p.isdigit() for p in parts) and len(parts[0]) == 4:
+        return f"{parts[0]}-{int(parts[1]):02d}-{int(parts[2]):02d}"
+    return head[:10]
+
+
 def parse_baseline_track_input(
     *,
     records: list[dict[str, Any]] | None = None,
     csv_text: str | None = None,
     default_segment: str = "STRICT_WFO_OOS",
     default_release_id: str = "",
+    min_points: int = 5,
 ) -> list[dict[str, Any]]:
     """Parse structured JSON records or CSV text into sorted daily (date, daily_return, segment, release_id) points."""
     def_seg = _normalize_segment(default_segment, "STRICT_WFO_OOS")
     raw_rows: list[dict[str, Any]] = []
     if isinstance(records, list) and records:
         raw_rows = [r for r in records if isinstance(r, dict)]
-    elif isinstance(csv_text, str) and csv_text.strip():
-        reader = csv.DictReader(io.StringIO(csv_text.strip()))
+    elif isinstance(csv_text, str) and csv_text.lstrip("\ufeff").strip():
+        clean_lines = [
+            ln for ln in csv_text.lstrip("\ufeff").splitlines() if ln.strip() and not ln.lstrip().startswith("#")
+        ]
+        clean_csv = "\n".join(clean_lines)
+        reader = csv.DictReader(io.StringIO(clean_csv))
         for row in reader:
             if row:
-                raw_rows.append({str(k or "").strip().lower(): v for k, v in row.items()})
+                raw_rows.append({str(k or "").lstrip("\ufeff").strip().lower(): v for k, v in row.items()})
     if not raw_rows:
         raise _err("empty_baseline_track", "导入的日收益轨为空，请提供有效的 JSON 数组或 CSV 文本。", 422)
 
     parsed_raw: list[dict[str, Any]] = []
     for row in raw_rows:
-        norm = {str(k).strip().lower(): v for k, v in row.items()}
-        day = str(norm.get("date") or norm.get("day") or norm.get("trade_date") or norm.get("交易日") or norm.get("日期") or "").strip()[:10]
+        norm = {str(k).lstrip("\ufeff").strip().lower(): v for k, v in row.items()}
+        day = _normalize_iso_date(
+            norm.get("date")
+            or norm.get("day")
+            or norm.get("trade_date")
+            or norm.get("trading_date")
+            or norm.get("交易日")
+            or norm.get("日期")
+            or ""
+        )
         if len(day) < 8:
             continue
-        ret = _parse_return_cell(
-            norm.get("daily_return")
-            if norm.get("daily_return") is not None
-            else (norm.get("return") if norm.get("return") is not None else (norm.get("ret") if norm.get("ret") is not None else norm.get("日收益") or norm.get("日收益率")))
-        )
-        nav = _to_float(norm.get("nav") if norm.get("nav") is not None else (norm.get("equity") if norm.get("equity") is not None else norm.get("net_value") or norm.get("净值") or norm.get("账户净值")))
+        ret_raw = None
+        for rk in ("daily_return", "return", "ret", "pct_chg", "daily_pct", "日收益", "日收益率", "涨跌幅"):
+            if norm.get(rk) is not None and str(norm.get(rk)).strip() != "":
+                ret_raw = norm.get(rk)
+                break
+        ret = _parse_return_cell(ret_raw)
+        nav_raw = None
+        for nk in ("nav", "cum_nav", "equity", "net_value", "total_asset", "portfolio_value", "净值", "累计净值", "账户净值", "总资产", "资产总值"):
+            if norm.get(nk) is not None and str(norm.get(nk)).strip() != "":
+                nav_raw = norm.get(nk)
+                break
+        nav = _parse_nav_cell(nav_raw)
         seg = _normalize_segment(
             norm.get("segment") or norm.get("regime_source") or norm.get("source") or norm.get("阶段") or norm.get("来源"),
             def_seg,
@@ -1781,7 +1823,7 @@ def parse_baseline_track_input(
         parsed_raw.append({"date": day, "daily_return": ret, "nav": nav, "segment": seg, "release_id": rel})
 
     if not parsed_raw:
-        raise _err("invalid_baseline_track_rows", "未解析到有效的交易日收益/净值行（需包含 date 以及 daily_return 或 nav 列）。", 422)
+        raise _err("invalid_baseline_track_rows", "未解析到有效的交易日收益/净值行（需包含 date 以及 daily_return 或 nav/total_asset 列）。", 422)
 
     parsed_raw.sort(key=lambda x: x["date"])
     # Derive daily_return from nav where needed
@@ -1812,8 +1854,8 @@ def parse_baseline_track_input(
             out_by_day[row["date"]] = cand_pt
 
     points = [out_by_day[d] for d in sorted(out_by_day.keys())]
-    if len(points) < 5:
-        raise _err("track_too_short", f"有效交易日仅 {len(points)} 天（至少需 5 个交易日）。", 422)
+    if len(points) < max(1, int(min_points)):
+        raise _err("track_too_short", f"有效交易日仅 {len(points)} 天（至少需 {max(1, int(min_points))} 个交易日）。", 422)
     return points
 
 
@@ -1854,14 +1896,16 @@ def import_production_baseline_track(
             for d, v in zip(dates, vals)
         ]
 
+    is_append = str(merge_mode).strip().lower() == "append"
     incoming = parse_baseline_track_input(
         records=records,
         csv_text=csv_text,
         default_segment=default_segment,
         default_release_id=default_release_id or str(bl.get("live_run_id") or ""),
+        min_points=1 if is_append else 5,
     )
 
-    if str(merge_mode).strip().lower() == "append":
+    if is_append:
         old_row = conn.execute("SELECT track_json FROM studio_baseline_tracks WHERE baseline_id=?", (baseline_id,)).fetchone()
         old_pts = json.loads(old_row[0]) if old_row else []
         merged: dict[str, dict[str, Any]] = {p["date"]: p for p in old_pts if isinstance(p, dict) and p.get("date")}
@@ -1870,6 +1914,8 @@ def import_production_baseline_track(
             if ex is None or SEGMENT_TRUST_RANK.get(p["segment"], 0) >= SEGMENT_TRUST_RANK.get(ex["segment"], 0):
                 merged[p["date"]] = p
         points = [merged[d] for d in sorted(merged.keys())]
+        if len(points) < 5:
+            raise _err("track_too_short", f"合并后有效交易日仅 {len(points)} 天（整条基线轨至少需 5 个交易日）。", 422)
     else:
         points = incoming
 
@@ -2624,6 +2670,8 @@ def build_optimizer_contract(
         if spec.get("dd_smooth_span") is not None:
             fixed_overlay["dd_smooth_span"] = float(spec["dd_smooth_span"])
             fixed_overlay["dd_smooth_floor"] = float(spec.get("dd_smooth_floor", 0.50))
+        if spec.get("max_hold_days") is not None:
+            fixed_overlay["max_hold_days"] = int(spec["max_hold_days"])
         tunable_axes = [
             {"axis": "cycle_window", "label": "中频指标周期", "default": int(spec.get("cycle_window") or 20), "values": [10, 20, 60, 90], "low": 10, "high": 90, "step": None, "grid_points": 4, "rationale": "严格锚定中频 10/20/60/90 离散周期表"},
             {"axis": "entry_threshold", "label": "复合指数入场门槛", "default": float(spec.get("entry_threshold") or 0.85), "low": 0.50, "high": 1.20, "step": 0.10, "grid_points": 8, "rationale": "0.10 分辨率兼顾信噪比与高原宽度"},

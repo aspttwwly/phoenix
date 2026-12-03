@@ -1031,6 +1031,7 @@ def _simulate_walk_forward(
     dd_throttle_pct = float(spec["dd_throttle_pct"]) if spec.get("dd_throttle_pct") is not None else None
     dd_smooth_span = float(spec["dd_smooth_span"]) if spec.get("dd_smooth_span") is not None else None
     dd_smooth_floor = max(0.15, min(0.95, float(spec.get("dd_smooth_floor", 0.50))))
+    max_hold_days = max(3, min(120, int(spec["max_hold_days"]))) if spec.get("max_hold_days") is not None else None
     cooldown_days = max(0, min(30, int(spec.get("cooldown_days", 5))))
     idle_etf_511260 = bool(spec.get("idle_etf_511260", False))
 
@@ -1182,6 +1183,7 @@ def _simulate_walk_forward(
                 default_params["cycle_w"],
                 default_params["entry_th"],
                 default_params["trail_stop"],
+                default_params["stop_loss"],
             )
             cached_opt = _WFO_OPT_CACHE.get(opt_ck)
             if cached_opt is not None:
@@ -1324,6 +1326,7 @@ def _simulate_walk_forward(
                     "last_val": qty * float(sf["close"][si]),
                     "trail_stop": float(prm["trail_stop"]),
                     "stop_loss": float(prm["stop_loss"]),
+                    "entry_day_idx": day_idx,
                 }
         pending = carried_sells
 
@@ -1365,7 +1368,8 @@ def _simulate_walk_forward(
                 hit_tp = ac_v <= hld["peak_ac"] * (1.0 - hld["trail_stop"])
                 hit_ma = bool(np.isfinite(sf["ma20"][si]) and ac_v < float(sf["ma20"][si]))
             hit_br = bool(breadth_exit_f is not None and breadth < breadth_exit_f)
-            if hit_hard or hit_tp or hit_ma or hit_br:
+            hit_time = bool(max_hold_days is not None and (day_idx - int(hld.get("entry_day_idx", day_idx))) >= max_hold_days)
+            if hit_hard or hit_tp or hit_ma or hit_br or hit_time:
                 pending.append((sym, "sell", hit_hard))
                 pending_sells.add(sym)
 
@@ -1529,7 +1533,11 @@ def verify_walk_forward(candidate_spec: dict[str, Any], contract: dict[str, Any]
     """Run strictly T-1 causal Walk-Forward evaluation (supports 12/18/24M 3-month-step & legacy 72M monthly)."""
     vcfg = contract.get("verifier_config") or {}
     gates_cfg = contract.get("gates") or {}
-    dataset, source_label = load_wfo_dataset(vcfg.get("dataset_path"))
+    if isinstance(vcfg.get("dataset_obj"), dict):
+        dataset = vcfg["dataset_obj"]
+        source_label = str(vcfg.get("dataset_label") or dataset.get("_source") or "in_memory_dataset")
+    else:
+        dataset, source_label = load_wfo_dataset(vcfg.get("dataset_path"))
     is_synth = dataset.get("_source") == "synthetic_fixture"
 
     cal = dataset["calendar"]

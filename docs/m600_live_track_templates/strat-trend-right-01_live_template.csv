@@ -1,0 +1,5 @@
+﻿date,daily_return,nav,segment,release_id
+# 基线: 线上基线 · 右侧动量趋势 (M600 在役) (STRAT-TREND-RIGHT-01)
+# 填表说明: 填写 daily_return (例如 0.0042 或 0.42%) 或 nav/总资产 任一列即可; 删除这两行示例后填入真实记录
+# 2026-12-01,0.0042,,LIVE_REAL,r261201_10a36785
+# 2026-12-02,-0.0018,,PAPER_SHADOW,r261201_10a36785

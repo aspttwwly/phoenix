@@ -129,6 +129,7 @@ STUDIO_TEMPLATES: tuple[dict[str, Any], ...] = (
             "vol_target_pos": "float (单槽波动率风险预算)",
             "max_positions": "int (2~12，最大持仓槽位)",
             "cooldown_days": "int (0~30，触发止损后单股冷却交易日数，默认 5)",
+            "max_hold_days": "int | null (可选最大持仓时间止损交易日数，如 15~25，防止震荡策略资金僵死)",
             "idle_etf_511260": "bool (是否在整腿完全空仓休眠期泊入真实 511260.SH 国债 ETF)",
         },
     },
