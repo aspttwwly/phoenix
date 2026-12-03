@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from collaboration.legacy_guard import guard_legacy_file_write
 from task_plan_schema import load_task_plan
 
 PATCH_BLOCKED = "patch_blocked"
@@ -33,6 +34,7 @@ class PatchRecordResult:
         }
 
 
+@guard_legacy_file_write
 def record_patch_result_file(
     task_plan_path: str | Path,
     patch_result: Mapping[str, Any],

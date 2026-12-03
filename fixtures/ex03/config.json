@@ -1,0 +1,64 @@
+{
+  "objective": "EX03: bind pending BUY intent to its originating package and parameter version; preserve EX01 and EX02 invariants",
+  "draft": false,
+  "editable_function": "run_day",
+  "manual_stages": true,
+  "backtest_applicable": false,
+  "design": {
+    "job_id": "cjob_9e79011b70b9407d9cfcdb17b0597033",
+    "message_id": "cmsg_629920136b9042f5b7157e0b57d55208",
+    "run_id": "crun_a53f0fba05264e4fa07347834a03d178",
+    "text": "**设计结论：认可“缺绑定即拒绝”的方案。** 以下是基于所给 EX02 源码的设计提案；本轮没有核验父版本哈希，也没有执行代码或测试。批准记录确认的是目标，计划和补丁仍待分别确认。\n\n### 最小实现\n\n仅改 `run_day` 函数体：\n\n1. **收盘生成意图时冻结绑定。** 对每只候选股票，先要求 `ctx.package_id`、`row.package_id` 相同且非空，`row.parameter_id` 非空。意图保存 `package_id`、`parameter_id`，以及该 `ParamRow` 所有声明字段的**逐值副本**，包括 `symbol`、状态、有效期和 `n/m/entry/stop/a/b/h/u` 等策略数值。用普通标量字典保存，不能保存 `row` 对象引用。原有 `center/mad/factor` 保持原义。\n2. **开盘先校验，再计算计划。** 对到期意图，依次检查绑定字段完整、冻结内容格式有效、`ctx.package_id` 等于冻结包、当前该股 `row` 存在且包和参数 ID 相等、当前 `row` 的每个声明字段与冻结值同类型且同值。任何失败均产生带明确原因的拒单事件，移除意图并记录 `order_id` 已处理；不调用 `geometry`，不扣款，不建仓。随后照常检查行情、持仓、资金等原有条件。建仓时从已校验的意图写入 `package_id` 和 `parameter_id`。\n3. **换版政策。** A 意图遇到 B 包、缺绑定、包与行不一致，或同 ID 内容变化，当次开盘一律拒绝。当天收盘若 B 行合法且形成正常新信号，可以生成**次一交易日**执行的新意图；开盘不能把 A 意图改写成 B 订单。拒单原因至少区分缺绑定、上下文换包、行身份不符、同 ID 内容变化。\n4. **多股票逐行处理。** 每只股票的行都须与 `ctx.package_id` 一致；一只股票的异常不能使另一只合法股票借用其参数。月修订也应在使用当月行之前检查行与上下文包一致；不一致则保留旧仓计划并记原因。合法月修订仍可使用新月参数，原持仓的入场版本字段保持原义。\n\n### 验收不变量与可执行断言\n\n以下断言中的 `run(...)` 表示测试夹具调用 `run_day`，`orders(events)`、`fills(events)`、`signals(events)` 为按 `kind` 筛选的结果；场景均从独立初始状态建立：\n\n```python\nassert intent[\"package_id\"] == \"A\" and intent[\"parameter_id\"] == \"A:p1\"\nassert intent[\"param_fields\"] == snapshot_of_all_paramrow_fields(row_A)\nassert intent[\"param_fields\"] is not row_A.__dict__\nassert reject_reason(run(A_intent, ctx_B)) == \"PACKAGE_VERSION_CHANGED\"\nassert fills(run(A_intent, ctx_B)) == []\nassert reject_reason(run(legacy_intent, ctx_A)) == \"INTENT_BINDING_MISSING\"\nassert reject_reason(run(A_intent, ctx_A_with_row_package_B)) == \"PARAMETER_VERSION_CHANGED\"\nassert reject_reason(run(A_intent, ctx_A_with_row_id_p2)) == \"PARAMETER_VERSION_CHANGED\"\nassert reject_reason(run(A_intent, ctx_A_with_same_id_changed_entry)) == \"PARAMETER_CONTENT_CHANGED\"\nassert reject_reason(run(A_intent, ctx_A_without_symbol_row)) == \"PARAMETER_VERSION_CHANGED\"\nassert successful_buy(run(A_intent, ctx_A)).position.package_id == \"A\"\nassert successful_buy(run(A_intent, ctx_A)).position.parameter_id == \"A:p1\"\nassert count_buy_fills(run_same_day_twice(A_intent, ctx_A)) == 1\nassert count_buy_fills(run_same_day_twice(A_intent, ctx_B)) == 0\nassert new_B_signal_after_A_rejection.earliest_execute_day == next_session(calendar, day)\nassert no_buy_fill_on_day(new_B_signal_after_A_rejection, day)\nassert valid_other_symbol_still_signals_when_one_row_has_wrong_package()\nassert invalid_monthly_row_keeps_old_levels_and_emits_reason()\nassert valid_monthly_revision_of_old_position_still_applies()\n```\n\n还须用原 41 项 EX01/EX02 固定回归验证开盘资金相位、冻结 `entry_factor` 归一化、T+1、重放幂等和合法旧仓月修订。对直接注入旧格式意图的**原正例**，只补合法冻结绑定元数据；原行情、数值及断言均保留。另设独立反例证明真正旧格式被拒绝，业务代码不得从当前包补齐缺失字段。\n\n**限制：** 逐值快照能发现意图与当前行不一致；若有人同时篡改意图快照和参数行且保持一致，单靠此函数无法证明原始来源，需要受信存储或签名机制。本设计不覆盖 `mr_day`、真实 CSV 来源、公司行动或持仓政策重设计，也不代表完整策略验收。",
+    "text_sha256": "f1012752cff22aa42cba4d57ee4ccb4304c72d4615f907ebf569c91526794d0e"
+  },
+  "success_criteria": [
+    "All EX01 and EX02 regression invariants remain passing",
+    "Pending BUY intents never mix originating and current package/parameter versions",
+    "Replacement requires explicit cancellation/rejection and fresh intent creation, never silent repricing",
+    "Current immutable delivery, native checks, independent review and itemized acceptance are bound"
+  ],
+  "excluded": [
+    "real market data",
+    "historical strategy research",
+    "real corporate-action shares or dividends",
+    "daily entry point integration",
+    "production feature CSV provenance"
+  ],
+  "intent_policy": "Persist package_id, parameter_id and a detached param_fields copy of every declared ParamRow field; missing or changed identity/content rejects and finalizes the old order before geometry/cash/position changes; fresh replacement signals execute only next session",
+  "binding_reasons": [
+    "INTENT_BINDING_MISSING",
+    "PACKAGE_VERSION_CHANGED",
+    "PARAMETER_VERSION_CHANGED",
+    "PARAMETER_CONTENT_CHANGED"
+  ],
+  "regression_preservation": {
+    "inherited_checks": 41,
+    "assertion_ast_sha256": "ff5a64ebce1ad0ae58b73a606161d5af018c5de2cb74bf7d036a09ff9ea386b5",
+    "positive_fixture_metadata_only": 4,
+    "legacy_unbound_rejection_tested_separately": true
+  },
+  "check_names": [
+    "ex03_intent_has_complete_binding",
+    "ex03_binding_snapshot_independent",
+    "ex03_unchanged_binding_executes_original_plan",
+    "ex03_changed_package_rejects_before_trade",
+    "ex03_changed_row_package_rejects",
+    "ex03_changed_parameter_id_rejects",
+    "ex03_same_id_any_declared_content_change_rejects",
+    "ex03_same_id_type_changes_reject",
+    "ex03_missing_parameter_row_rejects",
+    "ex03_legacy_missing_binding_rejects",
+    "ex03_malformed_binding_rejects",
+    "ex03_rejection_finalizes_original_order",
+    "ex03_rejected_day_replay_idempotent",
+    "ex03_replacement_signal_is_next_session_only",
+    "ex03_replacement_next_open_uses_new_binding",
+    "ex03_replacement_t1_no_sale",
+    "ex03_duplicate_order_never_reexecutes",
+    "ex03_bad_creation_row_does_not_block_valid_symbol",
+    "ex03_wrong_package_month_revision_keeps_plan",
+    "ex03_valid_month_revision_preserves_entry_binding",
+    "ex03_serialized_intent_binding_roundtrip",
+    "ex03_binding_rejection_preserves_input_records"
+  ]
+}

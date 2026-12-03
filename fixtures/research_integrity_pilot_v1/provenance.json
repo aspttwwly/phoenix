@@ -1,0 +1,15 @@
+{
+  "schema": "phoenix_real_pilot_provenance_v1",
+  "captured_on": "2026-10-27",
+  "source_root": "D:\\00_quant_test\\01_Stock\\02_Inverse_Designed_Oscillation",
+  "source_files": {
+    "osc_optimizer/scripts/research_evidence_integrity.py": "7528e0b30c41df21afb3ffd533404b1cfe75ae5e4e90e34bd82acd78cfd5fdec",
+    "osc_optimizer/tests/test_research_evidence_integrity.py": "6e2a3a5a647d4f7a379357f3d9ad25ae47013f07b127ffb8646dee32d81eaa5a"
+  },
+  "source_writes": false,
+  "copied_raw_market_data": false,
+  "copied_credentials": false,
+  "copied_research_outputs": false,
+  "main_entrypoint_execution_allowed": false,
+  "source_use": "Bounded isolated engineering pilot only; no original controller ownership transfer."
+}

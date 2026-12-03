@@ -1,0 +1,31 @@
+{
+  "baseline_return": 0.10000000000000009,
+  "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+  "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+  "hypothesis_supported": false,
+  "metrics": {
+    "holdout_return": -0.04873891154945864,
+    "max_drawdown": -0.0900731825962322,
+    "total_return": -0.0900731825962322,
+    "turnover": 10
+  },
+  "observations": 12,
+  "research_result": "not_supported_on_synthetic_sample",
+  "schema": "phoenix_synthetic_backtest_result_v1",
+  "seed": 0,
+  "split": {
+    "holdout": [
+      8,
+      12
+    ],
+    "training": [
+      0,
+      5
+    ],
+    "validation": [
+      5,
+      8
+    ]
+  },
+  "synthetic_only": true
+}

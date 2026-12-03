@@ -1,0 +1,55 @@
+test_changing_current_price_cannot_change_current_position (sample_behavior_tests.DelayedSignalTests.test_changing_current_price_cannot_change_current_position) ... FAIL
+test_signal_alignment_on_fixed_sequence (sample_behavior_tests.DelayedSignalTests.test_signal_alignment_on_fixed_sequence) ... FAIL
+test_signal_uses_information_available_before_the_period (sample_behavior_tests.DelayedSignalTests.test_signal_uses_information_available_before_the_period) ... FAIL
+test_warmup_empty_and_flat_prices (sample_behavior_tests.DelayedSignalTests.test_warmup_empty_and_flat_prices) ... ok
+
+======================================================================
+FAIL: test_changing_current_price_cannot_change_current_position (sample_behavior_tests.DelayedSignalTests.test_changing_current_price_cannot_change_current_position)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\AI_APP\model_committee_v291\.model_committee_backups\p3_preview\collaboration_data\engineering_workspaces\ews_679b8967338f09ec63f43cec\test_strategy.py", line 15, in test_changing_current_price_cannot_change_current_position
+    self.assertEqual(first[-1], changed[-1])
+AssertionError: 1 != 0
+
+======================================================================
+FAIL: test_signal_alignment_on_fixed_sequence (sample_behavior_tests.DelayedSignalTests.test_signal_alignment_on_fixed_sequence)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\AI_APP\model_committee_v291\.model_committee_backups\p3_preview\collaboration_data\engineering_workspaces\ews_679b8967338f09ec63f43cec\test_strategy.py", line 23, in test_signal_alignment_on_fixed_sequence
+    self.assertEqual(positions([100, 102, 101, 104, 103, 107]), [0, 0, 1, 0, 1, 0])
+AssertionError: Lists differ: [0, 0, 0, 1, 0, 1] != [0, 0, 1, 0, 1, 0]
+
+First differing element 2:
+0
+1
+
+- [0, 0, 0, 1, 0, 1]
+?               ---
+
++ [0, 0, 1, 0, 1, 0]
+?        +++
+
+
+======================================================================
+FAIL: test_signal_uses_information_available_before_the_period (sample_behavior_tests.DelayedSignalTests.test_signal_uses_information_available_before_the_period)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\AI_APP\model_committee_v291\.model_committee_backups\p3_preview\collaboration_data\engineering_workspaces\ews_679b8967338f09ec63f43cec\test_strategy.py", line 10, in test_signal_uses_information_available_before_the_period
+    self.assertEqual(positions([100.0, 110.0, 99.0, 108.9]), [0, 0, 1, 0])
+AssertionError: Lists differ: [0, 0, 0, 1] != [0, 0, 1, 0]
+
+First differing element 2:
+0
+1
+
+- [0, 0, 0, 1]
+?         ---
+
++ [0, 0, 1, 0]
+?        +++
+
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.001s
+
+FAILED (failures=3)

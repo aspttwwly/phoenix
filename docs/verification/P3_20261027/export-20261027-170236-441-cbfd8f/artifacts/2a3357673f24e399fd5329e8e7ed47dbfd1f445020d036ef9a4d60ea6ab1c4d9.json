@@ -1,0 +1,67 @@
+{
+  "actual_fingerprint": "491d1155f0b5ab4799da70c47756ed4ad7a50074bbbfad47e7a7562a4834581b",
+  "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+  "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+  "expected": {
+    "baseline_return": 0.10000000000000009,
+    "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+    "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+    "hypothesis_supported": false,
+    "metrics": {
+      "holdout_return": -0.04873891154945864,
+      "max_drawdown": -0.0900731825962322,
+      "total_return": -0.0900731825962322,
+      "turnover": 10
+    },
+    "observations": 12,
+    "research_result": "not_supported_on_synthetic_sample",
+    "schema": "phoenix_synthetic_backtest_result_v1",
+    "seed": 0,
+    "split": {
+      "holdout": [
+        8,
+        12
+      ],
+      "training": [
+        0,
+        5
+      ],
+      "validation": [
+        5,
+        8
+      ]
+    },
+    "synthetic_only": true
+  },
+  "matched": true,
+  "method": {
+    "adapter_id": "recoverable_sample_v1",
+    "fee_rate": 0.001,
+    "parameters_locked": true,
+    "random_seed": 0,
+    "signal_lag_periods": 1,
+    "train_validation_split": {
+      "holdout": [
+        8,
+        12
+      ],
+      "training": [
+        0,
+        5
+      ],
+      "validation": [
+        5,
+        8
+      ]
+    },
+    "warmup_periods": 2
+  },
+  "method_id": "recoverable_sample_lag_oracle_v1",
+  "mismatches": [],
+  "objective_sha256": "838e03ef1cdb6b0ce693c56181bb6606f9faf4ebe4c1d6954f37ed96d1700639",
+  "schema": "phoenix_synthetic_backtest_oracle_v1",
+  "tolerance": {
+    "absolute": 1e-12,
+    "relative": 1e-10
+  }
+}

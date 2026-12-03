@@ -1,0 +1,27 @@
+{
+  "schema": "phoenix_ex03_source_v1",
+  "original_project": "D:\\00_quant_test\\01_Stock\\02_Inverse_Designed_Oscillation",
+  "parent_adapter_id": "mr_ex02_v1",
+  "parent_delivery_id": "edel_1e7c499d636b48ab84e7d3cd81793011",
+  "parent_acceptance_id": "acceptance_d2428b96efe54d599d271c21b9178fc3",
+  "parent_execute_sha256": "8ba7ed694502eb31d17d168a44da5ae4e6182ad17c501932d172f4d0e37a764b",
+  "parent_workspace": ".ex02\\collaboration_data\\engineering_workspaces\\ews_efc5f4de793e79781548ca53",
+  "source_files": {
+    "execute.py": "8ba7ed694502eb31d17d168a44da5ae4e6182ad17c501932d172f4d0e37a764b",
+    "contracts.py": "b998acba0d8892c11b239f6dfa146b01fd579dc696ff2fdf8c3b1f5c5cdb7c3c",
+    "engine.py": "f8923ee5e776aa383ca04f431903662415173a813e538f177da93af4ea9376f4"
+  },
+  "layout": "flat captured source names; package names provided only in frozen harness",
+  "data": "synthetic only; no original project write or market data",
+  "dependency_execution": "four exact original pure helper ASTs; no NumPy or full research replay",
+  "intent_policy_status": "frozen after real GPT-6 Sol design and before DeepSeek implementation",
+  "design": {
+    "job_id": "cjob_9e79011b70b9407d9cfcdb17b0597033",
+    "message_id": "cmsg_629920136b9042f5b7157e0b57d55208",
+    "run_id": "crun_a53f0fba05264e4fa07347834a03d178",
+    "text_sha256": "f1012752cff22aa42cba4d57ee4ccb4304c72d4615f907ebf569c91526794d0e"
+  },
+  "inherited_assertion_ast_sha256": "ff5a64ebce1ad0ae58b73a606161d5af018c5de2cb74bf7d036a09ff9ea386b5",
+  "original_ex02_harness_sha256": "7adf6310d0e519674d1b1fc6a3252dcff1b4e83d9c948aa455b1db5f25bd504f",
+  "fixture_migration": "Four inherited positive intent dictionaries receive only explicit valid binding metadata; original prices, factors and all 41 assertion ASTs are unchanged"
+}

@@ -17,8 +17,12 @@
       "api_key_env": "",
       "api_key": "",
       "local": true,
-      "modalities": ["text"],
-      "capabilities": ["local"],
+      "modalities": [
+        "text"
+      ],
+      "capabilities": [
+        "local"
+      ],
       "cost_posture": "local/no direct API cost",
       "reliability": "unmeasured",
       "timeout_seconds": 120
@@ -29,8 +33,14 @@
       "api_key_env": "DEEPSEEK_API_KEY",
       "api_key": "",
       "local": false,
-      "modalities": ["text"],
-      "capabilities": ["reasoning", "code", "review"],
+      "modalities": [
+        "text"
+      ],
+      "capabilities": [
+        "reasoning",
+        "code",
+        "review"
+      ],
       "cost_posture": "remote/API cost possible",
       "reliability": "unmeasured",
       "timeout_seconds": 120
@@ -66,21 +76,33 @@
         "planner",
         "quant_reviewer"
       ],
-      "modalities": ["text"],
-      "capabilities": ["planning", "reasoning", "quantitative"],
+      "modalities": [
+        "text"
+      ],
+      "capabilities": [
+        "planning",
+        "reasoning",
+        "quantitative"
+      ],
       "cost_posture": "local/no direct API cost",
       "temperature": 0.2,
       "max_tokens": 2048
     },
     "deepseek_review": {
       "provider": "deepseek_main",
-      "model": "deepseek-v4-pro",
+      "model": "deepseek-flash",
       "roles": [
         "code_reviewer",
         "debugger"
       ],
-      "modalities": ["text"],
-      "capabilities": ["code", "debugging", "review"],
+      "modalities": [
+        "text"
+      ],
+      "capabilities": [
+        "code",
+        "debugging",
+        "review"
+      ],
       "cost_posture": "remote/API cost possible",
       "temperature": 0.2,
       "max_tokens": 4096

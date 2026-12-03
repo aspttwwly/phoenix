@@ -21,6 +21,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
+from collaboration.legacy_guard import guard_bound_legacy_action
+
 try:
     from tkinterdnd2 import DND_FILES  # type: ignore[import-not-found]
 except Exception:  # pragma: no cover - tkinter still works without tkdnd.
@@ -1126,7 +1128,7 @@ class PatchLabMixin:
         return result
 
     def _patch_model_default_aliases(self) -> list[str]:
-        remote_first = ["deepseek_v4_pro_remote"]
+        remote_first = ["deepseek_flash_remote"]
         local_fallback = ["gemma4_latest_reviewer", "gpt_oss_20b_code_logic"]
         models = self.config_data.get("models", {})
         remote = [alias for alias in remote_first if alias in models]
@@ -2151,6 +2153,7 @@ class PatchLabMixin:
             }
         )
 
+    @guard_bound_legacy_action
     def _patch_apply(self, clear_approval_on_success: bool = True) -> PatchApplyResult | None:
         diff_text = self.patch_diff_text.get("1.0", tk.END).strip()
         if not diff_text:
@@ -2280,6 +2283,7 @@ class PatchLabMixin:
         self._update_dashboard_state()
         return result
 
+    @guard_bound_legacy_action
     def _patch_verify(self) -> dict[str, Any]:
         self._update_patch_run_progress(
             {"stage": "verify", "status": "running", "message": "Running verification command."}
@@ -2493,6 +2497,7 @@ class PatchLabMixin:
             title="# Apply + Verify Pipeline",
         )
 
+    @guard_bound_legacy_action
     def _patch_rollback(self) -> None:
         backup_dir = self.patch_backup_dir_var.get().strip()
         if not backup_dir:

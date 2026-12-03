@@ -236,6 +236,8 @@ class AutopilotStatusResponse(BaseModel):
     max_cycles: int = 0
     stage_plan_id: str = ""
     last_action: str = ""
+    execution_available: bool = False
+    message: str = ""
 
 
 # ── Research models ──────────────────────────────────────────────────

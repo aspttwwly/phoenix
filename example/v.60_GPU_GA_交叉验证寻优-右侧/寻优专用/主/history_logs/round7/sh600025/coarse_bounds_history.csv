@@ -1,2 +1,0 @@
-run_id,run_date,run_month,symbol,short_ma_lo,short_ma_hi,long_ma_lo,long_ma_hi,short_vwap_lo,short_vwap_hi,long_vwap_lo,long_vwap_hi,threshold_lo,threshold_hi,stop_loss_N1_lo,stop_loss_N1_hi,stop_loss_N2_lo,stop_loss_N2_hi,take_profit_N1_lo,take_profit_N1_hi
-20260530-100512,2026-05-30,2026-05,sh600025,7,29,80,91,5,10,37,45,0.002,0.01,1.01,3.0,1.0,3.0,3.07,7.0

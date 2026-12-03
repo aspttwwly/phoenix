@@ -13,7 +13,6 @@ from phoenix_release import PhoenixReleasePreflight
 ROOT = Path(__file__).resolve().parent
 DEFAULT_COMPILE_MODULES = [
     "release_gate.py",
-    "release_v1_1_gate.py",
     "candidate_commit.py",
     "model_committee.py",
     "model_committee_gui.py",

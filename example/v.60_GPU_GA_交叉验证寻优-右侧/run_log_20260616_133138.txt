@@ -1,1 +1,0 @@
-2026-06-16 13:31:38,660 - [WARNING] - {"stock": "TEST", "date": "2026-01-27", "event": "AUDIT_PATCHED_EXIT", "strategy_sig": "移动止损50%(防阴跌)→次日开盘", "expected_action": "SELL50", "expected_desc": "移动止损50%(防阴跌)→次日开盘", "close": 100.0, "atr": 2.0, "highest_close": 140.0, "first_stop": 138.0, "trail_stop": 138.0, "entry_price": 100.0, "partial1_done": false, "param_ver": "unit"}

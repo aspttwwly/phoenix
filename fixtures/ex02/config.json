@@ -1,0 +1,31 @@
+{
+  "accounting_units": "Fixed normalized entry-basis units only, not actual corporate-action shares or dividends",
+  "backtest_applicable": false,
+  "design": {
+    "job_id": "cjob_d3da552c8a5542238544f945c5218c03",
+    "message_id": "cmsg_8df25004170c43cd94cdff1ea4146bfa",
+    "run_id": "crun_bbf2cb5e3e7b461c954127f4a78ddb24",
+    "text": "**设计结论：认可这一最小工程语义。** 对已有持仓，`entry_factor` 在入场时冻结。此后当日原始价格转换到该持仓的单位：\n\n\\[\nP_{\\text{旧仓单位}}=P_{\\text{raw}}\\times\n\\frac{F_{\\text{current}}}{F_{\\text{entry}}}\n\\]\n\n方向是**当前 factor 除以入场 factor**。旧仓的阈值比较、卖出成交价、收盘止损判断、`last_mark` 和估值均使用这个单位。新仓在实际买入日使用当日原始开盘价建立价格与阈值，并记录**买入日** factor；前一日信号保存的 factor 不能充当 `entry_factor`。转换只产生局部数值，不修改传入的 bar。\n\n月度修订也须回到旧仓单位：若 `feature.center`、`feature.mad` 是以当日 factor 表示的价格，传给 `geometry` 的应分别为 `center / entry_factor`、`mad / entry_factor`，并继续使用原 `entry_price`。这一公式以 feature 确实采用该 factor 口径为前提；口径若无法证实，月修订验收不能判为通过。\n\n**可执行验收断言**（以下数值例子令滑点、费用为零，便于检查单位）：\n\n| 场景 | 必须检查 |\n|---|---|\n| factor 上升 | 旧仓 `entry_factor=2`、当日 `factor=3`、原始价 `10` 时，旧仓比较价、相应成交基价及收盘标记为 `15`；100 股全卖的净现金增加 `1500`。 |\n| factor 下降 | 同一旧仓当日 `factor=1`、原始价 `10` 时，对应价格为 `5`，不得仍按 `10` 判断阈值或估值。 |\n| 非 1 常数 factor | 入场与持有日均为 `2` 时，比值为 `1`，旧仓价格与原始价一致；阈值触发、成交和估值结果与原有常数 factor 情形一致。 |\n| 新旧仓同日 | 原有持仓按各自冻结的 `entry_factor` 转换；当日新买仓按原始开盘价成交、记录买入日 factor，收盘按原始收盘价标记。若同一股票旧仓开盘卖尽后再买入，当日新仓也必须按新入场单位处理。 |\n| 月修订 | 用旧仓单位重算 `stop/tp1/tp2`；无合格参数、无效几何及已有 `pending_stop` 的既有处理仍成立，尤其不得通过修订撤销待执行止损。 |\n| 开盘卖出与资金 | 前日已标记的止损按**当日转换后的开盘价**及滑点成交；其净收入可用于随后开盘买单。费用、现金变化与成交价在同一工程单位内核对。 |\n| 盘中止盈 | 用转换后的 `high` 判断 TP1、TP2，以旧仓单位的阈值及滑点定卖价。止盈发生在开盘买入之后；即使该收入使日终现金足够，也不得使原本开盘资金不足的买单成交。 |\n| 收盘止损与估值 | 用转换后的 `close` 判断并记录止损，`last_mark × remaining` 与权益使用同一价格单位；当天新仓继续遵守 T+1，不触发当天止盈或止损。 |\n| 输入与重复执行 | 调用前后 bar 内容相同；同一天重入无新增成交、信号或账户变化。订单去重、阶段顺序及合法资金约束继续成立。 |\n\n**安全拒绝须前置。** 在月修订、卖出、买入、意图出入队、订单去重记录及任何其他账户状态突变之前，检查本次处理会使用的所有现存持仓 `entry_factor`，以及相关非空 bar 的显式 `factor`。缺失、`≤0`、NaN、Infinity 或无法作为有限数处理的值均应抛出明确的契约错误；失败后账户状态保持原样。所用 bar 应在本次调用内保持一致，避免预检与后续读取到不同 factor。无 bar 的“行情不可用”可沿用原流程；有 bar 却无 factor 不能默认为 `1`。\n\n这套规则只冻结**归一化工程数量单位**。它不实现真实分红送转、现金股利、股数调整或公司行动账本，也不能据此声称现金及股数符合真实券商会计。必须返工的边界包括：任何旧仓路径仍混用原始价和旧仓单位；月修订的 feature 口径无法确认；无效 factor 能造成部分状态突变；EX01 开盘资金因果、T+1 或幂等断言失败；修改范围越过 `run_day` 函数体。以上是设计与验收提案，所附源码及历史记录不构成本轮测试通过的证据。",
+    "text_sha256": "e712ffd05bec7e9907e86776cd229c3996b53e56b9f660d5c2f26e009f99009e"
+  },
+  "draft": false,
+  "editable_function": "run_day",
+  "excluded": [
+    "real corporate-action shares or dividends",
+    "broker/live execution",
+    "EX03",
+    "historical strategy research"
+  ],
+  "factor_validation": "Before any state mutation: all existing entry_factor and relevant nonempty bars require explicit finite positive int/float (bool excluded); ratio and scaled OHLC must stay finite positive; missing bars preserve marks",
+  "manual_stages": true,
+  "market_snapshot": "Cache relevant bars once per symbol per run_day invocation; never mutate input bars",
+  "month_revision": "feature center/mad in adjusted units divided by held entry_factor; preserve original entry_price and pending_stop",
+  "objective": "EX02: use one frozen per-position factor basis for valuation and exits; preserve accepted EX01 chronology",
+  "price_basis": "held raw OHLC * current_factor / frozen entry_factor; new entry remains raw price with actual buy-day factor",
+  "success_criteria": [
+    "All fifteen accepted EX01 checks remain passing",
+    "Factor changes alone do not create loss or false stop in the stated normalized accounting basis",
+    "Real economic loss still triggers its stop and normalized cash/fee accounting is causal",
+    "Invalid factors fail before state or input mutation"
+  ]
+}

@@ -162,7 +162,6 @@ known-first-party = [
     "ollama_model_profiles",
     "candidate_commit",
     "release_gate",
-    "release_v1_1_gate",
 ]
 
 # ── mypy: type checking ──────────────────────────────────────────────

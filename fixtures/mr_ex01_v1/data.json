@@ -1,0 +1,12 @@
+{
+  "schema": "phoenix_mr_ex01_synthetic_v1",
+  "raw_market_data_included": false,
+  "research_results_included": false,
+  "synthetic_only": true,
+  "issues_excluded": [
+    "EX02",
+    "EX03",
+    "other acceptance defects"
+  ],
+  "source_witness": "MR_PAPER_ACCEPT_20261028_V1 / EX01"
+}

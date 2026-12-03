@@ -1,5 +1,7 @@
 # Phoenix Version Log
 
+> 目录整理说明（2026-10-27）：v2.9.8 之前的历史文档已按原路径收纳进 `.model_committee_backups/cleanup_20261027_185001/` 的可恢复档案。下表保留当时的证据路径，历史查询可按归档清单恢复；v2.9.8、v2.9.9 与 P0–P3 当前验证材料保持原位。
+
 Phoenix versions are recorded as auditable rollback points. Official milestone tags should only be created after local verification and committee acceptance.
 
 | Version | Status | Date | Git Tag | Summary | Verification | Committee Review |

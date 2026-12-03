@@ -1,0 +1,20 @@
+{
+  "schema": "phoenix_mr_ex01_source_v1",
+  "source_root": "D:\\00_quant_test\\01_Stock\\02_Inverse_Designed_Oscillation",
+  "source_files": {
+    "osc_optimizer/src/osc_optimizer/mr_paper/execute.py": "5eb8712baac9a50bf59a16ba50bb52f3a6db3d2dcb923da0864479ff1aa6f7e7",
+    "osc_optimizer/src/osc_optimizer/mr_paper/contracts.py": "b998acba0d8892c11b239f6dfa146b01fd579dc696ff2fdf8c3b1f5c5cdb7c3c",
+    "osc_optimizer/src/osc_optimizer/mr_structure/engine.py": "f8923ee5e776aa383ca04f431903662415173a813e538f177da93af4ea9376f4"
+  },
+  "captured_at": "2026-10-28",
+  "source_acceptance_id": "MR_PAPER_ACCEPT_20261028_V1",
+  "source_issue": "EX01 / EXEC_CAUSAL_CASH",
+  "dependency_scope": "Exact AST extraction of cents/price/quantity/geometry from pinned original engine.py; no NumPy/replay import, no trading data.",
+  "checks_frozen_before_model_implementation": {
+    "original_tests": 9,
+    "oracle_checks": 6,
+    "total": 15,
+    "added_oracle": "phase_order_matches_causality",
+    "reason": "Open BUY phase must strictly precede intraday TP phases; actual values are not hard-coded."
+  }
+}

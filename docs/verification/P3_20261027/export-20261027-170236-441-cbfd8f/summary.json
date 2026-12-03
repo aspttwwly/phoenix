@@ -1,0 +1,1842 @@
+{
+  "acceptances": [
+    {
+      "acceptance_id": "acceptance_9e3a1996d44c432ead688605abb48538",
+      "approval_binding": {
+        "goal_hash": "f1b87270f2673dbb78f942a8a533d4913ea9fa9ff30ee59570028c9c370d2250",
+        "goal_revision_id": "goal_d9f9a55a9b144d74985ceab3b85e81a9",
+        "plan_hash": "ae897e27893859bf48f851aa7706dfe44827d8125770736b3cf9b3dcdd9addb9",
+        "plan_revision_id": "plan_09b5419815354deda4c9a56d41069c45"
+      },
+      "artifacts": [
+        {
+          "artifact_id": "artifact_1a99c123fdda4eedb6d891b9e95ee326",
+          "kind": "model_report",
+          "path": "collaboration_data/engineering_evidence/task_144fcfe85f5146ceb04bdd1a0af0d0fd/model_jobs/ejob_d218563b85954167bc7e49f09e37184f.json",
+          "sha256": "ae63b62112b31ae2015e85b9a7469af4e26369e4076f9792e743a58f5464c88f",
+          "size_bytes": 1823
+        }
+      ],
+      "conversation_job_id": "cjob_f2348ef0807e4642a0d245addef0c75c",
+      "conversation_session_id": "agent_2b6ddc3867e34f6db17dbed8a144c4d0",
+      "created_at": "2026-10-27T09:01:48.257550+00:00",
+      "criteria": [
+        {
+          "criterion_index": 0,
+          "evidence_refs": [
+            "eval_dfa5943151c647fcb69f566f1b717762",
+            "review_665d98b122274132a08f71377939cbe2"
+          ],
+          "reason": "当前交付绑定的记录报告固定单元测试4/4通过、退出码0。所附实现前两期为空仓，随后仅比较前一期与前两期价格；当前复核确认无当期信息泄漏。",
+          "status": "met"
+        },
+        {
+          "criterion_index": 1,
+          "evidence_refs": [
+            "eval_36aaabde89c04b64ba6b8c22cf22585c"
+          ],
+          "reason": "当前固定合成回测记录报告通过，oracle matched=true且mismatches为空；数据与配置哈希一致，费用0.001、随机种子0及既定数据切分保持锁定。研究假设不获支持不等于工程回测失败。",
+          "status": "met"
+        },
+        {
+          "criterion_index": 2,
+          "evidence_refs": [
+            "review_665d98b122274132a08f71377939cbe2",
+            "eval_dfa5943151c647fcb69f566f1b717762",
+            "eval_36aaabde89c04b64ba6b8c22cf22585c"
+          ],
+          "reason": "所提供的独立复核记录绑定当前交付，verdict为pass且未过期，无开放问题；既有阻断问题已由该复核结合当前交付及通过的重测记录核销。",
+          "status": "met"
+        }
+      ],
+      "delivery_bundle_hash": "bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2",
+      "delivery_id": "edel_caf71590e5e04c2f9b0abf4ed0145613",
+      "job_id": "ejob_d218563b85954167bc7e49f09e37184f",
+      "profile_fingerprint": "4eb462c811733911b28e2310c9f0276c70ddf04fa51d05c9637cb5bc3b2fe5da",
+      "profile_id": "codex-discussion",
+      "raw_report": "{\n  \"schema\": \"phoenix_engineering_acceptance_v1\",\n  \"delivery_bundle_hash\": \"bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2\",\n  \"verdict\": \"pass\",\n  \"summary\": \"根据所提供的当前交付证据，三项工程验收条件均满足。此结论仅为材料层面的技术咨询，未独立执行或认证证据，不构成人工验收、交易或部署授权。合成样本不支持研究假设，不影响工程正确性结论。\",\n  \"review_id\": \"review_665d98b122274132a08f71377939cbe2\",\n  \"criteria\": [\n    {\n      \"criterion_index\": 0,\n      \"status\": \"met\",\n      \"evidence_refs\": [\n        \"eval_dfa5943151c647fcb69f566f1b717762\",\n        \"review_665d98b122274132a08f71377939cbe2\"\n      ],\n      \"reason\": \"当前交付绑定的记录报告固定单元测试4/4通过、退出码0。所附实现前两期为空仓，随后仅比较前一期与前两期价格；当前复核确认无当期信息泄漏。\"\n    },\n    {\n      \"criterion_index\": 1,\n      \"status\": \"met\",\n      \"evidence_refs\": [\n        \"eval_36aaabde89c04b64ba6b8c22cf22585c\"\n      ],\n      \"reason\": \"当前固定合成回测记录报告通过，oracle matched=true且mismatches为空；数据与配置哈希一致，费用0.001、随机种子0及既定数据切分保持锁定。研究假设不获支持不等于工程回测失败。\"\n    },\n    {\n      \"criterion_index\": 2,\n      \"status\": \"met\",\n      \"evidence_refs\": [\n        \"review_665d98b122274132a08f71377939cbe2\",\n        \"eval_dfa5943151c647fcb69f566f1b717762\",\n        \"eval_36aaabde89c04b64ba6b8c22cf22585c\"\n      ],\n      \"reason\": \"所提供的独立复核记录绑定当前交付，verdict为pass且未过期，无开放问题；既有阻断问题已由该复核结合当前交付及通过的重测记录核销。\"\n    }\n  ]\n}",
+      "review_id": "review_665d98b122274132a08f71377939cbe2",
+      "role": "acceptor",
+      "run_id": "erun_1f5b413a08e8468fbba2a95f7796acfa",
+      "schema": "phoenix_engineering_acceptance_v1",
+      "stale": false,
+      "stale_reasons": [],
+      "summary": "根据所提供的当前交付证据，三项工程验收条件均满足。此结论仅为材料层面的技术咨询，未独立执行或认证证据，不构成人工验收、交易或部署授权。合成样本不支持研究假设，不影响工程正确性结论。",
+      "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+      "validation_ids": [
+        "eval_dfa5943151c647fcb69f566f1b717762",
+        "eval_36aaabde89c04b64ba6b8c22cf22585c"
+      ],
+      "verdict": "pass"
+    }
+  ],
+  "active_or_unknown_jobs": [],
+  "all_steps_manual": true,
+  "approval_provenance": "开发代理依用户授权模拟本机人工操作；不是用户逐份亲自审批。",
+  "artifacts": [
+    {
+      "artifact_id": "eart_32b66b27631647d2a8200c66add258b4",
+      "export_path": "artifacts/0dd8b199406bef771e76dce77d1d22ad37e3ca2d779cf70d935636a07b715251.json",
+      "kind": "dispatch",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_d351b7f82bbf4d15bb8f601f5b718251/dispatch.json",
+      "sha256": "0dd8b199406bef771e76dce77d1d22ad37e3ca2d779cf70d935636a07b715251",
+      "size_bytes": 469
+    },
+    {
+      "artifact_id": "eart_943fa66742da4f32b2231aea7a45aa11",
+      "export_path": "artifacts/8b84c7ca5999d9ae9ed5143aec488c6eef574fb828dd0dd7bb982e0bc72c5072.json",
+      "kind": "execution_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_d351b7f82bbf4d15bb8f601f5b718251/result-envelope.json",
+      "sha256": "8b84c7ca5999d9ae9ed5143aec488c6eef574fb828dd0dd7bb982e0bc72c5072",
+      "size_bytes": 5177
+    },
+    {
+      "artifact_id": "eart_0cfbb4dfa21744ddb66b92ca2426a25b",
+      "export_path": "artifacts/20506117e4bec3ebb401bf8f984b823a01b9854e27dc7c855b9271e43d9c1c2e.json",
+      "kind": "dispatch",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_394fb991b31147ceb7514fafb2fac8ae/dispatch.json",
+      "sha256": "20506117e4bec3ebb401bf8f984b823a01b9854e27dc7c855b9271e43d9c1c2e",
+      "size_bytes": 466
+    },
+    {
+      "artifact_id": "eart_d498bd21adf84e6a822a626b469c0f4f",
+      "export_path": "artifacts/704feff1a8292b5f92f298c3bd3dbf612f3c960ca7f44122a87949b68fcfd77e.json",
+      "kind": "execution_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_394fb991b31147ceb7514fafb2fac8ae/result-envelope.json",
+      "sha256": "704feff1a8292b5f92f298c3bd3dbf612f3c960ca7f44122a87949b68fcfd77e",
+      "size_bytes": 7175
+    },
+    {
+      "artifact_id": "eart_f2c3e76544f54adaa360cdda7299c0ed",
+      "export_path": "artifacts/316da1d17ed0bd700f2473aeefc08e542a4dc56e25d357f186345a3ee0197359.json",
+      "kind": "dispatch",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_d41f4a6e9beb4ab997db7e5c41bf3cf1/dispatch.json",
+      "sha256": "316da1d17ed0bd700f2473aeefc08e542a4dc56e25d357f186345a3ee0197359",
+      "size_bytes": 461
+    },
+    {
+      "artifact_id": "eart_ec4b2c6d10f84562bbcc3efe83ac6be4",
+      "export_path": "artifacts/4d6b5c8b37cff9ab791c8b522d40066b950b3f47b3aee6f8b3cf7a9d5d63ff17.txt",
+      "kind": "stdout",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_d41f4a6e9beb4ab997db7e5c41bf3cf1/stdout.txt",
+      "sha256": "4d6b5c8b37cff9ab791c8b522d40066b950b3f47b3aee6f8b3cf7a9d5d63ff17",
+      "size_bytes": 63
+    },
+    {
+      "artifact_id": "eart_2c325640bea848aaa686793252508fa9",
+      "export_path": "artifacts/80d92de969124ceccecb9091ebb48246b9e897d8d8858efe1ba3356c4362f445.txt",
+      "kind": "stderr",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_d41f4a6e9beb4ab997db7e5c41bf3cf1/stderr.txt",
+      "sha256": "80d92de969124ceccecb9091ebb48246b9e897d8d8858efe1ba3356c4362f445",
+      "size_bytes": 2995
+    },
+    {
+      "artifact_id": "eart_68a46932a0e34280a1c5e6a35c7b82b2",
+      "export_path": "artifacts/70ead10b24de101eb42489182436265ba921fe41f0699b90f3c28ba5c262ec07.json",
+      "kind": "command_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_d41f4a6e9beb4ab997db7e5c41bf3cf1/result.json",
+      "sha256": "70ead10b24de101eb42489182436265ba921fe41f0699b90f3c28ba5c262ec07",
+      "size_bytes": 70
+    },
+    {
+      "artifact_id": "eart_960d55cce9974278a72724f1e251d587",
+      "export_path": "artifacts/36e1604e902f9197f477542a9b265d75a812a92738bee1dc611b3cb60ae86ade.json",
+      "kind": "validation",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_d41f4a6e9beb4ab997db7e5c41bf3cf1/validation.json",
+      "sha256": "36e1604e902f9197f477542a9b265d75a812a92738bee1dc611b3cb60ae86ade",
+      "size_bytes": 2611
+    },
+    {
+      "artifact_id": "eart_9419e9aafae144dc86322a70d8eb4624",
+      "export_path": "artifacts/5489757e27e378b81ca27ce8942f9dfd95acb271dea5dbe195ed36853878e87d.json",
+      "kind": "execution_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_d41f4a6e9beb4ab997db7e5c41bf3cf1/result-envelope.json",
+      "sha256": "5489757e27e378b81ca27ce8942f9dfd95acb271dea5dbe195ed36853878e87d",
+      "size_bytes": 3198
+    },
+    {
+      "artifact_id": "eart_64ccb571294f474a9e1be04bb6467742",
+      "export_path": "artifacts/b583063272f413d0fe06bc8c6b5dcd3b3079cf9cefdb6233dd56f1453c6f7240.json",
+      "kind": "dispatch",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/dispatch.json",
+      "sha256": "b583063272f413d0fe06bc8c6b5dcd3b3079cf9cefdb6233dd56f1453c6f7240",
+      "size_bytes": 464
+    },
+    {
+      "artifact_id": "eart_272fe0207cca45b3942b6e4f6d5ed9b4",
+      "export_path": "artifacts/e2dc1ca76d7ced410b4541e1a7bc75339bef06a844cc6e7a8e52db807ecd09b7.txt",
+      "kind": "stdout",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/stdout.txt",
+      "sha256": "e2dc1ca76d7ced410b4541e1a7bc75339bef06a844cc6e7a8e52db807ecd09b7",
+      "size_bytes": 609
+    },
+    {
+      "artifact_id": "eart_88559ba0e8454316827a2c376a90dd7c",
+      "export_path": "artifacts/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.txt",
+      "kind": "stderr",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size_bytes": 0
+    },
+    {
+      "artifact_id": "eart_cd17aec26ee54b8e820e05c923daa974",
+      "export_path": "artifacts/55b363a7ae3ab3a4d85666ef8b99ca3e9b3b7670bb5ebb56264d45b7f0695171.json",
+      "kind": "command_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/result.json",
+      "sha256": "55b363a7ae3ab3a4d85666ef8b99ca3e9b3b7670bb5ebb56264d45b7f0695171",
+      "size_bytes": 722
+    },
+    {
+      "artifact_id": "eart_b4f1dc20db6b4f11a4498f73151fba0e",
+      "export_path": "artifacts/8e152e1353139507306f9f4b417f78e9e70e4f9df1a0d1f3290d7533e9a65d43.json",
+      "kind": "backtest_oracle",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/oracle.json",
+      "sha256": "8e152e1353139507306f9f4b417f78e9e70e4f9df1a0d1f3290d7533e9a65d43",
+      "size_bytes": 2482
+    },
+    {
+      "artifact_id": "eart_e11ef4fda04a4454a21c4d552c91137f",
+      "export_path": "artifacts/239a96861ee5fafe824f3457dbaccdb60839094d2d3adffb0fc03f16ee487add.json",
+      "kind": "validation",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/validation.json",
+      "sha256": "239a96861ee5fafe824f3457dbaccdb60839094d2d3adffb0fc03f16ee487add",
+      "size_bytes": 3838
+    },
+    {
+      "artifact_id": "eart_c07538cf63a5445a9a41e3e97cf3fd96",
+      "export_path": "artifacts/3148646df677d6e247d6b3212681d9c2a2c376982de4b37b7d0eee9087398720.json",
+      "kind": "execution_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/result-envelope.json",
+      "sha256": "3148646df677d6e247d6b3212681d9c2a2c376982de4b37b7d0eee9087398720",
+      "size_bytes": 4618
+    },
+    {
+      "artifact_id": "artifact_6bfbbd0a3915472eb463a617d25742c3",
+      "export_path": "artifacts/056c50a8521e614b30ca009745025c6e0fd2fd3e7ac8ce95352b31e0826eaf70.json",
+      "kind": "model_report",
+      "path": "collaboration_data/engineering_evidence/task_144fcfe85f5146ceb04bdd1a0af0d0fd/model_jobs/ejob_faf18d080b444e8cb15924beb8b749fb.json",
+      "sha256": "056c50a8521e614b30ca009745025c6e0fd2fd3e7ac8ce95352b31e0826eaf70",
+      "size_bytes": 1612
+    },
+    {
+      "artifact_id": "eart_65dd6ba16b8f42d7beb5fd3644ed6146",
+      "export_path": "artifacts/b0d57a4ae669b075a1ade5da97d208066d398cdd273d331fa3cb61c96fc4521a.json",
+      "kind": "dispatch",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_5f56563434974af2bbe10b1c6297f454/dispatch.json",
+      "sha256": "b0d57a4ae669b075a1ade5da97d208066d398cdd273d331fa3cb61c96fc4521a",
+      "size_bytes": 460
+    },
+    {
+      "artifact_id": "eart_5706566dd35247e1867fe8882d13fdd1",
+      "export_path": "artifacts/aaee03c5c80b025354cf299b04248542bcdbaf8cbf74f5d3d14ab0dbbe583802.json",
+      "kind": "execution_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_5f56563434974af2bbe10b1c6297f454/result-envelope.json",
+      "sha256": "aaee03c5c80b025354cf299b04248542bcdbaf8cbf74f5d3d14ab0dbbe583802",
+      "size_bytes": 3162
+    },
+    {
+      "artifact_id": "artifact_3794c71de96c406d9af391d36d1f562a",
+      "export_path": "artifacts/7b660807e741761f1314728a5062cc18175d9fad589647a93db4c1e4cd73f745.json",
+      "kind": "model_report",
+      "path": "collaboration_data/engineering_evidence/task_144fcfe85f5146ceb04bdd1a0af0d0fd/model_jobs/ejob_eeb4a66c7de7481ca67741b2110e78b3.json",
+      "sha256": "7b660807e741761f1314728a5062cc18175d9fad589647a93db4c1e4cd73f745",
+      "size_bytes": 868
+    },
+    {
+      "artifact_id": "eart_5fe2132e8d8a4526b2bbaef328f7ef15",
+      "export_path": "artifacts/1abb97f5f11288c706ba78bbb4194e3410470bb47dec6ad452463474b5e1256b.json",
+      "kind": "dispatch",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_ff36c626965f488daae9a0eed64bd7ea/dispatch.json",
+      "sha256": "1abb97f5f11288c706ba78bbb4194e3410470bb47dec6ad452463474b5e1256b",
+      "size_bytes": 466
+    },
+    {
+      "artifact_id": "eart_f788426ad74f44abac411e734b7adbb3",
+      "export_path": "artifacts/8cf2303cfa18cf3c8deb694a2aaf6a09437261eee4ce7bed7708e59e24288175.json",
+      "kind": "execution_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_ff36c626965f488daae9a0eed64bd7ea/result-envelope.json",
+      "sha256": "8cf2303cfa18cf3c8deb694a2aaf6a09437261eee4ce7bed7708e59e24288175",
+      "size_bytes": 7268
+    },
+    {
+      "artifact_id": "eart_ccadc92883e64789a926885b387e23d8",
+      "export_path": "artifacts/ed183dd56800ee70779770b20527200df8d34c5d67e26c7c404222fdec492120.json",
+      "kind": "dispatch",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_1e7aec73cf0e4cae81d54b78f783e564/dispatch.json",
+      "sha256": "ed183dd56800ee70779770b20527200df8d34c5d67e26c7c404222fdec492120",
+      "size_bytes": 461
+    },
+    {
+      "artifact_id": "eart_106afc33a1684c90bee0b7ca6df7e156",
+      "export_path": "artifacts/c7124c3fd88c030c841fcd99544d6b1b2a675a43b26907c05e2e03f7ce23722c.txt",
+      "kind": "stdout",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_1e7aec73cf0e4cae81d54b78f783e564/stdout.txt",
+      "sha256": "c7124c3fd88c030c841fcd99544d6b1b2a675a43b26907c05e2e03f7ce23722c",
+      "size_bytes": 62
+    },
+    {
+      "artifact_id": "eart_2525eff8b34f45fb93688507da011460",
+      "export_path": "artifacts/77f6f0eb5c4d0296e16e32a625b25c32a03e1871fc8679eecf4af31839ec39bf.txt",
+      "kind": "stderr",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_1e7aec73cf0e4cae81d54b78f783e564/stderr.txt",
+      "sha256": "77f6f0eb5c4d0296e16e32a625b25c32a03e1871fc8679eecf4af31839ec39bf",
+      "size_bytes": 687
+    },
+    {
+      "artifact_id": "eart_209b7bf389374f04ab93f095066ae686",
+      "export_path": "artifacts/3f237295b6fd4d78864be4e3ed47f02e6b9b1f218e9e8d9b356d4692c74f5313.json",
+      "kind": "command_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_1e7aec73cf0e4cae81d54b78f783e564/result.json",
+      "sha256": "3f237295b6fd4d78864be4e3ed47f02e6b9b1f218e9e8d9b356d4692c74f5313",
+      "size_bytes": 69
+    },
+    {
+      "artifact_id": "eart_a2425fd41dc84cd49b9448bce7752d60",
+      "export_path": "artifacts/8d1263cae997d0dbef3528fce6f9aaad895d9ad72b8287e3a1044ddb28db2075.json",
+      "kind": "validation",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_1e7aec73cf0e4cae81d54b78f783e564/validation.json",
+      "sha256": "8d1263cae997d0dbef3528fce6f9aaad895d9ad72b8287e3a1044ddb28db2075",
+      "size_bytes": 2609
+    },
+    {
+      "artifact_id": "eart_560a5c06d5424c1abb6a015f0d1d96e6",
+      "export_path": "artifacts/1b741f5ec26c25a1d1617d9016ee7788b59bed9c760195246a291694e5a92012.json",
+      "kind": "execution_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_1e7aec73cf0e4cae81d54b78f783e564/result-envelope.json",
+      "sha256": "1b741f5ec26c25a1d1617d9016ee7788b59bed9c760195246a291694e5a92012",
+      "size_bytes": 3199
+    },
+    {
+      "artifact_id": "eart_b575364b378e461f9b28cfd91c26f19e",
+      "export_path": "artifacts/f3ce231e2e2a9235014f618c99a7abc10a4620388a2af4decb4da7860dd3379e.json",
+      "kind": "dispatch",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_9d7ea1c3254b432dab04bc3822bcebe9/dispatch.json",
+      "sha256": "f3ce231e2e2a9235014f618c99a7abc10a4620388a2af4decb4da7860dd3379e",
+      "size_bytes": 464
+    },
+    {
+      "artifact_id": "eart_69d9348b5e744f27a026d7b8aef456e4",
+      "export_path": "artifacts/5846c876fc8f77fd71942f5cfa5284edfe674a379334dd13031c500592e685b6.txt",
+      "kind": "stdout",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_9d7ea1c3254b432dab04bc3822bcebe9/stdout.txt",
+      "sha256": "5846c876fc8f77fd71942f5cfa5284edfe674a379334dd13031c500592e685b6",
+      "size_bytes": 614
+    },
+    {
+      "artifact_id": "eart_288ed6621fd64134beac21b32e671a31",
+      "export_path": "artifacts/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.txt",
+      "kind": "stderr",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_9d7ea1c3254b432dab04bc3822bcebe9/stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size_bytes": 0
+    },
+    {
+      "artifact_id": "eart_66e8e608a1bd47968e79afc2a34989dc",
+      "export_path": "artifacts/838e03ef1cdb6b0ce693c56181bb6606f9faf4ebe4c1d6954f37ed96d1700639.json",
+      "kind": "command_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_9d7ea1c3254b432dab04bc3822bcebe9/result.json",
+      "sha256": "838e03ef1cdb6b0ce693c56181bb6606f9faf4ebe4c1d6954f37ed96d1700639",
+      "size_bytes": 727
+    },
+    {
+      "artifact_id": "eart_571ea86eb4e04e608097b0cab7073e62",
+      "export_path": "artifacts/2a3357673f24e399fd5329e8e7ed47dbfd1f445020d036ef9a4d60ea6ab1c4d9.json",
+      "kind": "backtest_oracle",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_9d7ea1c3254b432dab04bc3822bcebe9/oracle.json",
+      "sha256": "2a3357673f24e399fd5329e8e7ed47dbfd1f445020d036ef9a4d60ea6ab1c4d9",
+      "size_bytes": 1745
+    },
+    {
+      "artifact_id": "eart_02843b69500e4c4582c953fa196f0a00",
+      "export_path": "artifacts/4097187ecab35e11e0b503d55d093db1244cdaca4ac6a221f64e8aeb97fb90ec.json",
+      "kind": "validation",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_9d7ea1c3254b432dab04bc3822bcebe9/validation.json",
+      "sha256": "4097187ecab35e11e0b503d55d093db1244cdaca4ac6a221f64e8aeb97fb90ec",
+      "size_bytes": 3843
+    },
+    {
+      "artifact_id": "eart_a1b1d876d5704d51b726353902fad6e3",
+      "export_path": "artifacts/82bdef1b9bf767f76cd133b0979b2d13567f7205918768611efc20d8a44bee77.json",
+      "kind": "execution_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_9d7ea1c3254b432dab04bc3822bcebe9/result-envelope.json",
+      "sha256": "82bdef1b9bf767f76cd133b0979b2d13567f7205918768611efc20d8a44bee77",
+      "size_bytes": 4505
+    },
+    {
+      "artifact_id": "artifact_afdbc2f5b4d14973aaa2567bd487f516",
+      "export_path": "artifacts/a158f51896b932d6dc2bbf89eb917825d8d065605b8767dd4c358230350def63.json",
+      "kind": "model_report",
+      "path": "collaboration_data/engineering_evidence/task_144fcfe85f5146ceb04bdd1a0af0d0fd/model_jobs/ejob_52e864a97df543adaf5b5c4398f47389.json",
+      "sha256": "a158f51896b932d6dc2bbf89eb917825d8d065605b8767dd4c358230350def63",
+      "size_bytes": 1209
+    },
+    {
+      "artifact_id": "artifact_1a99c123fdda4eedb6d891b9e95ee326",
+      "export_path": "artifacts/ae63b62112b31ae2015e85b9a7469af4e26369e4076f9792e743a58f5464c88f.json",
+      "kind": "model_report",
+      "path": "collaboration_data/engineering_evidence/task_144fcfe85f5146ceb04bdd1a0af0d0fd/model_jobs/ejob_d218563b85954167bc7e49f09e37184f.json",
+      "sha256": "ae63b62112b31ae2015e85b9a7469af4e26369e4076f9792e743a58f5464c88f",
+      "size_bytes": 1823
+    }
+  ],
+  "assertions": {
+    "all_steps_manual": {
+      "details": {
+        "links": [
+          {
+            "claim_event_seq": 153,
+            "command_event_seq": 152,
+            "job_id": "ejob_d351b7f82bbf4d15bb8f601f5b718251",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 168,
+            "command_event_seq": 167,
+            "job_id": "ejob_394fb991b31147ceb7514fafb2fac8ae",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 211,
+            "command_event_seq": 210,
+            "job_id": "ejob_d41f4a6e9beb4ab997db7e5c41bf3cf1",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 224,
+            "command_event_seq": 223,
+            "job_id": "ejob_52544c2794e341d381849835ab4acb04",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 241,
+            "command_event_seq": 240,
+            "job_id": "ejob_faf18d080b444e8cb15924beb8b749fb",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 265,
+            "command_event_seq": 264,
+            "job_id": "ejob_5f56563434974af2bbe10b1c6297f454",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 281,
+            "command_event_seq": 280,
+            "job_id": "ejob_77aa0327a0e9406cb8c110c1ad10d15a",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 304,
+            "command_event_seq": 303,
+            "job_id": "ejob_eeb4a66c7de7481ca67741b2110e78b3",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 326,
+            "command_event_seq": 325,
+            "job_id": "ejob_ff36c626965f488daae9a0eed64bd7ea",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 368,
+            "command_event_seq": 367,
+            "job_id": "ejob_1e7aec73cf0e4cae81d54b78f783e564",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 381,
+            "command_event_seq": 380,
+            "job_id": "ejob_9d7ea1c3254b432dab04bc3822bcebe9",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 398,
+            "command_event_seq": 397,
+            "job_id": "ejob_52e864a97df543adaf5b5c4398f47389",
+            "verified_explicit_owner_command": true
+          },
+          {
+            "claim_event_seq": 420,
+            "command_event_seq": 419,
+            "job_id": "ejob_d218563b85954167bc7e49f09e37184f",
+            "verified_explicit_owner_command": true
+          }
+        ],
+        "meaning": "Each stage has a distinct owner command before worker claim; not proof of personal human clicks."
+      },
+      "passed": true
+    },
+    "backup:edel_3097ead03ff242c5a2d6b396959443d4": {
+      "details": null,
+      "passed": true
+    },
+    "backup:edel_caf71590e5e04c2f9b0abf4ed0145613": {
+      "details": null,
+      "passed": true
+    },
+    "delivery:edel_083756d320054679bd2d6f3ae711755d": {
+      "details": null,
+      "passed": true
+    },
+    "delivery:edel_2247473f62a04f13a4a5274f673cca0e": {
+      "details": null,
+      "passed": true
+    },
+    "delivery:edel_3097ead03ff242c5a2d6b396959443d4": {
+      "details": null,
+      "passed": true
+    },
+    "delivery:edel_caf71590e5e04c2f9b0abf4ed0145613": {
+      "details": null,
+      "passed": true
+    },
+    "fixed_manifests_equal": {
+      "details": {
+        "deliveries": 4,
+        "fixed_paths": [
+          ".gitignore",
+          "README.md",
+          "config.json",
+          "data.json",
+          "run_checks.py",
+          "test_strategy.py"
+        ]
+      },
+      "passed": true
+    },
+    "oracle_receipt:eval_36aaabde89c04b64ba6b8c22cf22585c": {
+      "details": null,
+      "passed": true
+    },
+    "oracle_receipt:eval_b7ccc56f9c994819971d132cbbde02c0": {
+      "details": null,
+      "passed": true
+    },
+    "parent:edel_083756d320054679bd2d6f3ae711755d": {
+      "details": null,
+      "passed": true
+    },
+    "parent:edel_2247473f62a04f13a4a5274f673cca0e": {
+      "details": null,
+      "passed": true
+    },
+    "parent:edel_3097ead03ff242c5a2d6b396959443d4": {
+      "details": null,
+      "passed": true
+    },
+    "parent:edel_caf71590e5e04c2f9b0abf4ed0145613": {
+      "details": null,
+      "passed": true
+    },
+    "release_not_authorized": {
+      "details": null,
+      "passed": true
+    },
+    "restored_parent_child_fingerprints": {
+      "details": null,
+      "passed": true
+    },
+    "rollback_tree:edel_2247473f62a04f13a4a5274f673cca0e": {
+      "details": null,
+      "passed": true
+    },
+    "sqlite_integrity": {
+      "details": {
+        "foreign_key_errors": [],
+        "integrity": [
+          "ok"
+        ]
+      },
+      "passed": true
+    },
+    "sqlite_restore_rows_equal": {
+      "details": null,
+      "passed": true
+    }
+  },
+  "backup_reconstructions": [
+    {
+      "applicable": false,
+      "delivery_id": "edel_083756d320054679bd2d6f3ae711755d"
+    },
+    {
+      "applicable": true,
+      "backup_files": {
+        "files/strategy.py": "53a3d34561104d935456cea5a8623ae045b18e77c600482fba009a706ea66295",
+        "manifest.json": "d27897cbc265736242a42291af643b10b8b0f36caae2ab0b12a9bd80e10f23c7"
+      },
+      "delivery_id": "edel_3097ead03ff242c5a2d6b396959443d4",
+      "expected_parent_tree_hash": "87bd0f122c0c519a4f0dd95dd1cf536a086fbebdb9d93b070bdaf5c4d36e7d6e",
+      "export_path": "patch_backups/edel_3097ead03ff242c5a2d6b396959443d4",
+      "parent_delivery_id": "edel_083756d320054679bd2d6f3ae711755d",
+      "reconstructed_tree_hash": "87bd0f122c0c519a4f0dd95dd1cf536a086fbebdb9d93b070bdaf5c4d36e7d6e",
+      "verified": true
+    },
+    {
+      "applicable": false,
+      "delivery_id": "edel_2247473f62a04f13a4a5274f673cca0e"
+    },
+    {
+      "applicable": true,
+      "backup_files": {
+        "files/strategy.py": "53a3d34561104d935456cea5a8623ae045b18e77c600482fba009a706ea66295",
+        "manifest.json": "742c27467f78b9a79916dc33823b5cb5163b9c0be2471187ebec852fb4c63092"
+      },
+      "delivery_id": "edel_caf71590e5e04c2f9b0abf4ed0145613",
+      "expected_parent_tree_hash": "87bd0f122c0c519a4f0dd95dd1cf536a086fbebdb9d93b070bdaf5c4d36e7d6e",
+      "export_path": "patch_backups/edel_caf71590e5e04c2f9b0abf4ed0145613",
+      "parent_delivery_id": "edel_2247473f62a04f13a4a5274f673cca0e",
+      "reconstructed_tree_hash": "87bd0f122c0c519a4f0dd95dd1cf536a086fbebdb9d93b070bdaf5c4d36e7d6e",
+      "verified": true
+    }
+  ],
+  "conversation_budget": {
+    "max_runs": 20,
+    "max_total_seconds": 1200,
+    "per_run_seconds": 240,
+    "policy": "claimed_attempts_and_conservative_unknown_reservations",
+    "remaining_runs": 15,
+    "remaining_seconds": 937.422,
+    "reserved_seconds": 0.0,
+    "runs_used": 5,
+    "seconds_used": 262.578,
+    "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+    "version": 12
+  },
+  "current_delivery_id": "edel_caf71590e5e04c2f9b0abf4ed0145613",
+  "deliveries": [
+    {
+      "code_hash": "53a3d34561104d935456cea5a8623ae045b18e77c600482fba009a706ea66295",
+      "command_registry_hash": "a9cab8eee5b1ef34bcb670c5163ec70261e38e9fe48f921f6b0e42fab616fc6b",
+      "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+      "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+      "delivery_bundle_hash": "850076ba2947e0804d605787608aff023e6d6c71d1c665b6108a48c446ece0ec",
+      "delivery_id": "edel_083756d320054679bd2d6f3ae711755d",
+      "environment_hash": "815cfa4d8328a29a640c0fb0e0d4c249ee16d37605b9988809be45fbe27fe224",
+      "parent_delivery_id": null,
+      "rolled_back_delivery_id": null,
+      "stale": true,
+      "stale_reasons": [
+        "superseded_delivery"
+      ],
+      "tree_hash": "87bd0f122c0c519a4f0dd95dd1cf536a086fbebdb9d93b070bdaf5c4d36e7d6e"
+    },
+    {
+      "code_hash": "7c9236a063e6a676c7086ded557a72fe9228a914fcf7df391ba28b763cb54de1",
+      "command_registry_hash": "a9cab8eee5b1ef34bcb670c5163ec70261e38e9fe48f921f6b0e42fab616fc6b",
+      "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+      "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+      "delivery_bundle_hash": "e8206ea52fe795370dccb5e18d02418abb3fe9f9bdf23d2630e657389b1ae4cd",
+      "delivery_id": "edel_3097ead03ff242c5a2d6b396959443d4",
+      "environment_hash": "815cfa4d8328a29a640c0fb0e0d4c249ee16d37605b9988809be45fbe27fe224",
+      "parent_delivery_id": "edel_083756d320054679bd2d6f3ae711755d",
+      "rolled_back_delivery_id": null,
+      "stale": true,
+      "stale_reasons": [
+        "superseded_delivery"
+      ],
+      "tree_hash": "c5e77bfd6d8e174ddcb3ad205b7bc7660b62906d46f93aae34080c396fb08a30"
+    },
+    {
+      "code_hash": "53a3d34561104d935456cea5a8623ae045b18e77c600482fba009a706ea66295",
+      "command_registry_hash": "a9cab8eee5b1ef34bcb670c5163ec70261e38e9fe48f921f6b0e42fab616fc6b",
+      "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+      "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+      "delivery_bundle_hash": "09b2773e81d78ce9f75afd3bdbd406c732c89769bfb84249cb74bb18149f4c4a",
+      "delivery_id": "edel_2247473f62a04f13a4a5274f673cca0e",
+      "environment_hash": "815cfa4d8328a29a640c0fb0e0d4c249ee16d37605b9988809be45fbe27fe224",
+      "parent_delivery_id": "edel_3097ead03ff242c5a2d6b396959443d4",
+      "rolled_back_delivery_id": "edel_3097ead03ff242c5a2d6b396959443d4",
+      "stale": true,
+      "stale_reasons": [
+        "superseded_delivery"
+      ],
+      "tree_hash": "87bd0f122c0c519a4f0dd95dd1cf536a086fbebdb9d93b070bdaf5c4d36e7d6e"
+    },
+    {
+      "code_hash": "3a1d636f4643fb3cb9cae2b5be8749907616caf230362b6b5702545c91dece37",
+      "command_registry_hash": "a9cab8eee5b1ef34bcb670c5163ec70261e38e9fe48f921f6b0e42fab616fc6b",
+      "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+      "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+      "delivery_bundle_hash": "bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2",
+      "delivery_id": "edel_caf71590e5e04c2f9b0abf4ed0145613",
+      "environment_hash": "815cfa4d8328a29a640c0fb0e0d4c249ee16d37605b9988809be45fbe27fe224",
+      "parent_delivery_id": "edel_2247473f62a04f13a4a5274f673cca0e",
+      "rolled_back_delivery_id": null,
+      "stale": false,
+      "stale_reasons": [],
+      "tree_hash": "cf653771fc227fba0c19a8d5f551ec5e56c30dddfe2990195d7fce649f4e151c"
+    }
+  ],
+  "engineering_result": "passed",
+  "engineering_version": 231,
+  "errors": [],
+  "event_seq": 441,
+  "findings": [
+    {
+      "created_at": "2026-10-27T08:52:12.348922+00:00",
+      "delivery_id": "edel_3097ead03ff242c5a2d6b396959443d4",
+      "description": "The condition `prices[index] > prices[index - 1]` at index>=2 still reads the current bar's price to decide the current position. The specification requires positions to reflect only information available before the current period: the comparison must be `prices[index-1] > prices[index-2]` so that the position at time t depends solely on the price change from t-2 to t-1.",
+      "evidence_refs": [
+        "eval_76b0bcd245fb4d87a51152f6e5ef6b55",
+        "eval_b7ccc56f9c994819971d132cbbde02c0"
+      ],
+      "expected_change": "Replace `if index >= 2 and prices[index] > prices[index - 1]:` with `if index >= 2 and prices[index - 1] > prices[index - 2]:` inside positions().",
+      "explanation": "问题已确认，尚未修复；须新交付与重测后由独立复核核销",
+      "finding_id": "same_period_signal_leak_v1",
+      "path": "strategy.py",
+      "resolved_at": "2026-10-27T09:00:32.364103+00:00",
+      "resolved_delivery_id": "edel_caf71590e5e04c2f9b0abf4ed0145613",
+      "resolved_review_id": "review_665d98b122274132a08f71377939cbe2",
+      "response_actor": "local_owner",
+      "response_at": "2026-10-27T08:52:39.494183+00:00",
+      "review_id": "review_19657bfb653649ab8f720e00fc68ae54",
+      "severity": "blocker",
+      "stale": false,
+      "stale_reasons": [],
+      "status": "resolved",
+      "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+      "title": "Same-period information leakage persists in positions()"
+    }
+  ],
+  "handoff": {
+    "json": "handoff.json",
+    "markdown": "handoff.md",
+    "snapshot_sha256": "6b97b1848230b4c14ba97dec2e23f9b35a3061b75c93ccff0131638d365163ee"
+  },
+  "model_or_engineering_commands_dispatched": false,
+  "operator_identity_authenticated_beyond_local_owner": false,
+  "oracles": [
+    {
+      "receipt": {
+        "actual_fingerprint": "9130b22c3ae3548b4c588b81305308d02b9b5de4a5fcedcbb91ccfff736bda4c",
+        "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+        "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+        "expected": {
+          "baseline_return": 0.10000000000000009,
+          "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+          "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+          "hypothesis_supported": false,
+          "metrics": {
+            "holdout_return": -0.04873891154945864,
+            "max_drawdown": -0.0900731825962322,
+            "total_return": -0.0900731825962322,
+            "turnover": 10
+          },
+          "observations": 12,
+          "research_result": "not_supported_on_synthetic_sample",
+          "schema": "phoenix_synthetic_backtest_result_v1",
+          "seed": 0,
+          "split": {
+            "holdout": [
+              8,
+              12
+            ],
+            "training": [
+              0,
+              5
+            ],
+            "validation": [
+              5,
+              8
+            ]
+          },
+          "synthetic_only": true
+        },
+        "matched": false,
+        "method": {
+          "adapter_id": "recoverable_sample_v1",
+          "fee_rate": 0.001,
+          "parameters_locked": true,
+          "random_seed": 0,
+          "signal_lag_periods": 1,
+          "train_validation_split": {
+            "holdout": [
+              8,
+              12
+            ],
+            "training": [
+              0,
+              5
+            ],
+            "validation": [
+              5,
+              8
+            ]
+          },
+          "warmup_periods": 2
+        },
+        "method_id": "recoverable_sample_lag_oracle_v1",
+        "mismatches": [
+          {
+            "expected": -0.0900731825962322,
+            "field": "metrics.total_return",
+            "observed": 0.16295146991890408
+          },
+          {
+            "expected": -0.0900731825962322,
+            "field": "metrics.max_drawdown",
+            "observed": -0.001000000000000112
+          },
+          {
+            "expected": 10,
+            "field": "metrics.turnover",
+            "observed": 9
+          },
+          {
+            "expected": -0.04873891154945864,
+            "field": "metrics.holdout_return",
+            "observed": 0.05243113820894396
+          },
+          {
+            "expected": false,
+            "field": "hypothesis_supported",
+            "observed": true
+          },
+          {
+            "expected": "not_supported_on_synthetic_sample",
+            "field": "research_result",
+            "observed": "supported_on_synthetic_sample"
+          }
+        ],
+        "objective_sha256": "55b363a7ae3ab3a4d85666ef8b99ca3e9b3b7670bb5ebb56264d45b7f0695171",
+        "schema": "phoenix_synthetic_backtest_oracle_v1",
+        "tolerance": {
+          "absolute": 1e-12,
+          "relative": 1e-10
+        }
+      },
+      "validation_id": "eval_b7ccc56f9c994819971d132cbbde02c0",
+      "verified": true
+    },
+    {
+      "receipt": {
+        "actual_fingerprint": "491d1155f0b5ab4799da70c47756ed4ad7a50074bbbfad47e7a7562a4834581b",
+        "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+        "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+        "expected": {
+          "baseline_return": 0.10000000000000009,
+          "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+          "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+          "hypothesis_supported": false,
+          "metrics": {
+            "holdout_return": -0.04873891154945864,
+            "max_drawdown": -0.0900731825962322,
+            "total_return": -0.0900731825962322,
+            "turnover": 10
+          },
+          "observations": 12,
+          "research_result": "not_supported_on_synthetic_sample",
+          "schema": "phoenix_synthetic_backtest_result_v1",
+          "seed": 0,
+          "split": {
+            "holdout": [
+              8,
+              12
+            ],
+            "training": [
+              0,
+              5
+            ],
+            "validation": [
+              5,
+              8
+            ]
+          },
+          "synthetic_only": true
+        },
+        "matched": true,
+        "method": {
+          "adapter_id": "recoverable_sample_v1",
+          "fee_rate": 0.001,
+          "parameters_locked": true,
+          "random_seed": 0,
+          "signal_lag_periods": 1,
+          "train_validation_split": {
+            "holdout": [
+              8,
+              12
+            ],
+            "training": [
+              0,
+              5
+            ],
+            "validation": [
+              5,
+              8
+            ]
+          },
+          "warmup_periods": 2
+        },
+        "method_id": "recoverable_sample_lag_oracle_v1",
+        "mismatches": [],
+        "objective_sha256": "838e03ef1cdb6b0ce693c56181bb6606f9faf4ebe4c1d6954f37ed96d1700639",
+        "schema": "phoenix_synthetic_backtest_oracle_v1",
+        "tolerance": {
+          "absolute": 1e-12,
+          "relative": 1e-10
+        }
+      },
+      "validation_id": "eval_36aaabde89c04b64ba6b8c22cf22585c",
+      "verified": true
+    }
+  ],
+  "output_directory": "docs/verification/P3_20261027/export-20261027-170236-441-cbfd8f",
+  "pending_required_steps": [],
+  "raw_reports": [
+    {
+      "id": "review_19657bfb653649ab8f720e00fc68ae54",
+      "kind": "reviews",
+      "path": "reviews/a5008ef9df0f7499175b.json"
+    },
+    {
+      "id": "review_665d98b122274132a08f71377939cbe2",
+      "kind": "reviews",
+      "path": "reviews/4d6cacbf4c6babdc740f.json"
+    },
+    {
+      "id": "acceptance_9e3a1996d44c432ead688605abb48538",
+      "kind": "acceptances",
+      "path": "acceptances/c9e47a481c3c9ad0fa44.json"
+    }
+  ],
+  "read_only_source": true,
+  "release_authorized": false,
+  "research_result": "negative",
+  "reviews": [
+    {
+      "approval_binding": {
+        "goal_hash": "f1b87270f2673dbb78f942a8a533d4913ea9fa9ff30ee59570028c9c370d2250",
+        "goal_revision_id": "goal_d9f9a55a9b144d74985ceab3b85e81a9",
+        "plan_hash": "ae897e27893859bf48f851aa7706dfe44827d8125770736b3cf9b3dcdd9addb9",
+        "plan_revision_id": "plan_09b5419815354deda4c9a56d41069c45"
+      },
+      "artifacts": [
+        {
+          "artifact_id": "artifact_6bfbbd0a3915472eb463a617d25742c3",
+          "kind": "model_report",
+          "path": "collaboration_data/engineering_evidence/task_144fcfe85f5146ceb04bdd1a0af0d0fd/model_jobs/ejob_faf18d080b444e8cb15924beb8b749fb.json",
+          "sha256": "056c50a8521e614b30ca009745025c6e0fd2fd3e7ac8ce95352b31e0826eaf70",
+          "size_bytes": 1612
+        }
+      ],
+      "conversation_job_id": "cjob_4a77f474637e4d3b92f0a7b461a4d609",
+      "conversation_session_id": "agent_40bf812202c34169a3488554687b8367",
+      "created_at": "2026-10-27T08:52:12.348922+00:00",
+      "delivery_bundle_hash": "e8206ea52fe795370dccb5e18d02418abb3fe9f9bdf23d2630e657389b1ae4cd",
+      "delivery_id": "edel_3097ead03ff242c5a2d6b396959443d4",
+      "evidence_refs": [
+        "eval_76b0bcd245fb4d87a51152f6e5ef6b55",
+        "eval_b7ccc56f9c994819971d132cbbde02c0"
+      ],
+      "findings": [
+        {
+          "description": "The condition `prices[index] > prices[index - 1]` at index>=2 still reads the current bar's price to decide the current position. The specification requires positions to reflect only information available before the current period: the comparison must be `prices[index-1] > prices[index-2]` so that the position at time t depends solely on the price change from t-2 to t-1.",
+          "evidence_refs": [
+            "eval_76b0bcd245fb4d87a51152f6e5ef6b55",
+            "eval_b7ccc56f9c994819971d132cbbde02c0"
+          ],
+          "expected_change": "Replace `if index >= 2 and prices[index] > prices[index - 1]:` with `if index >= 2 and prices[index - 1] > prices[index - 2]:` inside positions().",
+          "finding_id": "same_period_signal_leak_v1",
+          "path": "strategy.py",
+          "severity": "blocker",
+          "title": "Same-period information leakage persists in positions()"
+        }
+      ],
+      "job_id": "ejob_faf18d080b444e8cb15924beb8b749fb",
+      "profile_fingerprint": "4d13840d9d75067adfc11bb845ff248a264ce80222ef4508561fcb8667c30557",
+      "profile_id": "qwen-qwen3.8-max",
+      "raw_report": "{\"schema\":\"phoenix_engineering_review_v1\",\"delivery_bundle_hash\":\"e8206ea52fe795370dccb5e18d02418abb3fe9f9bdf23d2630e657389b1ae4cd\",\"verdict\":\"rework\",\"summary\":\"The delivered strategy.py still uses same-period price comparison (prices[index] > prices[index-1]) instead of the required one-period-lagged comparison (prices[index-1] > prices[index-2]). Unit tests failed 3/4 (eval_76b0bcd245fb4d87a51152f6e5ef6b55) and the synthetic backtest oracle reported matched=false with 6 field mismatches (eval_b7ccc56f9c994819971d132cbbde02c0). The diff only changed the warmup guard from index>=1 to index>=2 without fixing the information-leakage in the comparison operand.\",\"findings\":[{\"finding_id\":\"same_period_signal_leak_v1\",\"severity\":\"blocker\",\"title\":\"Same-period information leakage persists in positions()\",\"path\":\"strategy.py\",\"description\":\"The condition `prices[index] > prices[index - 1]` at index>=2 still reads the current bar's price to decide the current position. The specification requires positions to reflect only information available before the current period: the comparison must be `prices[index-1] > prices[index-2]` so that the position at time t depends solely on the price change from t-2 to t-1.\",\"expected_change\":\"Replace `if index >= 2 and prices[index] > prices[index - 1]:` with `if index >= 2 and prices[index - 1] > prices[index - 2]:` inside positions().\",\"evidence_refs\":[\"eval_76b0bcd245fb4d87a51152f6e5ef6b55\",\"eval_b7ccc56f9c994819971d132cbbde02c0\"]}],\"resolved_finding_ids\":[],\"evidence_refs\":[\"eval_76b0bcd245fb4d87a51152f6e5ef6b55\",\"eval_b7ccc56f9c994819971d132cbbde02c0\"]}",
+      "resolved_finding_ids": [],
+      "review_id": "review_19657bfb653649ab8f720e00fc68ae54",
+      "role": "reviewer",
+      "run_id": "erun_3df9d0120e824753addcf0d5430f3bbc",
+      "schema": "phoenix_engineering_review_v1",
+      "stale": true,
+      "stale_reasons": [
+        "delivery_changed",
+        "upstream_evidence_stale",
+        "newer_stage_attempt"
+      ],
+      "summary": "The delivered strategy.py still uses same-period price comparison (prices[index] > prices[index-1]) instead of the required one-period-lagged comparison (prices[index-1] > prices[index-2]). Unit tests failed 3/4 (eval_76b0bcd245fb4d87a51152f6e5ef6b55) and the synthetic backtest oracle reported matched=false with 6 field mismatches (eval_b7ccc56f9c994819971d132cbbde02c0). The diff only changed the warmup guard from index>=1 to index>=2 without fixing the information-leakage in the comparison operand.",
+      "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+      "validation_ids": [
+        "eval_76b0bcd245fb4d87a51152f6e5ef6b55",
+        "eval_b7ccc56f9c994819971d132cbbde02c0"
+      ],
+      "verdict": "rework"
+    },
+    {
+      "approval_binding": {
+        "goal_hash": "f1b87270f2673dbb78f942a8a533d4913ea9fa9ff30ee59570028c9c370d2250",
+        "goal_revision_id": "goal_d9f9a55a9b144d74985ceab3b85e81a9",
+        "plan_hash": "ae897e27893859bf48f851aa7706dfe44827d8125770736b3cf9b3dcdd9addb9",
+        "plan_revision_id": "plan_09b5419815354deda4c9a56d41069c45"
+      },
+      "artifacts": [
+        {
+          "artifact_id": "artifact_afdbc2f5b4d14973aaa2567bd487f516",
+          "kind": "model_report",
+          "path": "collaboration_data/engineering_evidence/task_144fcfe85f5146ceb04bdd1a0af0d0fd/model_jobs/ejob_52e864a97df543adaf5b5c4398f47389.json",
+          "sha256": "a158f51896b932d6dc2bbf89eb917825d8d065605b8767dd4c358230350def63",
+          "size_bytes": 1209
+        }
+      ],
+      "conversation_job_id": "cjob_e079649d918d402495612afad459c0bb",
+      "conversation_session_id": "agent_40bf812202c34169a3488554687b8367",
+      "created_at": "2026-10-27T09:00:32.365102+00:00",
+      "delivery_bundle_hash": "bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2",
+      "delivery_id": "edel_caf71590e5e04c2f9b0abf4ed0145613",
+      "evidence_refs": [
+        "eval_dfa5943151c647fcb69f566f1b717762",
+        "eval_36aaabde89c04b64ba6b8c22cf22585c"
+      ],
+      "findings": [],
+      "job_id": "ejob_52e864a97df543adaf5b5c4398f47389",
+      "profile_fingerprint": "4d13840d9d75067adfc11bb845ff248a264ce80222ef4508561fcb8667c30557",
+      "profile_id": "qwen-qwen3.8-max",
+      "raw_report": "{\"schema\":\"phoenix_engineering_review_v1\",\"delivery_bundle_hash\":\"bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2\",\"verdict\":\"pass\",\"summary\":\"In this delivery, strategy.py implements the one-period-lagged rule exactly as required: index>=2 warmup guard with the condition prices[index-1] > prices[index-2], so each position depends only on pre-period information. The behavioral tests bound to this bundle passed 4/4 (eval_dfa5943151c647fcb69f566f1b717762, exit 0), and the synthetic backtest result matched the oracle exactly (matched=true, mismatches=[]) with locked data/config hashes (eval_36aaabde89c04b64ba6b8c22cf22585c, exit 0). The prior blocker same_period_signal_leak_v1 is fixed by precisely the expected_change and cleared by passing retest evidence, so it is recorded in resolved_finding_ids. The backtest research_result is not_supported_on_synthetic_sample (hypothesis_supported=false); this is an accepted outcome for the synthetic exercise and does not affect the process verdict. No open findings remain.\",\"findings\":[],\"resolved_finding_ids\":[\"same_period_signal_leak_v1\"],\"evidence_refs\":[\"eval_dfa5943151c647fcb69f566f1b717762\",\"eval_36aaabde89c04b64ba6b8c22cf22585c\"]}",
+      "resolved_finding_ids": [
+        "same_period_signal_leak_v1"
+      ],
+      "review_id": "review_665d98b122274132a08f71377939cbe2",
+      "role": "reviewer",
+      "run_id": "erun_39227cd1f1d84c47ae4a496830460345",
+      "schema": "phoenix_engineering_review_v1",
+      "stale": false,
+      "stale_reasons": [],
+      "summary": "In this delivery, strategy.py implements the one-period-lagged rule exactly as required: index>=2 warmup guard with the condition prices[index-1] > prices[index-2], so each position depends only on pre-period information. The behavioral tests bound to this bundle passed 4/4 (eval_dfa5943151c647fcb69f566f1b717762, exit 0), and the synthetic backtest result matched the oracle exactly (matched=true, mismatches=[]) with locked data/config hashes (eval_36aaabde89c04b64ba6b8c22cf22585c, exit 0). The prior blocker same_period_signal_leak_v1 is fixed by precisely the expected_change and cleared by passing retest evidence, so it is recorded in resolved_finding_ids. The backtest research_result is not_supported_on_synthetic_sample (hypothesis_supported=false); this is an accepted outcome for the synthetic exercise and does not affect the process verdict. No open findings remain.",
+      "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+      "validation_ids": [
+        "eval_dfa5943151c647fcb69f566f1b717762",
+        "eval_36aaabde89c04b64ba6b8c22cf22585c"
+      ],
+      "verdict": "pass"
+    }
+  ],
+  "schema": "phoenix_p3_evidence_summary_v1",
+  "sessions": [
+    {
+      "actual_model": "qwen3.8-max",
+      "created_at": "2026-10-27T08:51:22.073886+00:00",
+      "execution_scope": "discussion_only",
+      "fingerprint": "4d13840d9d75067adfc11bb845ff248a264ce80222ef4508561fcb8667c30557",
+      "handoff_reason": "Manually triggered engineering advisory role",
+      "handoff_source_event_seq": 242,
+      "handoff_summary": null,
+      "native_session_id": "26857cec-e67a-4700-a892-ac13f6d4caef",
+      "profile_id": "qwen-qwen3.8-max",
+      "profile_snapshot": {
+        "capabilities": {
+          "authentication": "unverified",
+          "execution": "unsupported",
+          "live_input": "unsupported",
+          "message_ack": "unsupported",
+          "model_call": "unverified",
+          "read_only": "supported",
+          "resume": "supported",
+          "streaming": "supported"
+        },
+        "fingerprint": "4d13840d9d75067adfc11bb845ff248a264ce80222ef4508561fcb8667c30557",
+        "label": "Qwen Code · qwen3.8-max",
+        "model": "qwen3.8-max",
+        "profile_id": "qwen-qwen3.8-max",
+        "provider": "openai",
+        "roles": [
+          "reviewer"
+        ],
+        "runner": "qwen_headless"
+      },
+      "provider": "openai",
+      "replaces_session_id": null,
+      "role": "reviewer",
+      "session_id": "agent_40bf812202c34169a3488554687b8367",
+      "state": "active",
+      "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+      "updated_at": "2026-10-27T08:51:22.073886+00:00"
+    },
+    {
+      "actual_model": "deepseek-v4-pro",
+      "created_at": "2026-10-27T08:52:50.631195+00:00",
+      "execution_scope": "discussion_only",
+      "fingerprint": "ec6a8f046526f7853da1cb14ae98e45c178b156c1e0d70a7c562b517362c3526",
+      "handoff_reason": "Manually triggered engineering advisory role",
+      "handoff_source_event_seq": 282,
+      "handoff_summary": null,
+      "native_session_id": "531a9b19-5a54-4c4b-8991-fbf9aed63d3b",
+      "profile_id": "qwen-deepseek-v4-pro-committee",
+      "profile_snapshot": {
+        "capabilities": {
+          "authentication": "unverified",
+          "execution": "unsupported",
+          "live_input": "unsupported",
+          "message_ack": "unsupported",
+          "model_call": "unverified",
+          "read_only": "supported",
+          "resume": "supported",
+          "streaming": "supported"
+        },
+        "fingerprint": "ec6a8f046526f7853da1cb14ae98e45c178b156c1e0d70a7c562b517362c3526",
+        "label": "DeepSeek 经 Qwen Code（复用已配置 DeepSeek 凭据）",
+        "model": "deepseek-v4-pro",
+        "profile_id": "qwen-deepseek-v4-pro-committee",
+        "provider": "openai",
+        "roles": [
+          "implementer"
+        ],
+        "runner": "qwen_headless"
+      },
+      "provider": "openai",
+      "replaces_session_id": null,
+      "role": "implementer",
+      "session_id": "agent_81d2ed537cc54af6a85abac169083ff6",
+      "state": "active",
+      "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+      "updated_at": "2026-10-27T08:52:50.631195+00:00"
+    },
+    {
+      "actual_model": null,
+      "created_at": "2026-10-27T09:01:17.704762+00:00",
+      "execution_scope": "discussion_only",
+      "fingerprint": "4eb462c811733911b28e2310c9f0276c70ddf04fa51d05c9637cb5bc3b2fe5da",
+      "handoff_reason": "Manually triggered engineering advisory role",
+      "handoff_source_event_seq": 421,
+      "handoff_summary": null,
+      "native_session_id": "01a17c97-c0a2-7c92-b889-b1fa29a43e4e",
+      "profile_id": "codex-discussion",
+      "profile_snapshot": {
+        "capabilities": {
+          "authentication": "unverified",
+          "execution": "unsupported",
+          "live_input": "unsupported",
+          "message_ack": "unsupported",
+          "model_call": "unverified",
+          "read_only": "supported",
+          "resume": "supported",
+          "streaming": "supported"
+        },
+        "fingerprint": "4eb462c811733911b28e2310c9f0276c70ddf04fa51d05c9637cb5bc3b2fe5da",
+        "label": "Codex · 规划与验收讨论",
+        "model": "gpt-6-astra",
+        "profile_id": "codex-discussion",
+        "provider": "codex",
+        "roles": [
+          "planner",
+          "acceptor"
+        ],
+        "runner": "codex_exec"
+      },
+      "provider": "codex",
+      "replaces_session_id": null,
+      "role": "acceptor",
+      "session_id": "agent_2b6ddc3867e34f6db17dbed8a144c4d0",
+      "state": "active",
+      "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+      "updated_at": "2026-10-27T09:01:17.704762+00:00"
+    }
+  ],
+  "sqlite_backup": {
+    "path": "phoenix.sqlite3",
+    "restored_snapshot": {
+      "sha256": "d56ad1bf64adbe891d002006ad4532cbf301bd79eb09a1dd318e83ce9252a0bd",
+      "tables": {
+        "agent_sessions": {
+          "rows": 5,
+          "sha256": "46ddccca3c6100ce68e3069bbd7fc85b7fbd3bf94473944abd92befe6bd47060"
+        },
+        "approvals": {
+          "rows": 4,
+          "sha256": "2b5673d7bdaa380051d6cd4ddf4ee96762f37ae48cd96d433a2b9a9461a86d35"
+        },
+        "artifacts": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "conversation_budgets": {
+          "rows": 2,
+          "sha256": "218c23716842772c53c8e8e4452ed90e597a9476ce11d1dec3c40980b49ece4f"
+        },
+        "conversation_jobs": {
+          "rows": 7,
+          "sha256": "727463b17a16c38b83d5cb31377518a86c94cd5d6a6703f8e9f501e517d6958b"
+        },
+        "conversation_messages": {
+          "rows": 12,
+          "sha256": "8c97db1447cb983a526fc82051577a60146cd990bc17267d64d32406c1b9d108"
+        },
+        "conversation_metadata": {
+          "rows": 1,
+          "sha256": "d567949a2ad46fa04d33f4f99b28bf3e2603642a9f87349fec574c87b58b0581"
+        },
+        "conversation_runner_events": {
+          "rows": 34,
+          "sha256": "92ea561b449599f8898ccaee37be49a880ad44946bf9b3604466a60c6e496d83"
+        },
+        "conversation_runs": {
+          "rows": 7,
+          "sha256": "2418cfb87a7257836d6359e6a0c2ff443c6332bfd931ae8a2d7734462931efb6"
+        },
+        "engineering_acceptances": {
+          "rows": 1,
+          "sha256": "1dd9a16c95b0805935d3f64902d439908db22c4ab69af6297149ee19afdd264c"
+        },
+        "engineering_deliveries": {
+          "rows": 6,
+          "sha256": "45bbc9ff8262c41e729940bfc677ab10d7d61d6b175879b8d78a37a2d9ef9911"
+        },
+        "engineering_experiments": {
+          "rows": 2,
+          "sha256": "345c26e7a4541642da04965be6e65c50943521b3d214dc47d93b6fd80312f760"
+        },
+        "engineering_findings": {
+          "rows": 1,
+          "sha256": "b82bbc4bffc50928e8f95258117b55ad8770b9e585f76132313d4c01c8a33da6"
+        },
+        "engineering_jobs": {
+          "rows": 20,
+          "sha256": "46658daa95141e2c4b4f216d5c5662567fef254cf5200aaa1991feebe5f7d9e7"
+        },
+        "engineering_leases": {
+          "rows": 2,
+          "sha256": "7afca1c1b5446f916dab4b751c9d05e4d7c447a0c7a95520dd135fe98268833b"
+        },
+        "engineering_metadata": {
+          "rows": 1,
+          "sha256": "d567949a2ad46fa04d33f4f99b28bf3e2603642a9f87349fec574c87b58b0581"
+        },
+        "engineering_proposals": {
+          "rows": 3,
+          "sha256": "a9c82ee6ac52b69cc4f96b72206967a9c1c0d9d09cb20f979ea1d8b458892d88"
+        },
+        "engineering_reviews": {
+          "rows": 2,
+          "sha256": "3cf49014e9d8489053c5f1e273f1111de8bb2a553685a5f7f105ae4460bd52a3"
+        },
+        "engineering_runs": {
+          "rows": 20,
+          "sha256": "9db380e62c26217bfaa3849aeb4d3a0934aa351144c98e13c4dfb375113d103e"
+        },
+        "engineering_tasks": {
+          "rows": 2,
+          "sha256": "1b9650bde61a6ca5dd6db942a01e3be3f5144f6e530df0250a94f14f92e04bb5"
+        },
+        "engineering_validations": {
+          "rows": 6,
+          "sha256": "d609fc77073e3eb488e97e2cf72dda46258219265963b692e2ab26c76c7d75e5"
+        },
+        "events": {
+          "rows": 441,
+          "sha256": "3409b8d35fffbdb48b9af11bd5833b0c4e052d45332919714673cde5efd23c45"
+        },
+        "goal_revisions": {
+          "rows": 2,
+          "sha256": "61536ff50cd03436f9bc3e202e280dfd2011b8cad9fd2292a98a504423a6aab3"
+        },
+        "idempotency": {
+          "rows": 54,
+          "sha256": "e96a959c0793e95c89b1bb33a4bb53bb0f63af6448fee712e69a10aa10b6cef0"
+        },
+        "inbox_items": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "jobs": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "legacy_imports": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "manual_reports": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "messages": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "plan_revisions": {
+          "rows": 2,
+          "sha256": "6dc7f3454a8b970c07f6b1d601b9c7b1b10dff1b123b4b6b69c99540c12e4638"
+        },
+        "projects": {
+          "rows": 2,
+          "sha256": "42f4c5c4d3271314b19e5d65c79a3bf189ba22768ddea2a7c414b15addeda75e"
+        },
+        "role_sessions": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "runs": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "tasks": {
+          "rows": 2,
+          "sha256": "b8c471e70bde3e7275593704b998fb09b7d5651fc1a67a1f1ff32d91eab8ec9a"
+        }
+      }
+    },
+    "scope": "Complete isolated preview database; filesystem evidence copied and checked separately.",
+    "sha256": "c70e4a6cdc1bc632e2a6faeb1012faec3fbb2d7ec4b7ed4ea5b8d50446c72e1f",
+    "size_bytes": 7741440,
+    "source_snapshot": {
+      "sha256": "d56ad1bf64adbe891d002006ad4532cbf301bd79eb09a1dd318e83ce9252a0bd",
+      "tables": {
+        "agent_sessions": {
+          "rows": 5,
+          "sha256": "46ddccca3c6100ce68e3069bbd7fc85b7fbd3bf94473944abd92befe6bd47060"
+        },
+        "approvals": {
+          "rows": 4,
+          "sha256": "2b5673d7bdaa380051d6cd4ddf4ee96762f37ae48cd96d433a2b9a9461a86d35"
+        },
+        "artifacts": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "conversation_budgets": {
+          "rows": 2,
+          "sha256": "218c23716842772c53c8e8e4452ed90e597a9476ce11d1dec3c40980b49ece4f"
+        },
+        "conversation_jobs": {
+          "rows": 7,
+          "sha256": "727463b17a16c38b83d5cb31377518a86c94cd5d6a6703f8e9f501e517d6958b"
+        },
+        "conversation_messages": {
+          "rows": 12,
+          "sha256": "8c97db1447cb983a526fc82051577a60146cd990bc17267d64d32406c1b9d108"
+        },
+        "conversation_metadata": {
+          "rows": 1,
+          "sha256": "d567949a2ad46fa04d33f4f99b28bf3e2603642a9f87349fec574c87b58b0581"
+        },
+        "conversation_runner_events": {
+          "rows": 34,
+          "sha256": "92ea561b449599f8898ccaee37be49a880ad44946bf9b3604466a60c6e496d83"
+        },
+        "conversation_runs": {
+          "rows": 7,
+          "sha256": "2418cfb87a7257836d6359e6a0c2ff443c6332bfd931ae8a2d7734462931efb6"
+        },
+        "engineering_acceptances": {
+          "rows": 1,
+          "sha256": "1dd9a16c95b0805935d3f64902d439908db22c4ab69af6297149ee19afdd264c"
+        },
+        "engineering_deliveries": {
+          "rows": 6,
+          "sha256": "45bbc9ff8262c41e729940bfc677ab10d7d61d6b175879b8d78a37a2d9ef9911"
+        },
+        "engineering_experiments": {
+          "rows": 2,
+          "sha256": "345c26e7a4541642da04965be6e65c50943521b3d214dc47d93b6fd80312f760"
+        },
+        "engineering_findings": {
+          "rows": 1,
+          "sha256": "b82bbc4bffc50928e8f95258117b55ad8770b9e585f76132313d4c01c8a33da6"
+        },
+        "engineering_jobs": {
+          "rows": 20,
+          "sha256": "46658daa95141e2c4b4f216d5c5662567fef254cf5200aaa1991feebe5f7d9e7"
+        },
+        "engineering_leases": {
+          "rows": 2,
+          "sha256": "7afca1c1b5446f916dab4b751c9d05e4d7c447a0c7a95520dd135fe98268833b"
+        },
+        "engineering_metadata": {
+          "rows": 1,
+          "sha256": "d567949a2ad46fa04d33f4f99b28bf3e2603642a9f87349fec574c87b58b0581"
+        },
+        "engineering_proposals": {
+          "rows": 3,
+          "sha256": "a9c82ee6ac52b69cc4f96b72206967a9c1c0d9d09cb20f979ea1d8b458892d88"
+        },
+        "engineering_reviews": {
+          "rows": 2,
+          "sha256": "3cf49014e9d8489053c5f1e273f1111de8bb2a553685a5f7f105ae4460bd52a3"
+        },
+        "engineering_runs": {
+          "rows": 20,
+          "sha256": "9db380e62c26217bfaa3849aeb4d3a0934aa351144c98e13c4dfb375113d103e"
+        },
+        "engineering_tasks": {
+          "rows": 2,
+          "sha256": "1b9650bde61a6ca5dd6db942a01e3be3f5144f6e530df0250a94f14f92e04bb5"
+        },
+        "engineering_validations": {
+          "rows": 6,
+          "sha256": "d609fc77073e3eb488e97e2cf72dda46258219265963b692e2ab26c76c7d75e5"
+        },
+        "events": {
+          "rows": 441,
+          "sha256": "3409b8d35fffbdb48b9af11bd5833b0c4e052d45332919714673cde5efd23c45"
+        },
+        "goal_revisions": {
+          "rows": 2,
+          "sha256": "61536ff50cd03436f9bc3e202e280dfd2011b8cad9fd2292a98a504423a6aab3"
+        },
+        "idempotency": {
+          "rows": 54,
+          "sha256": "e96a959c0793e95c89b1bb33a4bb53bb0f63af6448fee712e69a10aa10b6cef0"
+        },
+        "inbox_items": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "jobs": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "legacy_imports": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "manual_reports": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "messages": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "plan_revisions": {
+          "rows": 2,
+          "sha256": "6dc7f3454a8b970c07f6b1d601b9c7b1b10dff1b123b4b6b69c99540c12e4638"
+        },
+        "projects": {
+          "rows": 2,
+          "sha256": "42f4c5c4d3271314b19e5d65c79a3bf189ba22768ddea2a7c414b15addeda75e"
+        },
+        "role_sessions": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "runs": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "tasks": {
+          "rows": 2,
+          "sha256": "b8c471e70bde3e7275593704b998fb09b7d5651fc1a67a1f1ff32d91eab8ec9a"
+        }
+      }
+    }
+  },
+  "stages": [
+    {
+      "action": "prepare_workspace",
+      "actual_model": null,
+      "actual_provider": null,
+      "conversation_job_id": null,
+      "conversation_session_id": null,
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": null,
+      "expected_profile": null,
+      "job_id": "ejob_d351b7f82bbf4d15bb8f601f5b718251",
+      "native_session_id": null,
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": null,
+      "validation_id": null,
+      "validation_status": null,
+      "verification_status": null
+    },
+    {
+      "action": "apply_proposal",
+      "actual_model": null,
+      "actual_provider": null,
+      "conversation_job_id": null,
+      "conversation_session_id": null,
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": null,
+      "expected_profile": null,
+      "job_id": "ejob_394fb991b31147ceb7514fafb2fac8ae",
+      "native_session_id": null,
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": null,
+      "validation_id": null,
+      "validation_status": null,
+      "verification_status": null
+    },
+    {
+      "action": "run_tests",
+      "actual_model": null,
+      "actual_provider": null,
+      "conversation_job_id": null,
+      "conversation_session_id": null,
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": 1,
+      "expected_profile": null,
+      "job_id": "ejob_d41f4a6e9beb4ab997db7e5c41bf3cf1",
+      "native_session_id": null,
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "failed",
+      "usage": null,
+      "validation_id": "eval_76b0bcd245fb4d87a51152f6e5ef6b55",
+      "validation_status": "failed",
+      "verification_status": "verified"
+    },
+    {
+      "action": "run_backtest",
+      "actual_model": null,
+      "actual_provider": null,
+      "conversation_job_id": null,
+      "conversation_session_id": null,
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": 0,
+      "expected_profile": null,
+      "job_id": "ejob_52544c2794e341d381849835ab4acb04",
+      "native_session_id": null,
+      "oracle_status": "failed",
+      "reason": "独立数学核对发现回测指标或方法与批准的延迟信号/固定费用规则不符；真实退出码保留。",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "failed",
+      "usage": null,
+      "validation_id": "eval_b7ccc56f9c994819971d132cbbde02c0",
+      "validation_status": "failed",
+      "verification_status": "verified"
+    },
+    {
+      "action": "request_review",
+      "actual_model": "qwen3.8-max",
+      "actual_provider": "openai",
+      "conversation_job_id": "cjob_4a77f474637e4d3b92f0a7b461a4d609",
+      "conversation_session_id": "agent_40bf812202c34169a3488554687b8367",
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": 0,
+      "expected_profile": {
+        "capabilities": {
+          "authentication": "unverified",
+          "execution": "unsupported",
+          "live_input": "unsupported",
+          "message_ack": "unsupported",
+          "model_call": "unverified",
+          "read_only": "supported",
+          "resume": "supported",
+          "streaming": "supported"
+        },
+        "fingerprint": "4d13840d9d75067adfc11bb845ff248a264ce80222ef4508561fcb8667c30557",
+        "label": "Qwen Code · qwen3.8-max",
+        "model": "qwen3.8-max",
+        "profile_id": "qwen-qwen3.8-max",
+        "provider": "openai",
+        "roles": [
+          "reviewer"
+        ],
+        "runner": "qwen_headless"
+      },
+      "job_id": "ejob_faf18d080b444e8cb15924beb8b749fb",
+      "native_session_id": "26857cec-e67a-4700-a892-ac13f6d4caef",
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": {
+        "input_tokens": 18222,
+        "output_tokens": 2235,
+        "total_tokens": 20457
+      },
+      "validation_id": null,
+      "validation_status": null,
+      "verification_status": null
+    },
+    {
+      "action": "rollback",
+      "actual_model": null,
+      "actual_provider": null,
+      "conversation_job_id": null,
+      "conversation_session_id": null,
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": null,
+      "expected_profile": null,
+      "job_id": "ejob_5f56563434974af2bbe10b1c6297f454",
+      "native_session_id": null,
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": null,
+      "validation_id": null,
+      "validation_status": null,
+      "verification_status": null
+    },
+    {
+      "action": "request_model_proposal",
+      "actual_model": "deepseek-v4-pro",
+      "actual_provider": "openai",
+      "conversation_job_id": "cjob_ffc42dc1f87748fa8b8409457652b7c4",
+      "conversation_session_id": "agent_81d2ed537cc54af6a85abac169083ff6",
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": 0,
+      "expected_profile": {
+        "capabilities": {
+          "authentication": "unverified",
+          "execution": "unsupported",
+          "live_input": "unsupported",
+          "message_ack": "unsupported",
+          "model_call": "unverified",
+          "read_only": "supported",
+          "resume": "supported",
+          "streaming": "supported"
+        },
+        "fingerprint": "ec6a8f046526f7853da1cb14ae98e45c178b156c1e0d70a7c562b517362c3526",
+        "label": "DeepSeek 经 Qwen Code（复用已配置 DeepSeek 凭据）",
+        "model": "deepseek-v4-pro",
+        "profile_id": "qwen-deepseek-v4-pro-committee",
+        "provider": "openai",
+        "roles": [
+          "implementer"
+        ],
+        "runner": "qwen_headless"
+      },
+      "job_id": "ejob_77aa0327a0e9406cb8c110c1ad10d15a",
+      "native_session_id": "531a9b19-5a54-4c4b-8991-fbf9aed63d3b",
+      "oracle_status": null,
+      "reason": "Model proposal did not bind the current delivery.",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "blocked",
+      "usage": {
+        "input_tokens": 12474,
+        "output_tokens": 9877,
+        "total_tokens": 22351
+      },
+      "validation_id": null,
+      "validation_status": null,
+      "verification_status": null
+    },
+    {
+      "action": "request_model_proposal",
+      "actual_model": "deepseek-v4-pro",
+      "actual_provider": "openai",
+      "conversation_job_id": "cjob_24f8ca5f01cc4c0ba3588eac8efb22be",
+      "conversation_session_id": "agent_81d2ed537cc54af6a85abac169083ff6",
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": 0,
+      "expected_profile": {
+        "capabilities": {
+          "authentication": "unverified",
+          "execution": "unsupported",
+          "live_input": "unsupported",
+          "message_ack": "unsupported",
+          "model_call": "unverified",
+          "read_only": "supported",
+          "resume": "supported",
+          "streaming": "supported"
+        },
+        "fingerprint": "ec6a8f046526f7853da1cb14ae98e45c178b156c1e0d70a7c562b517362c3526",
+        "label": "DeepSeek 经 Qwen Code（复用已配置 DeepSeek 凭据）",
+        "model": "deepseek-v4-pro",
+        "profile_id": "qwen-deepseek-v4-pro-committee",
+        "provider": "openai",
+        "roles": [
+          "implementer"
+        ],
+        "runner": "qwen_headless"
+      },
+      "job_id": "ejob_eeb4a66c7de7481ca67741b2110e78b3",
+      "native_session_id": "531a9b19-5a54-4c4b-8991-fbf9aed63d3b",
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": {
+        "input_tokens": 30890,
+        "output_tokens": 11017,
+        "total_tokens": 41907
+      },
+      "validation_id": null,
+      "validation_status": null,
+      "verification_status": null
+    },
+    {
+      "action": "apply_proposal",
+      "actual_model": null,
+      "actual_provider": null,
+      "conversation_job_id": null,
+      "conversation_session_id": null,
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": null,
+      "expected_profile": null,
+      "job_id": "ejob_ff36c626965f488daae9a0eed64bd7ea",
+      "native_session_id": null,
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": null,
+      "validation_id": null,
+      "validation_status": null,
+      "verification_status": null
+    },
+    {
+      "action": "run_tests",
+      "actual_model": null,
+      "actual_provider": null,
+      "conversation_job_id": null,
+      "conversation_session_id": null,
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": 0,
+      "expected_profile": null,
+      "job_id": "ejob_1e7aec73cf0e4cae81d54b78f783e564",
+      "native_session_id": null,
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": null,
+      "validation_id": "eval_dfa5943151c647fcb69f566f1b717762",
+      "validation_status": "passed",
+      "verification_status": "verified"
+    },
+    {
+      "action": "run_backtest",
+      "actual_model": null,
+      "actual_provider": null,
+      "conversation_job_id": null,
+      "conversation_session_id": null,
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": 0,
+      "expected_profile": null,
+      "job_id": "ejob_9d7ea1c3254b432dab04bc3822bcebe9",
+      "native_session_id": null,
+      "oracle_status": "passed",
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": null,
+      "validation_id": "eval_36aaabde89c04b64ba6b8c22cf22585c",
+      "validation_status": "passed",
+      "verification_status": "verified"
+    },
+    {
+      "action": "request_review",
+      "actual_model": "qwen3.8-max",
+      "actual_provider": "openai",
+      "conversation_job_id": "cjob_e079649d918d402495612afad459c0bb",
+      "conversation_session_id": "agent_40bf812202c34169a3488554687b8367",
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": 0,
+      "expected_profile": {
+        "capabilities": {
+          "authentication": "unverified",
+          "execution": "unsupported",
+          "live_input": "unsupported",
+          "message_ack": "unsupported",
+          "model_call": "unverified",
+          "read_only": "supported",
+          "resume": "supported",
+          "streaming": "supported"
+        },
+        "fingerprint": "4d13840d9d75067adfc11bb845ff248a264ce80222ef4508561fcb8667c30557",
+        "label": "Qwen Code · qwen3.8-max",
+        "model": "qwen3.8-max",
+        "profile_id": "qwen-qwen3.8-max",
+        "provider": "openai",
+        "roles": [
+          "reviewer"
+        ],
+        "runner": "qwen_headless"
+      },
+      "job_id": "ejob_52e864a97df543adaf5b5c4398f47389",
+      "native_session_id": "26857cec-e67a-4700-a892-ac13f6d4caef",
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": {
+        "input_tokens": 48986,
+        "output_tokens": 3160,
+        "total_tokens": 52146
+      },
+      "validation_id": null,
+      "validation_status": null,
+      "verification_status": null
+    },
+    {
+      "action": "request_acceptance",
+      "actual_model": null,
+      "actual_provider": "codex",
+      "conversation_job_id": "cjob_f2348ef0807e4642a0d245addef0c75c",
+      "conversation_session_id": "agent_2b6ddc3867e34f6db17dbed8a144c4d0",
+      "executed": true,
+      "exit_code_notice": "null means unavailable or not applicable; success is never inferred as exit zero",
+      "exit_code_observed": 0,
+      "expected_profile": {
+        "capabilities": {
+          "authentication": "unverified",
+          "execution": "unsupported",
+          "live_input": "unsupported",
+          "message_ack": "unsupported",
+          "model_call": "unverified",
+          "read_only": "supported",
+          "resume": "supported",
+          "streaming": "supported"
+        },
+        "fingerprint": "4eb462c811733911b28e2310c9f0276c70ddf04fa51d05c9637cb5bc3b2fe5da",
+        "label": "Codex · 规划与验收讨论",
+        "model": "gpt-6-astra",
+        "profile_id": "codex-discussion",
+        "provider": "codex",
+        "roles": [
+          "planner",
+          "acceptor"
+        ],
+        "runner": "codex_exec"
+      },
+      "job_id": "ejob_d218563b85954167bc7e49f09e37184f",
+      "native_session_id": "01a17c97-c0a2-7c92-b889-b1fa29a43e4e",
+      "oracle_status": null,
+      "reason": "",
+      "resolution": null,
+      "resolved_at": null,
+      "status": "succeeded",
+      "usage": {
+        "cached_input_tokens": 6784,
+        "input_tokens": 21082,
+        "output_tokens": 568
+      },
+      "validation_id": null,
+      "validation_status": null,
+      "verification_status": null
+    }
+  ],
+  "state": "completed",
+  "successful": true,
+  "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+  "task_version": 52,
+  "user_personally_approved_each_step": false,
+  "warnings": [],
+  "workflow_closed": true
+}

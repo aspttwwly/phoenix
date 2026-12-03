@@ -1,0 +1,17 @@
+{
+  "schema": "phoenix_research_integrity_pilot_v1",
+  "adapter_id": "research_integrity_pilot_v1",
+  "command_id": "research_integrity_checks_v1",
+  "policy_version": "manifest_relative_paths_v1",
+  "objective": "在独立副本中加固 relative_hashes 清单路径校验，保留合法 Windows/POSIX 相对路径兼容，并明确拒绝不安全或歧义路径。",
+  "success_criteria": [
+    "原7项合成工程测试继续通过。",
+    "固定23项独立路径规范检查全部通过，不能修改测试或运行器。",
+    "只修改 relative_hashes 的纯数据校验函数体，其余原模块及受管文件保持固定。"
+  ],
+  "backtest": {"status": "not_applicable", "reason": "非策略需求，不生成研究收益。"},
+  "manual_trigger_required": true,
+  "proposal_apply": true,
+  "automatic_rework": false,
+  "production_release_authorized": false
+}

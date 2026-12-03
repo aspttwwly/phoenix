@@ -1,2 +1,0 @@
-run_id,run_date,run_month,symbol,short_ma,long_ma,short_vwap,long_vwap,threshold,stop_loss_N1,stop_loss_N2,take_profit_N1,cooldown_days,ret,trades_per_year,median_hold_days,mean_hold_days,mdd_abs
-20260530-113851,2026-05-30,2026-05,sh688411,21,91,8,27,0.01,2.1,1.2,5.3,4,307.9940658698194,2.5017123287671232,35.0,37.5,61.84314395992565

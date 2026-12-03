@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from collaboration.legacy_guard import assert_legacy_execution_allowed
 from task_plan_schema import load_task_plan, unresolved_conflicts, validate_task_plan
 
 
@@ -75,6 +76,7 @@ def run_execution_gate_file(
 ) -> ExecutionGateResult:
     try:
         plan = load_task_plan(task_plan_path)
+        assert_legacy_execution_allowed(task_plan_path, task_id=plan.get("task_id"))
     except Exception as exc:
         return ExecutionGateResult(False, "blocked", blockers=[f"Could not load task plan: {exc}"])
     return run_execution_gate(

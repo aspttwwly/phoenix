@@ -4,7 +4,50 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from model_committee import CommitteeRunner
+from model_committee_patch import ControlledPatchWorkflow
 from phoenix_autopilot import AutopilotRecord, PhoenixAutopilot
+from review_result import REVIEW_SCHEMA
+
+
+def semantic_approval_fixture(autopilot, diff, *, reason, models, work_order=None, inputs=None, manifest=None):
+    """Bound test double; production model reports are exercised in review-gate tests."""
+    work_order = work_order or autopilot.patch_plan_store.read_latest_work_order()
+    inputs = inputs or autopilot.patch_plan_store.patch_lab_inputs(work_order)
+    diff = diff.strip() + "\n"
+    manifest = manifest or ControlledPatchWorkflow(autopilot.root).build_patch_manifest(
+        diff, requirement=inputs["requirement"], allowed_paths=inputs["target_files"], approved=True
+    )
+    subject_hash, evidence, _snapshot = autopilot._patch_review_materials(work_order, inputs, diff, manifest)
+    raw_report = json.dumps(
+        {
+            "schema": REVIEW_SCHEMA,
+            "subject_hash": subject_hash,
+            "verdict": "APPROVE",
+            "reason": reason,
+            "evidence_refs": list(evidence),
+        }
+    )
+    selected_models = autopilot._patch_loop_semantic_review_models()
+    runner = CommitteeRunner(autopilot._committee_config_for_models(selected_models), autopilot.committee_config_path)
+    participants = runner.expected_review_participants(selected_models)
+    return {
+        "ok": True,
+        "transport_ok": True,
+        "report_valid": True,
+        "subject_match": True,
+        "evidence_valid": True,
+        "subject_hash": subject_hash,
+        "evidence_refs": list(evidence),
+        "verdict": "APPROVE",
+        "reason": reason,
+        "models": models,
+        "dry_run": False,
+        "expected_participants": participants,
+        "reviews": [
+            {"alias": alias, "role_id": role, "ok": True, "output": raw_report} for alias, role in participants
+        ],
+    }
 
 
 def sample_config():
@@ -76,7 +119,7 @@ class PhoenixAutopilotTests(unittest.TestCase):
             )
 
             decision = autopilot._decision(
-                verification=[{"ok": True}],
+                verification=[{"ok": True, "command": ["fixture-test"], "returncode": 0, "stdout": "", "stderr": ""}],
                 committee={"ok": True, "deepseek_ok": False, "dry_run": True},
             )
 
@@ -93,7 +136,7 @@ class PhoenixAutopilotTests(unittest.TestCase):
             )
 
             decision = autopilot._decision(
-                verification=[{"ok": True}],
+                verification=[{"ok": True, "command": ["fixture-test"], "returncode": 0, "stdout": "", "stderr": ""}],
                 committee={"ok": True, "deepseek_ok": False, "dry_run": False},
             )
 
@@ -374,7 +417,7 @@ class PhoenixAutopilotTests(unittest.TestCase):
             result = autopilot.run_cycle()
 
         self.assertIn("Autopilot record write failed", result["runtime_errors"][0])
-        self.assertEqual(result["decision"]["status"], "PASS")
+        self.assertEqual(result["decision"]["status"], "BLOCKED")
         self.assertIn("Runtime issues", result["text"])
 
     def test_review_files_include_configured_self_iteration_files_first(self):
@@ -463,12 +506,9 @@ class PhoenixAutopilotTests(unittest.TestCase):
 
             result = autopilot.run_patch_repair_loop(
                 proposal_diff=diff,
-                semantic_review={
-                    "ok": True,
-                    "verdict": "APPROVE",
-                    "reason": "Test semantic gate approval.",
-                    "models": ["semantic_test_model"],
-                },
+                semantic_review=semantic_approval_fixture(
+                    autopilot, diff, reason="Test semantic gate approval.", models=["semantic_test_model"]
+                ),
             )
             latest = autopilot.patch_plan_store.read_latest_work_order()
             failure_exists = Path(result["iterations"][0]["artifacts"]["verification_failure"]["failure_path"]).exists()
@@ -543,17 +583,14 @@ class PhoenixAutopilotTests(unittest.TestCase):
                     kwargs["manifest"],
                     memory_context=self.semantic_memory,
                 )
-                return (
-                    self._normalize_patch_semantic_review(
-                        {
-                            "ok": True,
-                            "verdict": "APPROVE",
-                            "reason": "Memory-aware semantic approval.",
-                            "models": ["semantic_memory_model"],
-                            "dry_run": False,
-                        }
-                    )
-                    or {}
+                return semantic_approval_fixture(
+                    self,
+                    kwargs["diff_text"],
+                    reason="Memory-aware semantic approval.",
+                    models=["semantic_memory_model"],
+                    work_order=kwargs["work_order"],
+                    inputs=kwargs["inputs"],
+                    manifest=kwargs["manifest"],
                 )
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -713,12 +750,12 @@ class PhoenixAutopilotTests(unittest.TestCase):
 
             result = autopilot.run_patch_repair_loop(
                 proposal_diff=diff,
-                semantic_review={
-                    "ok": True,
-                    "verdict": "APPROVE",
-                    "reason": "Approval is supplied to isolate eval regression.",
-                    "models": ["semantic_test_model"],
-                },
+                semantic_review=semantic_approval_fixture(
+                    autopilot,
+                    diff,
+                    reason="Approval is supplied to isolate eval regression.",
+                    models=["semantic_test_model"],
+                ),
             )
 
         self.assertEqual(result["status"], "verified")
@@ -748,19 +785,16 @@ class PhoenixAutopilotTests(unittest.TestCase):
                     "error": "",
                 }
 
-            def _run_patch_semantic_review(self, **_kwargs):
+            def _run_patch_semantic_review(self, **kwargs):
                 self.semantic_reviews += 1
-                return (
-                    self._normalize_patch_semantic_review(
-                        {
-                            "ok": True,
-                            "verdict": "APPROVE",
-                            "reason": "Automated test approval.",
-                            "models": ["semantic_model"],
-                            "dry_run": False,
-                        }
-                    )
-                    or {}
+                return semantic_approval_fixture(
+                    self,
+                    kwargs["diff_text"],
+                    reason="Automated test approval.",
+                    models=["semantic_model"],
+                    work_order=kwargs["work_order"],
+                    inputs=kwargs["inputs"],
+                    manifest=kwargs["manifest"],
                 )
 
         with tempfile.TemporaryDirectory() as tmp:

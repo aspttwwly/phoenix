@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from collaboration.legacy_guard import guard_legacy_file_write
 from task_plan_schema import (
     is_valid_stage_status_transition,
     load_task_plan,
@@ -35,6 +36,7 @@ class HandoffResult:
         }
 
 
+@guard_legacy_file_write
 def claim_stage_file(
     task_plan_path: str | Path,
     *,
@@ -55,6 +57,7 @@ def claim_stage_file(
     return result
 
 
+@guard_legacy_file_write
 def record_stage_result_file(
     task_plan_path: str | Path,
     *,

@@ -1,0 +1,9 @@
+{
+  "schema": "phoenix_pilot_data_v1",
+  "status": "not_applicable",
+  "reason": "仅在内存和临时目录构造工程清单与账户记录，不使用行情或研究结果。",
+  "raw_market_data_included": false,
+  "holdout_consumed": false,
+  "external_api_called": false,
+  "fixture_policy": "Original seven synthetic engineering tests plus frozen independent path-policy checks."
+}

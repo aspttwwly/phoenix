@@ -1,0 +1,7 @@
+{
+  "schema": "phoenix_synthetic_prices_v1",
+  "source": "fixed_synthetic_fixture_no_market_data",
+  "prices": [100.0, 102.0, 101.0, 104.0, 103.0, 107.0, 105.0, 109.0, 108.0, 111.0, 107.0, 110.0],
+  "split": {"training": [0, 5], "validation": [5, 8], "holdout": [8, 12]},
+  "seed": 0
+}

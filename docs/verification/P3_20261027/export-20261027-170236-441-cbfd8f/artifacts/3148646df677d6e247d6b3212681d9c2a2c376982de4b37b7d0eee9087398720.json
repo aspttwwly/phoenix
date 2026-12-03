@@ -1,0 +1,110 @@
+{
+  "executed": true,
+  "process_info": {
+    "executable": "C:\\Users\\roywa\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+    "pid": 19492,
+    "start_token": "134375646751348086",
+    "started_at": "2026-10-27T08:51:15.138468+00:00",
+    "tree_control": "windows_job_kill_on_close_v1",
+    "tree_owner": {
+      "pid": 40244,
+      "start_token": "134375646547597986"
+    }
+  },
+  "reason": "独立数学核对发现回测指标或方法与批准的延迟信号/固定费用规则不符；真实退出码保留。",
+  "status": "failed",
+  "tree_stopped": true,
+  "validation": {
+    "after_tree_hash": "c5e77bfd6d8e174ddcb3ad205b7bc7660b62906d46f93aae34080c396fb08a30",
+    "argv_fingerprint": "f03349041401974bc32c6c9d1e014124860e7ddfc5cf9c16880abd9f33714fcb",
+    "before_tree_hash": "c5e77bfd6d8e174ddcb3ad205b7bc7660b62906d46f93aae34080c396fb08a30",
+    "command_id": "synthetic_backtest_v1",
+    "command_registry_hash": "a9cab8eee5b1ef34bcb670c5163ec70261e38e9fe48f921f6b0e42fab616fc6b",
+    "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+    "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+    "delivery_bundle_hash": "e8206ea52fe795370dccb5e18d02418abb3fe9f9bdf23d2630e657389b1ae4cd",
+    "delivery_id": "edel_3097ead03ff242c5a2d6b396959443d4",
+    "environment_hash": "815cfa4d8328a29a640c0fb0e0d4c249ee16d37605b9988809be45fbe27fe224",
+    "exit_code": 0,
+    "experiment_id": "experiment_886e2f2187ed484490f408c0a7a9b30d",
+    "finished_at": "2026-10-27T08:51:15.350859+00:00",
+    "kind": "backtest",
+    "oracle_artifact": {
+      "artifact_id": "eart_b4f1dc20db6b4f11a4498f73151fba0e",
+      "kind": "backtest_oracle",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/oracle.json",
+      "sha256": "8e152e1353139507306f9f4b417f78e9e70e4f9df1a0d1f3290d7533e9a65d43",
+      "size_bytes": 2482
+    },
+    "oracle_method": "recoverable_sample_lag_oracle_v1",
+    "oracle_status": "failed",
+    "output_complete": true,
+    "process_info": {
+      "executable": "C:\\Users\\roywa\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+      "pid": 19492,
+      "start_token": "134375646751348086",
+      "started_at": "2026-10-27T08:51:15.138468+00:00",
+      "tree_control": "windows_job_kill_on_close_v1",
+      "tree_owner": {
+        "pid": 40244,
+        "start_token": "134375646547597986"
+      }
+    },
+    "result_artifact": {
+      "artifact_id": "eart_cd17aec26ee54b8e820e05c923daa974",
+      "kind": "command_result",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/result.json",
+      "sha256": "55b363a7ae3ab3a4d85666ef8b99ca3e9b3b7670bb5ebb56264d45b7f0695171",
+      "size_bytes": 722
+    },
+    "started_at": "2026-10-27T08:51:15.132464+00:00",
+    "stderr": {
+      "artifact_id": "eart_88559ba0e8454316827a2c376a90dd7c",
+      "kind": "stderr",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size_bytes": 0
+    },
+    "stdout": {
+      "artifact_id": "eart_272fe0207cca45b3942b6e4f6d5ed9b4",
+      "kind": "stdout",
+      "path": "collaboration_data/engineering_evidence/ews_679b8967338f09ec63f43cec/jobs/ejob_52544c2794e341d381849835ab4acb04/stdout.txt",
+      "sha256": "e2dc1ca76d7ced410b4541e1a7bc75339bef06a844cc6e7a8e52db807ecd09b7",
+      "size_bytes": 609
+    },
+    "summary": {
+      "baseline_return": 0.10000000000000009,
+      "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+      "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+      "hypothesis_supported": true,
+      "metrics": {
+        "holdout_return": 0.05243113820894396,
+        "max_drawdown": -0.001000000000000112,
+        "total_return": 0.16295146991890408,
+        "turnover": 9
+      },
+      "observations": 12,
+      "research_result": "supported_on_synthetic_sample",
+      "schema": "phoenix_synthetic_backtest_result_v1",
+      "seed": 0,
+      "split": {
+        "holdout": [
+          8,
+          12
+        ],
+        "training": [
+          0,
+          5
+        ],
+        "validation": [
+          5,
+          8
+        ]
+      },
+      "synthetic_only": true
+    },
+    "tree_stopped": true,
+    "validation_id": "eval_b7ccc56f9c994819971d132cbbde02c0",
+    "verification_status": "verified"
+  }
+}

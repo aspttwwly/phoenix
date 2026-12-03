@@ -1,0 +1,55 @@
+﻿Phoenix 研发协作看板 — 使用入口
+
+1. 日常使用：双击 start_phoenix.bat。
+   量化任务卡与四客户端派发看板地址：http://127.0.0.1:8788/tasks
+   默认入口由根目录 phoenix_board.json 指定，数据保存在 .quant_v1。
+   已启动时自动复用并打开浏览器；未启动时自动拉起服务并打开浏览器（保持黑框窗口开启，关闭窗口即停止）。
+   不会按端口结束其它进程。
+   需要查看原 EX01/EX02/EX03 历史统一看板时：start_phoenix.bat --data-root .ex03/u --port 8786
+   需要原来的独立日常空库时：start_phoenix.bat --data-root . --port 8000
+
+2. 查看已完成的 P3 样例：
+   http://127.0.0.1:8769/tasks?project_id=prj_d44fe126febd4ebd9d5343de28d17ff3&task_id=task_144fcfe85f5146ceb04bdd1a0af0d0fd
+   未启动时，在本文件夹运行：start_phoenix.bat --demo
+   样例数据与正常工作数据独立，不会混在一起。
+
+3. P4 运行与恢复：
+   日常入口：http://127.0.0.1:8000/operations
+   也可点“研发协作”右上角的“运行与恢复”。
+   真实项目证据验收入口：http://127.0.0.1:8780/operations?task_id=task_b97d56ae3f604903839f4212c40e0147
+   8780 是独立验收数据，执行后台关闭；日常仍用 8000。
+   备份恢复到新目录后先只读核验，再单独人工启用；不会自动重派任务。
+   4173 仍由原控制器执行，Phoenix 只观察并关联已有证据。
+   详细结果：docs\verification\P4_20261027.md
+
+4. P5 A 真实工程试点：
+   http://127.0.0.1:8782/tasks?project_id=prj_0cf7bbfb9fb148df9dda0c9d34b77585&task_id=task_9f62840ebdac45049dfb5a8e3e6a88d1
+   当前计划待批准，尚未执行用户实例。先核对计划，再逐项触发工程动作。
+   测试只使用独立副本的工程检查，回测不适用；原研究项目不修改。
+   未启动时，在本文件夹运行：
+   start_phoenix.bat --pilot
+   完整准备验收记录：docs\verification\P5A_20261027.md
+
+5. 当前震荡策略 EX02 独立实例：
+   http://127.0.0.1:8785/tasks?project_id=prj_07bedc3084534cdea8427aa31f5d6179&task_id=task_de06ac5f3af5401a82cc5c9a337a4f45
+   未启动时：start_phoenix.bat --data-root .ex02 --port 8785
+   全部本轮任务与结果集中在短目录 .ex02，七个运行文件平铺；原项目、EX01 和历史结果保留。
+   Sol 设计和独立验收，DeepSeek Flash 1017 限额方案实施，各阶段单独触发。
+   归一化复权工程检查不等于真实送转股和分红会计，不运行历史收益回测。
+   验证记录：docs\verification\EX02_20261028.md
+
+   EX01 已验收实例：
+   http://127.0.0.1:8784/tasks?project_id=prj_22ce649923d04b7684c37756b67adbde&task_id=task_e923f29dbff94d11bc437b2e89f94ced
+   未启动时：start_phoenix.bat --data-root .model_committee_backups/ex01 --port 8784
+   Sol 设计和独立验收，DeepSeek Flash 1017 提出代码；批准、应用、测试、复核各自触发。
+   只处理独立副本的 EX01，不覆盖原项目、不运行历史收益回测，也没有定时续跑。
+
+6. 根目录的 .py 文件是程序依赖，无需逐个运行。
+   模型配置、密钥、collaboration_data 和 P3 样例数据均须保留。
+   DeepSeek 当前使用 Flash 1017，旧 Pro 已禁用。
+
+7. 历史文件已统一归档，不再散落原目录。
+   位置：.model_committee_backups\cleanup_20261027_185001
+   可阅读其中 README.txt 查看清单和恢复方法。
+
+详细说明见 README.md。各工程阶段仍需人工触发，生产发布未授权。

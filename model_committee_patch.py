@@ -2,15 +2,28 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
 import tempfile
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+
+def native_io_path(path: str | Path) -> Path:
+    """Keep recorded paths portable while allowing Windows backup file I/O."""
+    target = Path(path)
+    if os.name != "nt":
+        return target
+    value = str(target.absolute())
+    if value.startswith("\\\\?\\"):
+        return target
+    return Path("\\\\?\\UNC\\" + value[2:] if value.startswith("\\\\") else "\\\\?\\" + value)
 
 
 @dataclass
@@ -59,10 +72,23 @@ class ControlledPatchWorkflow:
         (re.compile(r"\b(api[_-]?key|password|secret|token)\b", re.IGNORECASE), "Mentions secret-bearing fields."),
     ]
 
-    def __init__(self, workspace_root: str | Path) -> None:
+    def __init__(
+        self,
+        workspace_root: str | Path,
+        *,
+        command_runner=None,
+        temp_root: str | Path | None = None,
+        compact_backups: bool = False,
+    ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.backup_root = self.workspace_root / ".model_committee_backups"
         self.session_root = self.workspace_root / "patch_sessions"
+        self._run = command_runner or subprocess.run
+        # Server-owned workspace policy; existing callers keep historical names.
+        self.compact_backups = compact_backups
+        self.temp_root = Path(temp_root).resolve() if temp_root is not None else None
+        if self.temp_root is not None:
+            self.temp_root.mkdir(parents=True, exist_ok=True)
 
     def relative_path(self, path: str | Path) -> str:
         item = Path(path).expanduser()
@@ -261,11 +287,18 @@ class ControlledPatchWorkflow:
         ok, paths, message = self.validate_patch_paths(patch_text, allowed_paths=allowed_paths)
         if not ok:
             return PatchApplyResult(False, message, touched_files=paths, analysis=analysis)
-        with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False, encoding="utf-8") as handle:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            suffix=".diff",
+            delete=False,
+            encoding="utf-8",
+            dir=self.temp_root,
+            newline="\n" if self.temp_root is not None else None,
+        ) as handle:
             handle.write(patch_text)
             patch_path = handle.name
         try:
-            check = subprocess.run(
+            check = self._run(
                 ["git", "apply", "--check", patch_path],
                 cwd=str(self.workspace_root),
                 text=True,
@@ -680,18 +713,30 @@ class ControlledPatchWorkflow:
         return payload
 
     def create_backup(self, relative_paths: Iterable[str]) -> str:
-        stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_dir = self.backup_root / stamp
+        for _ in range(8):
+            stamp = (
+                "b_" + uuid.uuid4().hex[:16]
+                if self.compact_backups
+                else _dt.datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex
+            )
+            backup_dir = self.backup_root / stamp
+            try:
+                native_io_path(backup_dir).mkdir(parents=True, exist_ok=False)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise FileExistsError("Could not allocate a unique managed backup directory.")
         files_dir = backup_dir / "files"
-        files_dir.mkdir(parents=True, exist_ok=True)
+        native_io_path(files_dir).mkdir(exist_ok=False)
         manifest: list[dict[str, Any]] = []
         for rel in relative_paths:
             source = (self.workspace_root / rel).resolve()
             destination = files_dir / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
+            native_io_path(destination.parent).mkdir(parents=True, exist_ok=True)
             existed = source.exists()
             if existed and source.is_file():
-                shutil.copy2(source, destination)
+                shutil.copy2(native_io_path(source), native_io_path(destination))
             manifest.append(
                 {
                     "relative_path": rel,
@@ -699,7 +744,7 @@ class ControlledPatchWorkflow:
                     "backup_path": str(destination) if existed else "",
                 }
             )
-        (backup_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        native_io_path(backup_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         return str(backup_dir)
 
     def start_session(
@@ -767,11 +812,18 @@ class ControlledPatchWorkflow:
             return check_result
         paths = list(check_result.touched_files or [])
         backup_dir = self.create_backup(paths)
-        with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False, encoding="utf-8") as handle:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            suffix=".diff",
+            delete=False,
+            encoding="utf-8",
+            dir=self.temp_root,
+            newline="\n" if self.temp_root is not None else None,
+        ) as handle:
             handle.write(patch_text)
             patch_path = handle.name
         try:
-            apply = subprocess.run(
+            apply = self._run(
                 ["git", "apply", patch_path],
                 cwd=str(self.workspace_root),
                 text=True,
@@ -835,18 +887,18 @@ class ControlledPatchWorkflow:
         manifest_path = backup_path / "manifest.json"
         if not manifest_path.exists():
             return PatchApplyResult(False, "Backup manifest not found.")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(native_io_path(manifest_path).read_text(encoding="utf-8"))
         restored: list[str] = []
         for item in manifest:
             rel = str(item.get("relative_path") or "")
             if not rel:
                 continue
             target = (self.workspace_root / rel).resolve()
-            target.parent.mkdir(parents=True, exist_ok=True)
+            native_io_path(target.parent).mkdir(parents=True, exist_ok=True)
             if item.get("existed"):
                 backup_file = Path(str(item.get("backup_path") or ""))
-                if backup_file.exists():
-                    shutil.copy2(backup_file, target)
+                if native_io_path(backup_file).exists():
+                    shutil.copy2(native_io_path(backup_file), native_io_path(target))
                     restored.append(rel)
             elif target.exists():
                 target.unlink()

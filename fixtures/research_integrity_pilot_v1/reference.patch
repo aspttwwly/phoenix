@@ -1,0 +1,30 @@
+diff --git a/osc_optimizer/scripts/research_evidence_integrity.py b/osc_optimizer/scripts/research_evidence_integrity.py
+--- a/osc_optimizer/scripts/research_evidence_integrity.py
++++ b/osc_optimizer/scripts/research_evidence_integrity.py
+@@ -43,11 +43,23 @@
+     if str(v) not in ['True','False']:raise ValueError('布尔字段无效或缺失')
+     return str(v)=='True'
+ def relative_hashes(values):
++    if not isinstance(values, dict):
++        raise ValueError('清单必须是映射')
+     result={}
++    seen=set()
+     for key,value in values.items():
+-        key=key.replace('\\','/')
+-        if key in result:raise ValueError('清单路径归一化后重复')
+-        result[key]=value
++        if not isinstance(key, str):
++            raise ValueError('清单路径必须是文本')
++        name=key.replace('\\','/')
++        if (not name or name.strip()!=name or name.startswith('/') or ':' in name
++            or any(part in {'', '.', '..'} for part in name.split('/'))
++            or any(ord(char)<32 or ord(char)==127 for char in name)):
++            raise ValueError('清单路径必须是安全的相对路径')
++        alias=name.casefold()
++        if alias in seen:
++            raise ValueError('清单路径归一化后重复')
++        seen.add(alias)
++        result[name]=value
+     return result
+ def inspect_account(folder,deep=False):
+     issues=[];folder=Path(folder)

@@ -1,0 +1,10 @@
+{
+  "schema": "phoenix_synthetic_backtest_v1",
+  "hypothesis": "A one-period delayed upward signal outperforms buy-and-hold on this fixed synthetic sample after fees.",
+  "fee_per_turnover": 0.001,
+  "signal_lag_periods": 1,
+  "warmup_periods": 2,
+  "baseline": "buy_and_hold",
+  "metrics": ["total_return", "max_drawdown", "turnover", "holdout_return"],
+  "stopping_rule": "One deterministic run per implementation; no parameter search."
+}

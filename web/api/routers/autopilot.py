@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from web.api.auth import verify_api_key
 from web.api.deps import get_stage_plan_store
@@ -12,13 +12,15 @@ from web.api.models import AutopilotStartRequest, AutopilotStatusResponse
 
 router = APIRouter(tags=["autopilot"])
 
-# In-memory autopilot state (a full implementation would persist this)
+# This Web API does not yet control a worker or observe the desktop GUI loop.
 _autopilot_state: dict[str, Any] = {
     "running": False,
     "current_cycle": 0,
     "max_cycles": 0,
     "stage_plan_id": "",
-    "last_action": "idle",
+    "last_action": "not_implemented",
+    "execution_available": False,
+    "message": "网页自动执行尚未接通；此接口不会启动或停止任务，也未核验桌面端的运行状态。",
 }
 
 
@@ -27,44 +29,30 @@ async def start_autopilot(
     request: AutopilotStartRequest,
     _key: str | None = Depends(verify_api_key),
 ) -> dict[str, Any]:
-    """Start an autopilot loop.
-
-    Note: Full autopilot execution is complex and stateful.  This endpoint
-    records the intent and returns the current status.  A full implementation
-    would run the loop in a background task and push updates via WebSocket.
-    """
-    _autopilot_state.update(
-        {
-            "running": True,
-            "current_cycle": 0,
-            "max_cycles": request.max_cycles,
-            "stage_plan_id": request.stage_plan_id or "",
-            "last_action": "starting",
-        }
+    """Fail explicitly until Web execution is connected to a real worker."""
+    raise HTTPException(
+        status_code=501,
+        detail={"code": "not_implemented", "operation": "autopilot.start", "message": _autopilot_state["message"]},
     )
-    return _autopilot_state
 
 
 @router.post("/stop")
 async def stop_autopilot(
     _key: str | None = Depends(verify_api_key),
 ) -> dict[str, Any]:
-    """Stop the running autopilot loop."""
-    _autopilot_state.update(
-        {
-            "running": False,
-            "last_action": "stopped by user",
-        }
+    """Do not claim that an unobserved process has been stopped."""
+    raise HTTPException(
+        status_code=501,
+        detail={"code": "not_implemented", "operation": "autopilot.stop", "message": _autopilot_state["message"]},
     )
-    return _autopilot_state
 
 
 @router.get("/status", response_model=AutopilotStatusResponse)
 async def autopilot_status(
     _key: str | None = Depends(verify_api_key),
 ) -> dict[str, Any]:
-    """Get current autopilot status."""
-    return _autopilot_state
+    """Describe Web capability, not the unobserved desktop Autopilot state."""
+    return dict(_autopilot_state)
 
 
 @router.get("/stage-plans")

@@ -12,6 +12,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from deepseek_model_policy import assert_deepseek_model_allowed
+
 ANTHROPIC_VERSION = "2023-06-01"
 
 
@@ -51,6 +53,8 @@ class AnthropicClient:
         url: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if isinstance(payload, dict) and "model" in payload:
+            assert_deepseek_model_allowed(payload["model"], provider_name=self.provider_name, base_url=url)
         body = None if payload is None else json.dumps(payload).encode("utf-8")
         api_key = self._api_key()
         headers: dict[str, str] = {

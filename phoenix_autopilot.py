@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,13 @@ try:
     from .phoenix_reliability import ProviderReliabilityStore
     from .phoenix_research import PhoenixResearchStore
     from .phoenix_stage_plan import PhoenixStagePlanStore
+    from .review_result import (
+        aggregate_review_results,
+        review_gate_passed,
+        review_report_instructions,
+        review_subject_hash,
+        verification_evidence_valid,
+    )
 except ImportError:  # pragma: no cover - supports running as a script.
     from model_committee import CommitteeRunner, explain_provider_error
     from model_committee_patch import ControlledPatchWorkflow
@@ -26,6 +34,13 @@ except ImportError:  # pragma: no cover - supports running as a script.
     from phoenix_reliability import ProviderReliabilityStore
     from phoenix_research import PhoenixResearchStore
     from phoenix_stage_plan import PhoenixStagePlanStore
+    from review_result import (
+        aggregate_review_results,
+        review_gate_passed,
+        review_report_instructions,
+        review_subject_hash,
+        verification_evidence_valid,
+    )
 
 
 DEFAULT_AUTOPILOT_CONFIG: dict[str, Any] = {
@@ -235,6 +250,12 @@ class PhoenixAutopilot:
             decision=decision,
         )
         runtime_errors.extend(record_errors)
+        if record_errors:
+            decision = {
+                **decision,
+                "status": "BLOCKED",
+                "summary": "Acceptance evidence could not be preserved; inspect the recorded write errors.",
+            }
         checkpoint = self._git_checkpoint(cycle_id, decision)
         stage_plan_state = self._safe_record_stage_plan_cycle(
             plan=stage_plan,
@@ -1468,6 +1489,28 @@ class PhoenixAutopilot:
                     manifest=manifest,
                     memory_context=memory_context,
                 )
+            expected_subject, review_evidence, review_snapshot = self._patch_review_materials(
+                current_work_order, inputs, diff_text, manifest
+            )
+            if isinstance(semantic_gate.get("reviews"), list):
+                # Recheck raw participant reports against current trusted input;
+                # callers cannot authorize apply by supplying qualified flags.
+                expected_models = self._patch_loop_semantic_review_models()
+                expected_runner = CommitteeRunner(
+                    self._committee_config_for_models(expected_models), self.committee_config_path
+                )
+                rebound = aggregate_review_results(
+                    semantic_gate["reviews"],
+                    expected_subject_hash=expected_subject,
+                    evidence_refs=review_evidence,
+                    required_evidence_refs=review_evidence,
+                    required_aliases=expected_models,
+                    required_participants=expected_runner.expected_review_participants(expected_models),
+                    dry_run=bool(semantic_gate.get("dry_run")),
+                    subject_current=self._review_material_available(review_snapshot),
+                )
+                semantic_gate.update(rebound)
+                semantic_gate["ok"] = review_gate_passed(rebound)
             semantic_apply_blocked = bool(semantic_review_required and not semantic_gate.get("ok"))
             semantic_gate["apply_blocked"] = semantic_apply_blocked
             semantic_files = self._write_patch_semantic_review(session_id, semantic_gate)
@@ -2610,6 +2653,29 @@ class PhoenixAutopilot:
             + "\n\nReturn sections: findings, repair plan, ```diff patch proposal```, risks, verification command."
         )
 
+    def _patch_review_materials(
+        self,
+        work_order: dict[str, Any],
+        inputs: dict[str, Any],
+        diff_text: str,
+        manifest: dict[str, Any],
+    ) -> tuple[str, dict[str, str], dict[str, Any]]:
+        snapshot = self._review_code_snapshot(list(inputs.get("target_files") or []))
+        scope = {
+            "work_order_id": work_order.get("work_order_id"),
+            "requirement": inputs.get("requirement"),
+            "editable_paths": inputs.get("editable_paths") or [],
+            "touched_files": manifest.get("touched_files") or [],
+        }
+        subject_hash = review_subject_hash(
+            {"kind": "patch_semantic", "diff": diff_text, "scope": scope, "code": snapshot}
+        )
+        evidence = {
+            f"diff:{review_subject_hash(diff_text)}": "Exact proposed diff supplied below; tests have not run yet.",
+            f"scope:{review_subject_hash(scope)}": json.dumps(scope, ensure_ascii=False, sort_keys=True),
+        }
+        return subject_hash, evidence, snapshot
+
     def _run_patch_semantic_review(
         self,
         *,
@@ -2636,9 +2702,11 @@ class PhoenixAutopilot:
                 )
                 or {}
             )
+        subject_hash, evidence, snapshot = self._patch_review_materials(work_order, inputs, diff_text, manifest)
         task = self._patch_semantic_review_task(work_order, inputs, diff_text, manifest, memory_context=memory_context)
         try:
             runner = CommitteeRunner(self._committee_config_for_models(models), self.committee_config_path)
+            expected_participants = runner.expected_review_participants(models)
             payload = runner.run(
                 task=task,
                 mode="review",
@@ -2648,10 +2716,18 @@ class PhoenixAutopilot:
                 dry_run=not allow_remote,
                 max_workers=1,
             )
-            report_path = Path(str(payload.get("report_path") or ""))
-            report = report_path.read_text(encoding="utf-8", errors="replace") if report_path.exists() else ""
-            review = self._semantic_review_from_payload(payload, report, dry_run=not allow_remote)
-            review["report_path"] = str(report_path) if report_path else ""
+            review = self._semantic_review_from_payload(
+                payload,
+                "",
+                dry_run=not allow_remote or payload.get("dry_run") is not False,
+                subject_hash=subject_hash,
+                evidence_refs=tuple(evidence),
+                required_aliases=models,
+                required_participants=expected_participants,
+                subject_current=self._review_material_available(snapshot)
+                and snapshot == self._review_code_snapshot(list(inputs.get("target_files") or [])),
+            )
+            review["report_path"] = str(payload.get("report_path") or "")
             review["models"] = models
             return review
         except Exception as exc:
@@ -2685,13 +2761,10 @@ class PhoenixAutopilot:
             "check_ok": bool((manifest.get("check") or {}).get("ok")),
             "approval_state": manifest.get("approval_state"),
         }
+        subject_hash, evidence, _snapshot = self._patch_review_materials(work_order, inputs, diff_text, manifest)
         return (
             "You are the second-model semantic review gate for Phoenix Autopilot.\n"
             "Your job is to decide whether this patch is safe to apply, not to generate a new patch.\n\n"
-            "Return the first line exactly as one of:\n"
-            "VERDICT: APPROVE\n"
-            "VERDICT: BLOCK\n"
-            "VERDICT: NEEDS_CHANGES\n\n"
             "Approve only if the diff is semantically aligned with the Work Order, stays inside the editable scope, "
             "does not broaden behavior unexpectedly, and the verification plan is adequate. Block if there is any "
             "scope, safety, data-loss, secret, runtime, or unclear behavior risk.\n\n"
@@ -2707,41 +2780,34 @@ class PhoenixAutopilot:
             + "\n\nPatch proposal:\n```diff\n"
             + diff_text.strip()
             + "\n```\n\n"
-            "After the VERDICT line, include: key evidence, semantic risks, scope check, and required fixes."
+            + review_report_instructions(subject_hash, evidence)
         )
 
-    def _semantic_review_from_payload(self, payload: dict[str, Any], report: str, *, dry_run: bool) -> dict[str, Any]:
-        outputs = []
-        verdicts = []
-        for item in payload.get("results") or []:
-            text = str(item.get("output") or "")
-            if text.strip():
-                outputs.append(text)
-                verdicts.append(self._parse_semantic_verdict(text))
-        verdict = "BLOCK"
-        if any(item == "BLOCK" for item in verdicts):
-            verdict = "BLOCK"
-        elif any(item == "NEEDS_CHANGES" for item in verdicts):
-            verdict = "NEEDS_CHANGES"
-        elif any(item == "APPROVE" for item in verdicts):
-            verdict = "APPROVE"
-        elif report:
-            verdict = self._parse_semantic_verdict(report)
-        reason = self._semantic_review_reason(outputs or [report])
-        ok = bool(verdict == "APPROVE" and not dry_run)
-        if dry_run:
-            reason = "Semantic review was dry-run; apply cannot be approved without a live model verdict."
-        return (
-            self._normalize_patch_semantic_review(
-                {
-                    "ok": ok,
-                    "verdict": verdict,
-                    "reason": reason,
-                    "dry_run": dry_run,
-                }
-            )
-            or {}
+    def _semantic_review_from_payload(
+        self,
+        payload: dict[str, Any],
+        report: str,
+        *,
+        dry_run: bool,
+        subject_hash: str = "",
+        evidence_refs: tuple[str, ...] = (),
+        required_aliases: list[str] | None = None,
+        required_participants: list[tuple[str, str]] | None = None,
+        subject_current: bool = False,
+    ) -> dict[str, Any]:
+        # The synthesized report is not an independent reviewer and cannot
+        # override missing, failed, or conflicting participant results.
+        summary = aggregate_review_results(
+            payload.get("results"),
+            expected_subject_hash=subject_hash,
+            evidence_refs=evidence_refs,
+            required_evidence_refs=evidence_refs,
+            required_aliases=required_aliases or (),
+            required_participants=required_participants or (),
+            dry_run=dry_run,
+            subject_current=subject_current,
         )
+        return {**summary, "schema": "phoenix_patch_semantic_review_v1", "ok": review_gate_passed(summary)}
 
     def _parse_semantic_verdict(self, text: str) -> str:
         match = re.search(r"(?im)^\s*VERDICT\s*:\s*(APPROVE|BLOCK|NEEDS_CHANGES)\b", text)
@@ -2760,14 +2826,28 @@ class PhoenixAutopilot:
     def _normalize_patch_semantic_review(self, review: dict[str, Any] | None) -> dict[str, Any] | None:
         if review is None:
             return None
-        verdict = str(review.get("verdict") or ("APPROVE" if review.get("ok") else "BLOCK")).strip().upper()
-        if verdict not in {"APPROVE", "BLOCK", "NEEDS_CHANGES"}:
-            verdict = "BLOCK"
+        verdict = str(review.get("verdict") or "UNVERIFIED").strip().upper()
+        if verdict not in {"APPROVE", "BLOCK", "NEEDS_CHANGES", "ISSUES", "NEEDS_DECISION", "UNVERIFIED"}:
+            verdict = "UNVERIFIED"
         normalized = dict(review)
         normalized.setdefault("schema", "phoenix_patch_semantic_review_v1")
         normalized.setdefault("created_at", _utc_now())
         normalized["verdict"] = verdict
-        normalized["ok"] = bool(normalized.get("ok") and verdict == "APPROVE" and not normalized.get("dry_run"))
+        if isinstance(normalized.get("reviews"), list):
+            reparsed = aggregate_review_results(
+                normalized["reviews"],
+                expected_subject_hash=str(normalized.get("subject_hash") or ""),
+                evidence_refs=normalized.get("evidence_refs") or (),
+                required_evidence_refs=normalized.get("evidence_refs") or (),
+                required_participants=[tuple(item) for item in normalized.get("expected_participants") or ()],
+                dry_run=bool(normalized.get("dry_run")),
+                subject_current=normalized.get("subject_match") is True,
+            )
+            normalized.update(reparsed)
+        normalized["ok"] = bool(normalized.get("reviews")) and review_gate_passed(normalized)
+        if verdict == "APPROVE" and not normalized["ok"]:
+            normalized["verdict"] = "UNVERIFIED"
+            normalized["reason"] = "Legacy or incomplete semantic approval is not bound to review material."
         normalized.setdefault("reason", "")
         normalized.setdefault("models", [])
         normalized.setdefault("dry_run", False)
@@ -3190,6 +3270,44 @@ class PhoenixAutopilot:
                 )
         return checks
 
+    def _review_code_snapshot(self, files: list[str]) -> dict[str, Any]:
+        """Fingerprint review inputs without storing source or credential values."""
+        head = self._run_git(["rev-parse", "HEAD"])
+        source_files: dict[str, Any] = {}
+        for raw in files:
+            path = Path(raw)
+            if not path.is_absolute():
+                path = self.root / path
+            path = path.resolve()
+            try:
+                relative = path.relative_to(self.root.resolve()).as_posix()
+            except ValueError:
+                source_files[str(raw)] = {"unavailable": "outside_project_root"}
+                continue
+            if path.name.lower() in ControlledPatchWorkflow.blocked_file_names or ".git" in path.parts:
+                source_files[relative] = {"unavailable": "private_or_managed_file"}
+                continue
+            try:
+                source_files[relative] = (
+                    {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                    if path.is_file()
+                    else {"unavailable": "missing_file"}
+                )
+            except OSError:
+                source_files[relative] = {"unavailable": "unreadable_file"}
+        return {
+            "head": str(head.get("stdout") or "").strip() if head.get("returncode") == 0 else None,
+            "files": source_files,
+        }
+
+    @staticmethod
+    def _review_material_available(snapshot: dict[str, Any]) -> bool:
+        materials = snapshot.get("files") or {}
+        return bool(materials) and all(
+            isinstance(item, dict) and isinstance(item.get("sha256"), str) and len(item["sha256"]) == 64
+            for item in materials.values()
+        )
+
     def _run_committee_review(
         self,
         stage: str,
@@ -3200,10 +3318,30 @@ class PhoenixAutopilot:
         verification: list[dict[str, Any]],
     ) -> dict[str, Any]:
         allow_remote = bool(self.autopilot_config.get("allow_remote_calls", True))
-        task = self._committee_task(stage, target, health, verification)
         files = self._review_files(stage)
+        snapshot = self._review_code_snapshot(files)
+        subject = {
+            "kind": "autopilot_acceptance",
+            "cycle_id": cycle_id,
+            "stage": stage,
+            "target": target,
+            "goal": self.autopilot_config.get("self_iteration_goal")
+            or DEFAULT_AUTOPILOT_CONFIG["self_iteration_goal"],
+            "code": snapshot,
+            "verification": verification,
+        }
+        subject_hash = review_subject_hash(subject)
+        evidence = {
+            f"verification:{index}:{review_subject_hash(item)}": json.dumps(item, ensure_ascii=False, sort_keys=True)
+            for index, item in enumerate(verification, start=1)
+        }
+        required_refs = tuple(evidence)
+        task = self._committee_task(stage, target, health, verification) + "\n\n" + review_report_instructions(
+            subject_hash, evidence
+        )
         try:
             runner = CommitteeRunner(self._committee_config_for_models(models), self.committee_config_path)
+            expected_participants = runner.expected_review_participants(models or None)
             payload = runner.run(
                 task=task,
                 mode="review",
@@ -3214,19 +3352,36 @@ class PhoenixAutopilot:
                 max_workers=1,
             )
             report_path = str(payload.get("report_path") or "")
-            deepseek_ok = self._deepseek_ok(payload)
-            all_results_ok = all(bool(item.get("ok")) for item in payload.get("results", []))
+            summary = aggregate_review_results(
+                payload.get("results"),
+                expected_subject_hash=subject_hash,
+                evidence_refs=evidence,
+                required_evidence_refs=required_refs,
+                required_aliases=models or payload.get("models") or (),
+                required_participants=expected_participants,
+                dry_run=not allow_remote or payload.get("dry_run") is not False,
+                subject_current=bool(snapshot.get("head"))
+                and self._review_material_available(snapshot)
+                and snapshot == self._review_code_snapshot(files),
+            )
             return {
-                "ok": all_results_ok,
-                "deepseek_ok": deepseek_ok,
-                "dry_run": not allow_remote,
+                **summary,
+                "deepseek_ok": self._deepseek_ok(summary),
                 "report_path": report_path,
                 "models": models,
+                "source_snapshot": snapshot,
                 "error": "",
             }
         except Exception as exc:
             return {
                 "ok": False,
+                "transport_ok": False,
+                "report_valid": False,
+                "subject_match": False,
+                "evidence_valid": False,
+                "verdict": "UNVERIFIED",
+                "subject_hash": subject_hash,
+                "reason": str(exc),
                 "deepseek_ok": False,
                 "dry_run": not allow_remote,
                 "report_path": "",
@@ -3356,29 +3511,25 @@ class PhoenixAutopilot:
 
     def _deepseek_ok(self, payload: dict[str, Any]) -> bool:
         deepseek_provider_ids = self._deepseek_provider_ids()
-        for item in payload.get("results", []):
-            if str(item.get("provider") or "") in deepseek_provider_ids and item.get("ok"):
-                return True
-            marker = " ".join(str(item.get(key) or "") for key in ("alias", "provider", "model")).lower()
-            if "deepseek" in marker and item.get("ok"):
+        for item in payload.get("reviews", []):
+            if str(item.get("provider") or "") in deepseek_provider_ids and review_gate_passed(item):
                 return True
         return False
 
     def _decision(self, verification: list[dict[str, Any]], committee: dict[str, Any]) -> dict[str, Any]:
-        verification_ok = all(item.get("ok") for item in verification) if verification else False
+        verification_ok = verification_evidence_valid(verification)
         require_deepseek = bool(self.autopilot_config.get("require_deepseek", True))
         deepseek_ok = bool(committee.get("deepseek_ok"))
-        if verification_ok and (not require_deepseek or deepseek_ok) and committee.get("ok"):
+        committee_ok = review_gate_passed(committee)
+        if verification_ok and (not require_deepseek or deepseek_ok) and committee_ok:
             status = "PASS"
             summary = "Verification and committee gates passed."
+        elif verification_ok and committee.get("dry_run"):
+            status = "NEEDS_ATTENTION"
+            summary = "Local verification passed, but live DeepSeek acceptance is still required; dry runs cannot pass."
         elif verification_ok and (not require_deepseek or deepseek_ok):
             status = "NEEDS_ATTENTION"
             summary = "Core gates passed, but at least one committee participant reported an issue."
-        elif verification_ok and require_deepseek and committee.get("dry_run") and not deepseek_ok:
-            status = "NEEDS_ATTENTION"
-            summary = (
-                "Local verification passed, but live DeepSeek acceptance is still required because this was a dry run."
-            )
         else:
             status = "BLOCKED"
             summary = "Required verification or DeepSeek acceptance did not pass."
@@ -3388,7 +3539,13 @@ class PhoenixAutopilot:
             "verification_ok": verification_ok,
             "deepseek_required": require_deepseek,
             "deepseek_ok": deepseek_ok,
-            "committee_ok": bool(committee.get("ok")),
+            "committee_ok": committee_ok,
+            "transport_ok": committee.get("transport_ok") is True,
+            "report_valid": committee.get("report_valid") is True,
+            "review_verdict": committee.get("verdict", "UNVERIFIED"),
+            "subject_match": committee.get("subject_match") is True,
+            "evidence_valid": committee.get("evidence_valid") is True,
+            "review_subject_hash": committee.get("subject_hash", ""),
         }
 
     def _write_records(

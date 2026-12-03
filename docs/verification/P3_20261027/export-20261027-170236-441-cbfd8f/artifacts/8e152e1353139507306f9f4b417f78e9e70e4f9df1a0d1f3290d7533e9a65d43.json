@@ -1,0 +1,98 @@
+{
+  "actual_fingerprint": "9130b22c3ae3548b4c588b81305308d02b9b5de4a5fcedcbb91ccfff736bda4c",
+  "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+  "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+  "expected": {
+    "baseline_return": 0.10000000000000009,
+    "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+    "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+    "hypothesis_supported": false,
+    "metrics": {
+      "holdout_return": -0.04873891154945864,
+      "max_drawdown": -0.0900731825962322,
+      "total_return": -0.0900731825962322,
+      "turnover": 10
+    },
+    "observations": 12,
+    "research_result": "not_supported_on_synthetic_sample",
+    "schema": "phoenix_synthetic_backtest_result_v1",
+    "seed": 0,
+    "split": {
+      "holdout": [
+        8,
+        12
+      ],
+      "training": [
+        0,
+        5
+      ],
+      "validation": [
+        5,
+        8
+      ]
+    },
+    "synthetic_only": true
+  },
+  "matched": false,
+  "method": {
+    "adapter_id": "recoverable_sample_v1",
+    "fee_rate": 0.001,
+    "parameters_locked": true,
+    "random_seed": 0,
+    "signal_lag_periods": 1,
+    "train_validation_split": {
+      "holdout": [
+        8,
+        12
+      ],
+      "training": [
+        0,
+        5
+      ],
+      "validation": [
+        5,
+        8
+      ]
+    },
+    "warmup_periods": 2
+  },
+  "method_id": "recoverable_sample_lag_oracle_v1",
+  "mismatches": [
+    {
+      "expected": -0.0900731825962322,
+      "field": "metrics.total_return",
+      "observed": 0.16295146991890408
+    },
+    {
+      "expected": -0.0900731825962322,
+      "field": "metrics.max_drawdown",
+      "observed": -0.001000000000000112
+    },
+    {
+      "expected": 10,
+      "field": "metrics.turnover",
+      "observed": 9
+    },
+    {
+      "expected": -0.04873891154945864,
+      "field": "metrics.holdout_return",
+      "observed": 0.05243113820894396
+    },
+    {
+      "expected": false,
+      "field": "hypothesis_supported",
+      "observed": true
+    },
+    {
+      "expected": "not_supported_on_synthetic_sample",
+      "field": "research_result",
+      "observed": "supported_on_synthetic_sample"
+    }
+  ],
+  "objective_sha256": "55b363a7ae3ab3a4d85666ef8b99ca3e9b3b7670bb5ebb56264d45b7f0695171",
+  "schema": "phoenix_synthetic_backtest_oracle_v1",
+  "tolerance": {
+    "absolute": 1e-12,
+    "relative": 1e-10
+  }
+}

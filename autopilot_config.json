@@ -13,7 +13,7 @@
     "deepseek_main"
   ],
   "models": [
-    "deepseek_v4_pro_remote"
+    "deepseek_flash_remote"
   ],
   "verification_commands": [
     [

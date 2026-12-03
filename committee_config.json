@@ -422,9 +422,9 @@
         "vision_model": false
       }
     },
-    "deepseek_v4_pro_remote": {
+    "deepseek_flash_remote": {
       "provider": "deepseek_main",
-      "model": "deepseek-v4-pro",
+      "model": "deepseek-flash",
       "roles": [
         "planner",
         "architecture_reviewer",
@@ -440,7 +440,7 @@
         "architecture",
         "model_eval"
       ],
-      "instructions": "DeepSeek V4 Pro 远程高质量席位。适合复杂推理、代码审查、调试诊断、架构权衡和最终关键判断；使用前需要填写 DeepSeek API key。",
+      "instructions": "DeepSeek V4.1 Flash 1017 远程高质量席位。适合复杂推理、代码审查、调试诊断、架构权衡和最终关键判断；使用前需要填写 DeepSeek API key。",
       "temperature": 0.2,
       "max_tokens": 4096,
       "reasoning_effort": "high",

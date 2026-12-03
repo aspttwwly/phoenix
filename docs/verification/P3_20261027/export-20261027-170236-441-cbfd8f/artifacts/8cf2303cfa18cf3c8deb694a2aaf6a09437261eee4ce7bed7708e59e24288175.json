@@ -1,0 +1,176 @@
+{
+  "delivery": {
+    "adapter_id": "recoverable_sample_v1",
+    "after_manifest": {
+      ".gitignore": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "cf669ff2b870f62e54c06a4c9f6e74c37948aa3e2d114b62bc782eec97e0e881",
+        "size": 27
+      },
+      "README.md": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "00c6e598cdaf4b1fd96dd864356041382598dbec581e6c1fc4aa5eb3ef9d75ca",
+        "size": 742
+      },
+      "config.json": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+        "size": 441
+      },
+      "data.json": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+        "size": 286
+      },
+      "run_checks.py": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "cd04b452962b08301e8351bd72ad991279bdd8963d4f4a480520261ca8c4e4eb",
+        "size": 3695
+      },
+      "strategy.py": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "3a1d636f4643fb3cb9cae2b5be8749907616caf230362b6b5702545c91dece37",
+        "size": 242
+      },
+      "test_strategy.py": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "29ba05ae792ad0f16b1a613bbb2e9ee76acdbf322bf513fa6433c3d2319214fa",
+        "size": 965
+      }
+    },
+    "approval_binding": {
+      "goal_hash": "f1b87270f2673dbb78f942a8a533d4913ea9fa9ff30ee59570028c9c370d2250",
+      "goal_revision_id": "goal_d9f9a55a9b144d74985ceab3b85e81a9",
+      "plan_hash": "ae897e27893859bf48f851aa7706dfe44827d8125770736b3cf9b3dcdd9addb9",
+      "plan_revision_id": "plan_09b5419815354deda4c9a56d41069c45"
+    },
+    "backup_dir": "D:\\AI_APP\\model_committee_v291\\.model_committee_backups\\p3_preview\\collaboration_data\\engineering_workspaces\\ews_679b8967338f09ec63f43cec\\.model_committee_backups\\20261027_165859_a31b11ec9bd440049ed419c7473cae64",
+    "backup_files": {
+      "files/strategy.py": "53a3d34561104d935456cea5a8623ae045b18e77c600482fba009a706ea66295",
+      "manifest.json": "742c27467f78b9a79916dc33823b5cb5163b9c0be2471187ebec852fb4c63092"
+    },
+    "backup_ref": "D:\\AI_APP\\model_committee_v291\\.model_committee_backups\\p3_preview\\collaboration_data\\engineering_workspaces\\ews_679b8967338f09ec63f43cec\\.model_committee_backups\\20261027_165859_a31b11ec9bd440049ed419c7473cae64",
+    "base_tree_hash": "87bd0f122c0c519a4f0dd95dd1cf536a086fbebdb9d93b070bdaf5c4d36e7d6e",
+    "baseline_commit": "94fd7de82464c9a26279c45e1c0bd9761f9c06e8",
+    "before_manifest": {
+      ".gitignore": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "cf669ff2b870f62e54c06a4c9f6e74c37948aa3e2d114b62bc782eec97e0e881",
+        "size": 27
+      },
+      "README.md": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "00c6e598cdaf4b1fd96dd864356041382598dbec581e6c1fc4aa5eb3ef9d75ca",
+        "size": 742
+      },
+      "config.json": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+        "size": 441
+      },
+      "data.json": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+        "size": 286
+      },
+      "run_checks.py": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "cd04b452962b08301e8351bd72ad991279bdd8963d4f4a480520261ca8c4e4eb",
+        "size": 3695
+      },
+      "strategy.py": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "53a3d34561104d935456cea5a8623ae045b18e77c600482fba009a706ea66295",
+        "size": 312
+      },
+      "test_strategy.py": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "29ba05ae792ad0f16b1a613bbb2e9ee76acdbf322bf513fa6433c3d2319214fa",
+        "size": 965
+      }
+    },
+    "changed_paths": [
+      "strategy.py"
+    ],
+    "code_hash": "3a1d636f4643fb3cb9cae2b5be8749907616caf230362b6b5702545c91dece37",
+    "command_registry_hash": "a9cab8eee5b1ef34bcb670c5163ec70261e38e9fe48f921f6b0e42fab616fc6b",
+    "config_hash": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+    "data_hash": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+    "delivery_bundle_hash": "bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2",
+    "delivery_id": "edel_caf71590e5e04c2f9b0abf4ed0145613",
+    "diff": "diff --git a/strategy.py b/strategy.py\nindex 8ff6ab0..b76a91e 100644\n--- a/strategy.py\n+++ b/strategy.py\n@@ -1,11 +1,8 @@\n-\"\"\"Deliberately faulty same-period signal for the recovery exercise.\"\"\"\n-\n-\n def positions(prices):\n     result = []\n     for index in range(len(prices)):\n         position = 0\n-        if index >= 1 and prices[index] > prices[index - 1]:\n+        if index >= 2 and prices[index - 1] > prices[index - 2]:\n             position = 1\n         result = result + [position]\n     return result\n",
+    "diff_hash": "f21ce273355e5d1299cec12199ee0d45727973d7f522aa5ffabd666e022d3c68",
+    "engineering_result": "unverified",
+    "environment_hash": "815cfa4d8328a29a640c0fb0e0d4c249ee16d37605b9988809be45fbe27fe224",
+    "manifest": {
+      ".gitignore": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "cf669ff2b870f62e54c06a4c9f6e74c37948aa3e2d114b62bc782eec97e0e881",
+        "size": 27
+      },
+      "README.md": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "00c6e598cdaf4b1fd96dd864356041382598dbec581e6c1fc4aa5eb3ef9d75ca",
+        "size": 742
+      },
+      "config.json": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "5eb2d34f9c01ef4d76553ca09a1528dcac02d2540af14a0312b3a0424506b3b5",
+        "size": 441
+      },
+      "data.json": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "f7eb2c52fc87f85d605ff9425bb92da3847a65b344db7838ed5a4c5885028184",
+        "size": 286
+      },
+      "run_checks.py": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "cd04b452962b08301e8351bd72ad991279bdd8963d4f4a480520261ca8c4e4eb",
+        "size": 3695
+      },
+      "strategy.py": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "3a1d636f4643fb3cb9cae2b5be8749907616caf230362b6b5702545c91dece37",
+        "size": 242
+      },
+      "test_strategy.py": {
+        "binary": false,
+        "kind": "file",
+        "sha256": "29ba05ae792ad0f16b1a613bbb2e9ee76acdbf322bf513fa6433c3d2319214fa",
+        "size": 965
+      }
+    },
+    "manifest_hash": "cf653771fc227fba0c19a8d5f551ec5e56c30dddfe2990195d7fce649f4e151c",
+    "parent_delivery_id": "edel_2247473f62a04f13a4a5274f673cca0e",
+    "patch_hash": "775924c2645b14204ac355a74d51879eb577de89b681f330a472dc5d2551e472",
+    "patch_sha256": "775924c2645b14204ac355a74d51879eb577de89b681f330a472dc5d2551e472",
+    "research_result": "unknown",
+    "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+    "tree_hash": "cf653771fc227fba0c19a8d5f551ec5e56c30dddfe2990195d7fce649f4e151c",
+    "workspace_id": "ews_679b8967338f09ec63f43cec",
+    "write_mode": "proposal_apply"
+  },
+  "executed": true,
+  "status": "succeeded",
+  "tree_stopped": true
+}

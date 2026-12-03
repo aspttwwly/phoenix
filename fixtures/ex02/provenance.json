@@ -1,0 +1,23 @@
+{
+  "data": "synthetic only; no original project write or market data",
+  "dependency_execution": "four exact original pure helper ASTs; no NumPy or full research replay",
+  "design": {
+    "job_id": "cjob_d3da552c8a5542238544f945c5218c03",
+    "message_id": "cmsg_8df25004170c43cd94cdff1ea4146bfa",
+    "run_id": "crun_bbf2cb5e3e7b461c954127f4a78ddb24",
+    "text_sha256": "e712ffd05bec7e9907e86776cd229c3996b53e56b9f660d5c2f26e009f99009e"
+  },
+  "layout": "flat captured source names; package names provided only in frozen harness",
+  "original_project": "D:\\00_quant_test\\01_Stock\\02_Inverse_Designed_Oscillation",
+  "parent_acceptance_id": "acceptance_ffdc51a4fe60439996b049e29aa44368",
+  "parent_adapter_id": "mr_ex01_v1",
+  "parent_delivery_id": "edel_c7814cad1b214fad83b4edd81184c2f5",
+  "parent_execute_sha256": "af2f565b1a3f7e39fad13a4a62202369e1ef0b7dbee26718272271ff47f31ce0",
+  "price_policy_status": "frozen after real GPT-6 Sol design and before DeepSeek implementation",
+  "schema": "phoenix_ex02_source_v1",
+  "source_files": {
+    "contracts.py": "b998acba0d8892c11b239f6dfa146b01fd579dc696ff2fdf8c3b1f5c5cdb7c3c",
+    "engine.py": "f8923ee5e776aa383ca04f431903662415173a813e538f177da93af4ea9376f4",
+    "execute.py": "af2f565b1a3f7e39fad13a4a62202369e1ef0b7dbee26718272271ff47f31ce0"
+  }
+}

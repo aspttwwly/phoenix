@@ -1,0 +1,67 @@
+# P4 首版验收矩阵与适用范围
+
+日期：2026-10-27，Asia/Shanghai。对应 [改造计划第 13 节](../AI_RD_COLLABORATION_REFACTOR_PLAN_V0_1.md) 的 A01–A26。
+
+这是一份逐场景的证据映射。历史真实联调、当前代码行为测试、故障注入和未启用功能分别列出，不用一次测试总数代替验收。本轮 A01 双浏览器/重启和 A25 运行中批准变化演练已补齐，首版已启用范围的验证收口结果如下。
+
+## 本轮收口概览
+
+| 检查 | 最终结果与证据 |
+| --- | --- |
+| Python 全套回归 | **619 项，617 通过、2 跳过，0 失败、0 错误**。[结果 JSON](../../.model_committee_backups/p4_verification/p4-final.json)、[完整日志](../../.model_committee_backups/p4_verification/p4-final.log)。两项跳过均为当前 Windows 账户缺少创建符号链接权限，不计为成功。 |
+| 前端行为测试 | **96/96 通过，0 失败、0 跳过**。[日志](../../.model_committee_backups/p4_verification/frontend-tests.log)。覆盖恢复读写边界、原编号人工核对、只读恢复副本例外启用与跨项目/归档任务关联阻断。 |
+| 生产构建 | Vite 生产构建通过。[日志](../../.model_committee_backups/p4_verification/frontend-build.log)。 |
+| 初始渲染检查 | **10 个路由、2 个核心工作区，0 警告**。[渲染结果](../../.model_committee_backups/p4_verification/ssr-verification.json)。服务端渲染不执行 mounted 钩子，不能替代本轮实际浏览器操作。 |
+| A01 双浏览器与服务重启 | IAB 与独立 Microsoft Edge 均读取同一任务版本 **3** 及同一条人工标记；[双浏览器证明](../../.model_committee_backups/p4_verification/cross-browser-proof.json)。服务进程 **38408 → 53840** 重启后，任务/讨论/工程规范化 JSON SHA-256 相同，`no_replay=true`；[重启证明](../../.model_committee_backups/p4_verification/restart-proof.json)。 |
+| A25 运行中批准变化 | 实际受管父/子进程存活后批准新目标，执行被中止、整树退出、日志保留、旧引用失效且不自动重派。[演练测试](../../tests/test_p4_approval_interrupt.py)及全量日志对应条目通过。 |
+
+本轮没有实施 P5，也没有开放通用任意项目写入、任意命令执行、`agent_workspace` 直接改码或真实交易。真实项目接入的已验收范围是旧控制器保持唯一执行所有者的观察与证据关联。
+
+## 证据层次
+
+- **历史真实记录**：[P1 持久化与人工流转](P1_20261027.md)、[P2 持续会话及重启](P2_20261027.md)、[P3 可恢复样例闭环](P3_20261027.md)。它们保持各自当时的工具、模型和环境，不改写成当前版本的新调用。
+- **本轮恢复演练**：[恢复后人工回滚证据](../../.model_committee_backups/p4_verification/restore-execution-proof.json)：新副本起初只读，核查后显式启用，仅在恢复副本内执行一次回滚；原数据库、原代码与证据不变，未派发模型。此证据证明恢复后的受控样例可继续人工操作，不能外推为任意项目都可执行。
+- **本轮真实项目接入**：[4173 接入证明](../../.model_committee_backups/p4_project_adapter_proof/summary.json)：原项目 `D:\00_quant_test\01_Stock\02_Inverse_Designed_Oscillation`，观察原控制器，并关联既有 `SCORE_PILOT` 运行 `e681d33c136a` 的 15 项证据、237,366 字节。执行所有者仍为 `legacy_4173`；来源结论为外部记录，Phoenix 工程结论保持 `unverified`，发布未授权。
+- **故障注入**：使用受管本地进程、SQLite 和当前测试进程自行绑定的 `127.0.0.1:0` HTTP 服务。HTTP 429 是注入的 `insufficient_quota` 回执，没有耗尽真实账户额度。
+- **不适用项**：`agent_workspace` 直接改码、远程 worker、自动返工、生产发布和交易权限均未启用。它们不记作通过。
+
+## A01–A26
+
+“覆盖”表示有明确的测试入口或真实证据，并已结合本轮上述全量执行结果核对。各行的实际适用范围仍须保留，不将替身/故障注入外推成真实研究结果或供应商承诺。
+
+| 编号 | 必须观察的行为 | 可核查证据 | 结论与范围 |
+| --- | --- | --- | --- |
+| A01 | 刷新、换浏览器、重启后保留目标、任务、消息、决定和下一步 | [本轮双浏览器证明](../../.model_committee_backups/p4_verification/cross-browser-proof.json)、[本轮服务重启证明](../../.model_committee_backups/p4_verification/restart-proof.json)；[P1 记录](P1_20261027.md)；[Store 测试](../../tests/test_collaboration_store.py) `test_refresh_and_new_store_preserve_records_and_cursor`；[恢复 API 测试](../../tests/test_operations.py) `test_restore_is_quarantined_until_manual_activation_and_records_survive_reopen` | **本轮通过。** IAB 与独立 Edge 实际读取相同任务版本 3 及同一人工消息。P4 服务 PID 38408→53840 重启后，任务、讨论、工程规范化 JSON SHA 完全一致，无自动重派。标记只作为人工记录保存，没有向模型投递。 |
+| A02 | 驳回新目标后，原批准目标仍有效 | [P1 记录](P1_20261027.md) 的目标 v1 批准、v2 驳回；[Store 测试](../../tests/test_collaboration_store.py) `test_draft_and_rejected_goal_never_replace_approved_goal`；[API 测试](../../tests/test_collaboration_api.py) `test_rejected_goal_proposal_preserves_approved_goal` | 覆盖。草案、驳回和当前批准指针分开，不依据模型意见替换目标。 |
+| A03 | 新想法进入收件箱，不改变在途任务或调用模型 | [P1 记录](P1_20261027.md) 的实际想法与人工记录；[Store 测试](../../tests/test_collaboration_store.py) `test_inbox_does_not_mutate_active_task_and_promotion_is_atomic`；[API 测试](../../tests/test_collaboration_api.py) `test_inbox_can_be_promoted_without_dispatching_work` | 覆盖。转为任务同样是独立人工操作。 |
+| A04 | 未批准或获批内容已改变，不能实施 | [P3 闭环](P3_20261027.md) 的逐份精确补丁批准；[Store 测试](../../tests/test_engineering_store.py) `test_exact_proposal_approval_is_required_and_patch_never_executes_in_command`；[Store 关卡](../../tests/test_collaboration_store.py) `test_unapproved_scope_invalid_paths_and_authority_fields_are_refused` | 覆盖，适用于首版 `proposal_apply` 和受限样例允许路径；没有开放任意 shell 或通用 Python。 |
+| A05 | 日志与执行进展增加，批准哈希不变 | [Store 测试](../../tests/test_collaboration_store.py) `test_pending_plan_and_dynamic_messages_do_not_change_approval_hash`；[工程测试](../../tests/test_engineering_store.py) `test_approval_binding_ignores_p2_chat_but_blocks_new_goal`；[P3 固定批准/交付证据](P3_20261027/export-20261027-170236-441-cbfd8f/summary.json) | 覆盖。动态对象版本可更新，批准内容、批准哈希和交付指纹分别保存。 |
+| A06 | 同任务多轮追问、重开页面后续接原角色会话，首轮不重跑 | [P2 真实联调](P2_20261027.md) 的 Codex、Qwen、DeepSeek 多轮及后台重启；[Worker 测试](../../tests/test_conversation_worker.py) `test_queued_second_turn_obtains_first_response_and_exact_native_session` | 覆盖本机已登记工具及角色。原生 ID、API 历史路线分别保存；实际模型无法回显时继续标未知。 |
+| A07 | A/B 任务交错时，会话、工作区和证据不串线 | [Store 测试](../../tests/test_collaboration_store.py) `test_sessions_are_isolated_by_task_and_role_without_native_execution`；[会话测试](../../tests/test_conversation_store.py) `test_same_role_and_task_history_do_not_leak_across_sessions`、`test_native_identity_cannot_cross_role_boundaries`；[服务测试](../../tests/test_conversation_service.py) `test_unknown_cross_task_session_is_rejected_before_writing` | 覆盖 SQLite/服务/替身执行层的任务隔离；没有以此宣称跨机共享目录或并发研究已验收。 |
+| A08 | 更换模型或原生会话丢失时，依据工作包新建替代会话并标来源 | [P2 真实 Qwen 交接恢复](P2_20261027.md)；[会话测试](../../tests/test_conversation_store.py) `test_replacement_handoff_preserves_prior_results_without_replaying_instructions`；[服务测试](../../tests/test_conversation_service.py) `test_recovery_uses_new_role_session_and_excludes_credentials` | 覆盖。替代会话不冒称原生会话恢复；旧结果保留，不重复派发旧指令。 |
+| A09 | 运行中消息排队，相同幂等键只生成一份作业，不虚报模型已读 | [P2 最终记录](P2_20261027.md) 的排队/未派发消息；[会话测试](../../tests/test_conversation_store.py) `test_message_idempotency_and_cas_keep_one_persistent_job`、`test_followup_queued_before_response_gets_completed_prior_api_history`、`test_session_start_is_not_a_message_ack_and_deltas_do_not_churn_task_cas` | 覆盖。排队、已派发、回复已观察和原生确认保留不同含义。 |
+| A10 | 无停止确认时保留取消请求或未知，不显示已安全结束 | [会话测试](../../tests/test_conversation_store.py) `test_cancel_before_dispatch_and_inflight_have_distinct_truthful_states`；[P4 恢复测试](../../tests/test_p4_recovery_budget.py) `test_live_or_unqueryable_native_tree_cannot_be_abandoned_via_service`、`test_unreadable_source_and_owner_do_not_fake_kill_on_close_proof` | 覆盖。证明本机受管树退出不等于证明 API 供应商已停止处理或计费。 |
+| A11 | 第二个写入者被拒；旧进程未核清不能抢占 | [P3 Windows 实证](P3_20261027.md)；[工程测试](../../tests/test_engineering_store.py) `test_live_recorded_process_blocks_release_and_takeover`；[原生树测试](../../tests/test_runner_process_tree.py) `test_owner_and_job_are_persisted_before_any_child_code_can_execute`、`test_hard_owner_exit_closes_job_and_kills_native_parent_and_grandchild`；[P4 测试](../../tests/test_p4_recovery_budget.py) `test_unreadable_or_missing_identity_is_not_evidence_of_process_exit` | 覆盖首版本机受管进程。PID 不存在、PID 已复用、查询失败分别处理；查询失败不能充当退出证明。 |
+| A12 | 越界新增/修改/删除阻断接受并保留现场 | [执行器测试](../../tests/test_engineering_executor.py) `test_actual_untracked_binary_deleted_and_fixed_harness_changes_are_rejected_and_preserved`、`test_proposal_does_not_write_actual_source_before_apply_and_blocks_python_escape` | 覆盖真实文件差异，包含未跟踪、二进制、删除及固定测试文件；不自动清除现场来制造干净状态。 |
+| A13 | 复核源代码只读，工具尝试受权限层限制 | [P2 权限探测说明](P2_20261027.md)；[Flash 路由权限证明](DeepSeek_Flash1017_20261027.md)；[Runner 测试](../../tests/test_runners.py) `test_cli_tool_requests_and_foreign_native_sessions_are_rejected`、`test_api_never_executes_a_tool_call_or_reports_it_completed`、`test_profile_exports_no_credential_refs_or_internal_paths_and_proof_is_model_bound` | 覆盖当前版本/profile 的原生 CLI 假供应商强制工具请求和服务读权限关卡。不是通用操作系统沙箱证明；复核代理直接写任意真实项目仍未开放。 |
+| A14 | 调用成功但模型否决/报告含糊，不能复核通过 | [P0 判定修复](P0_20261027.md)；[工程测试](../../tests/test_engineering_store.py) `test_report_booleans_without_completed_role_source_cannot_approve`；[前端判定测试](../../web/frontend/tests/patch-review-state.test.mjs) | 覆盖。transport、报告资格和实质 verdict 分别核对；不匹配或缺失保持未验证。 |
+| A15 | 模型称测试成功但缺匹配日志/版本，不能验收 | [工程测试](../../tests/test_engineering_store.py) `test_missing_or_modified_evidence_invalidates_dependent_conclusion`、`test_an_oracle_matched_flag_cannot_replace_a_recomputed_artifact_receipt`、`test_failed_test_is_not_promoted_by_summary_ok_or_exit_zero_text` | 覆盖。退出码 0、文本“pass”和人工布尔值均不能替代匹配证据。 |
+| A16 | C1 换为 C2，或数据/配置/环境/命令变化，旧结论失效 | [工程测试](../../tests/test_engineering_store.py) `test_new_delivery_invalidates_c1_evidence_and_fixed_is_only_a_claim_until_rechecked`、`test_environment_or_command_registration_change_invalidates_current_evidence`、`test_a_later_failed_stage_cannot_reuse_an_earlier_pass`；[P3 C1/C2 实证](P3_20261027.md) | 覆盖。历史结论保留来源，当前有效性另行投影。 |
+| A17 | 复核问题→修改→重测→新复核，问题逐项闭合 | [P3 完整闭环及 finding `same_period_signal_leak_v1`](P3_20261027.md)；[执行器测试](../../tests/test_engineering_executor.py) `test_real_fail_partial_rework_pass_backtest_and_verified_rollback`；[工程测试](../../tests/test_engineering_store.py) `test_new_delivery_invalidates_c1_evidence_and_fixed_is_only_a_claim_until_rechecked` | 已有真实小样例实证。实施者自述 fixed 仍待独立复核，不能直接消除 finding。 |
+| A18 | 工程通过、研究否定仍可完成归档，不自动降标准调参 | [P3 工程通过/研究否定/发布未授权](P3_20261027.md)；[工程测试](../../tests/test_engineering_store.py) `test_complete_acceptance_maps_every_criterion_and_can_record_negative_research` | 已有真实受控合成回测实证。收益数字不是实际策略的新研究结果。 |
+| A19 | API 额度不足、worker 崩溃、断连时保留证据，恢复先核查 | [P4 429 故障测试](../../tests/test_p4_quota.py) `test_http_429_insufficient_quota_is_one_request_generic_and_not_a_completion`、`test_worker_persists_quota_failure_and_cumulative_budget_without_replay_after_restart`；[Worker 测试](../../tests/test_conversation_worker.py) `test_lost_external_result_stays_unknown_and_is_never_automatically_replayed`；[P2 实际超时与恢复](P2_20261027.md) | 本地 429/insufficient_quota 故障注入通过：一次 POST，无重试，不泄露私密错误正文，持久 failed，重开后不重派且预算保留。没有故意耗尽真实供应商账户额度。崩溃与断连另有本机受管进程及历史联调证据。 |
+| A20 | 重复启动/刷新只生成一个 job，不重复回测 | [工程测试](../../tests/test_engineering_store.py) `test_command_cas_idempotency_and_no_automatic_next_stage`、`test_server_profile_changes_do_not_change_a_committed_client_command_identity`；[会话测试](../../tests/test_conversation_store.py) `test_message_idempotency_and_cas_keep_one_persistent_job`；[P4 API/页面测试](../../web/frontend/tests/operationsApi.test.mjs) | 覆盖持久幂等/CAS与不确定响应后的原编号人工核对；不声称数据库和外部供应商可以实现绝对“恰好一次”。 |
+| A21 | 已启用写模式只有一个写入责任，补丁不重复 apply | [P3 `proposal_apply` 闭环](P3_20261027.md)；[工程 API 测试](../../tests/test_engineering_api.py) `test_arbitrary_adapter_method_agent_mode_and_legacy_acceptance_stay_closed`；[工程执行测试](../../tests/test_engineering_executor.py) `test_replay_fence_unknown_lease_and_artifact_tamper_do_not_execute` | 首版必需的 `proposal_apply` 已有覆盖；**`agent_workspace` 未启用，不适用，未记为通过**。 |
+| A22 | 数据库和证据一致备份后恢复，目标/事件/版本/哈希一致并可继续 | [备份测试](../../tests/test_recovery_backup.py) `test_full_backup_and_new_directory_restore_preserve_all_authority_and_evidence`、`test_historical_unknowns_survive_restore_without_becoming_queued`、`test_restored_evidence_and_database_corruption_are_rejected`；[恢复演练](../../.model_committee_backups/p4_verification/restore-execution-proof.json) | 覆盖备份清单外部指纹、完整逻辑数据库指纹、文件/权限回执、恢复初始只读、人工启用与新目录受控回滚。原状态未被恢复副本覆盖，未知作业不重排。 |
+| A23 | 次数/时间到限后重启恢复不清零，不无限返工 | [P2 真实预算保留](P2_20261027.md)；[会话测试](../../tests/test_conversation_store.py) `test_twenty_claimed_attempts_are_not_reset_by_new_sessions`；[P4 工程预算测试](../../tests/test_p4_recovery_budget.py) `test_attempt_limit_survives_reopen_and_closes_execution_actions`、`test_historical_unknown_even_after_abandonment_retains_full_reservation`、`test_only_one_explicit_rollback_can_use_separate_recovery_allowance` | 覆盖跨 session、重启、未知核查和恢复的累计预算；旧作业回填消耗。限额外仅保留一次明确人工恢复回滚额度，不启用 P5 自动返工。 |
+| A24 | 旧看板与 Phoenix 请求同一作业，不产生双控制器启动 | [真实只读接入](../../.model_committee_backups/p4_project_adapter_proof/summary.json)；[适配器测试](../../tests/test_project_adapter.py) `test_catalog_and_persistent_connection_never_offer_second_execution_owner`、`test_live_observation_is_allowlisted_and_drops_control_tokens_and_nested_payloads`；[API 测试](../../tests/test_operations.py) `test_external_execution_owner_rejects_second_start_from_the_api` | **在方案 8.4 的观察接入范围内覆盖**：旧 4173 独占执行权，Phoenix `execute` 请求被 409 拒绝；观察 GET 不投递 start/stop。没有实际启动两次研究来证明不会重跑。**未实施迁移接管，不能把此证据宣称为双端原子执行权切换已验收。** |
+| A25 | 实施中批准新目标/计划，旧动作停止核查，旧结果不计入新验收 | [本轮运行中批准变化测试](../../tests/test_p4_approval_interrupt.py) `test_new_goal_approval_interrupts_running_owned_tree_and_invalidates_old_results`；[全量通过日志](../../.model_committee_backups/p4_verification/p4-final.log)；[工程测试](../../tests/test_engineering_store.py) `test_approval_binding_ignores_p2_chat_but_blocks_new_goal` | **本轮受管进程故障演练通过。** 确认父/子进程均存活后批准新目标，旧租约失效，实际执行中止、整树停止，真实 stdout/stderr 保留；终态非 succeeded、旧引用标 stale、没有自动后续作业。历史验收引用是明确标记的单元 fixture，用于验证失效，没有冒充真实模型验收或新研究回测。 |
+| A26 | 已迁移任务从旧 GUI 与新 API 同时改写时，只有一个权威写入口 | [P1 旧入口迁移](P1_20261027.md)；[迁移测试](../../tests/test_collaboration_legacy.py) `test_old_writers_and_execution_are_blocked_after_import`、`test_database_still_blocks_old_writes_when_marker_is_missing`、`test_prepared_gui_apply_verify_and_rollback_cannot_bypass_migration` | 覆盖 Phoenix 原 `task_plans`/GUI 迁移后的受管写入口。4173 研究项目本轮保持旧权威，Phoenix 只建立来源关联；没有双向覆盖其研究状态，也没有伪造已完成 4173 权威迁移。 |
+
+## 收口后的边界
+
+1. A01 与 A25 已有本轮实际证据，见上方结果与对应行。跨浏览器验证覆盖 IAB 与本机 Edge；批准变化中断验证覆盖本机受管故障进程树，不外推为供应商远端进程终止或任意研究任务的中止保证。
+2. P4 全量软件回归、构建、备份/恢复及页面操作使用最终日志，不沿用中途失败或更早基线的测试总数。环境导致跳过的链接/权限测试单独列明，不算成功。
+3. P2/P3 的真实模型证据属于此前运行。当前 DeepSeek 已按 [Flash 1017 变更记录](DeepSeek_Flash1017_20261027.md) 切换 `deepseek-flash` 并禁止旧 Pro；保留旧历史不意味着重新调用旧型号，也不能把旧会话结果当成本轮 Flash 新测试。
+4. 本轮“真实项目接入”完成的责任是来源登记、原控制器观察、既有运行/版本/证据关联、不可双启动及明确的未知标签。原项目新训练、选参、回测、留出读取、任意改码与所有权迁移并未因此获得授权或验收。
+5. 首版仍为本机、单 owner、人工逐阶段触发。未开启的 `agent_workspace` 与 P5 实时 daemon、跨机/多项目并发和自动返工，均不属于本矩阵的成功结论。

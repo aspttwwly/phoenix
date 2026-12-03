@@ -1,0 +1,36 @@
+{
+  "schema": "phoenix_engineering_acceptance_v1",
+  "delivery_bundle_hash": "bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2",
+  "verdict": "pass",
+  "summary": "根据所提供的当前交付证据，三项工程验收条件均满足。此结论仅为材料层面的技术咨询，未独立执行或认证证据，不构成人工验收、交易或部署授权。合成样本不支持研究假设，不影响工程正确性结论。",
+  "review_id": "review_665d98b122274132a08f71377939cbe2",
+  "criteria": [
+    {
+      "criterion_index": 0,
+      "status": "met",
+      "evidence_refs": [
+        "eval_dfa5943151c647fcb69f566f1b717762",
+        "review_665d98b122274132a08f71377939cbe2"
+      ],
+      "reason": "当前交付绑定的记录报告固定单元测试4/4通过、退出码0。所附实现前两期为空仓，随后仅比较前一期与前两期价格；当前复核确认无当期信息泄漏。"
+    },
+    {
+      "criterion_index": 1,
+      "status": "met",
+      "evidence_refs": [
+        "eval_36aaabde89c04b64ba6b8c22cf22585c"
+      ],
+      "reason": "当前固定合成回测记录报告通过，oracle matched=true且mismatches为空；数据与配置哈希一致，费用0.001、随机种子0及既定数据切分保持锁定。研究假设不获支持不等于工程回测失败。"
+    },
+    {
+      "criterion_index": 2,
+      "status": "met",
+      "evidence_refs": [
+        "review_665d98b122274132a08f71377939cbe2",
+        "eval_dfa5943151c647fcb69f566f1b717762",
+        "eval_36aaabde89c04b64ba6b8c22cf22585c"
+      ],
+      "reason": "所提供的独立复核记录绑定当前交付，verdict为pass且未过期，无开放问题；既有阻断问题已由该复核结合当前交付及通过的重测记录核销。"
+    }
+  ]
+}

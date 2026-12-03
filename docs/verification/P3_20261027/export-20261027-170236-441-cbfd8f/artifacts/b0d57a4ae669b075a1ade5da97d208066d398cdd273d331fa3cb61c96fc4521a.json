@@ -1,0 +1,11 @@
+{
+  "action": "rollback",
+  "approval_binding": {
+    "goal_hash": "f1b87270f2673dbb78f942a8a533d4913ea9fa9ff30ee59570028c9c370d2250",
+    "goal_revision_id": "goal_d9f9a55a9b144d74985ceab3b85e81a9",
+    "plan_hash": "ae897e27893859bf48f851aa7706dfe44827d8125770736b3cf9b3dcdd9addb9",
+    "plan_revision_id": "plan_09b5419815354deda4c9a56d41069c45"
+  },
+  "job_id": "ejob_5f56563434974af2bbe10b1c6297f454",
+  "started_at": "2026-10-27T08:52:43.662132+00:00"
+}

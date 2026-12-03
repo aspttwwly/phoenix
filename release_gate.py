@@ -11,6 +11,7 @@ from typing import Any
 from model_committee import load_config
 from phoenix_autopilot import PhoenixAutopilot, load_autopilot_config
 from phoenix_release import PhoenixReleasePreflight
+from review_result import review_gate_passed, verification_evidence_valid
 
 ROOT = Path(__file__).resolve().parent
 
@@ -72,11 +73,16 @@ def release_config(version: str, committee_config: dict[str, Any]) -> dict[str, 
 
 def require_gate_passed(result: dict[str, Any]) -> None:
     decision = result.get("decision") or {}
+    committee = result.get("committee") or {}
     if (
         decision.get("status") == "PASS"
-        and decision.get("verification_ok")
-        and decision.get("deepseek_ok")
-        and decision.get("committee_ok")
+        and decision.get("verification_ok") is True
+        and verification_evidence_valid(result.get("verification"))
+        and decision.get("deepseek_ok") is True
+        and decision.get("committee_ok") is True
+        and review_gate_passed(committee)
+        and decision.get("review_subject_hash") == committee.get("subject_hash")
+        and not result.get("runtime_errors")
     ):
         return
     print(

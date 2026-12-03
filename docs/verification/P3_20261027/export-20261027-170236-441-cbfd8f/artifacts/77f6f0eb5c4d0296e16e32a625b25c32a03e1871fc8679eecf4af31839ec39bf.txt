@@ -1,0 +1,9 @@
+test_changing_current_price_cannot_change_current_position (sample_behavior_tests.DelayedSignalTests.test_changing_current_price_cannot_change_current_position) ... ok
+test_signal_alignment_on_fixed_sequence (sample_behavior_tests.DelayedSignalTests.test_signal_alignment_on_fixed_sequence) ... ok
+test_signal_uses_information_available_before_the_period (sample_behavior_tests.DelayedSignalTests.test_signal_uses_information_available_before_the_period) ... ok
+test_warmup_empty_and_flat_prices (sample_behavior_tests.DelayedSignalTests.test_warmup_empty_and_flat_prices) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.000s
+
+OK

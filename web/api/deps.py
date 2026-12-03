@@ -63,11 +63,11 @@ def get_research_store():
     """Return a PhoenixResearchStore instance."""
     from phoenix_research import PhoenixResearchStore
 
-    return PhoenixResearchStore(get_research_dir())
+    return PhoenixResearchStore(get_project_root())
 
 
 def get_stage_plan_store():
     """Return a PhoenixStagePlanStore instance."""
     from phoenix_stage_plan import PhoenixStagePlanStore
 
-    return PhoenixStagePlanStore(get_stage_plans_dir())
+    return PhoenixStagePlanStore(get_project_root())

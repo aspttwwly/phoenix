@@ -1,0 +1,12 @@
+{
+  "feature_basis": "Adjusted center/mad; divide by held entry_factor for monthly revision and current_factor for a new raw entry",
+  "new_entry_factor": "actual buy-day factor, never the signal-day intent.factor",
+  "no_raw_bar_mutation": true,
+  "price_basis": "held position entry_factor frozen; current raw prices scale by current_factor / entry_factor",
+  "quantity_basis": "fixed normalized entry-basis units; not actual corporate-action share entitlements",
+  "raw_market_data_included": false,
+  "schema": "phoenix_ex03_synthetic_v1",
+  "source": "standard-library synthetic inputs only",
+  "scope": "EX03 synthetic versioned intents; inherited EX01 and EX02 fixed arithmetic witnesses",
+  "parent_code_sha256": "8ba7ed694502eb31d17d168a44da5ae4e6182ad17c501932d172f4d0e37a764b"
+}

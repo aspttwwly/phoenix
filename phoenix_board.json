@@ -1,0 +1,5 @@
+{
+  "schema": "phoenix_board_entry_v1",
+  "data_root": ".quant_v1",
+  "port": 8788
+}

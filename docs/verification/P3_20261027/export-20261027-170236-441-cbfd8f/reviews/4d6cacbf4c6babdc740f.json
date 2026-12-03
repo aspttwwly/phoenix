@@ -1,0 +1,64 @@
+{
+  "original_json": {
+    "delivery_bundle_hash": "bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2",
+    "evidence_refs": [
+      "eval_dfa5943151c647fcb69f566f1b717762",
+      "eval_36aaabde89c04b64ba6b8c22cf22585c"
+    ],
+    "findings": [],
+    "resolved_finding_ids": [
+      "same_period_signal_leak_v1"
+    ],
+    "schema": "phoenix_engineering_review_v1",
+    "summary": "In this delivery, strategy.py implements the one-period-lagged rule exactly as required: index>=2 warmup guard with the condition prices[index-1] > prices[index-2], so each position depends only on pre-period information. The behavioral tests bound to this bundle passed 4/4 (eval_dfa5943151c647fcb69f566f1b717762, exit 0), and the synthetic backtest result matched the oracle exactly (matched=true, mismatches=[]) with locked data/config hashes (eval_36aaabde89c04b64ba6b8c22cf22585c, exit 0). The prior blocker same_period_signal_leak_v1 is fixed by precisely the expected_change and cleared by passing retest evidence, so it is recorded in resolved_finding_ids. The backtest research_result is not_supported_on_synthetic_sample (hypothesis_supported=false); this is an accepted outcome for the synthetic exercise and does not affect the process verdict. No open findings remain.",
+    "verdict": "pass"
+  },
+  "raw_report": "{\"schema\":\"phoenix_engineering_review_v1\",\"delivery_bundle_hash\":\"bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2\",\"verdict\":\"pass\",\"summary\":\"In this delivery, strategy.py implements the one-period-lagged rule exactly as required: index>=2 warmup guard with the condition prices[index-1] > prices[index-2], so each position depends only on pre-period information. The behavioral tests bound to this bundle passed 4/4 (eval_dfa5943151c647fcb69f566f1b717762, exit 0), and the synthetic backtest result matched the oracle exactly (matched=true, mismatches=[]) with locked data/config hashes (eval_36aaabde89c04b64ba6b8c22cf22585c, exit 0). The prior blocker same_period_signal_leak_v1 is fixed by precisely the expected_change and cleared by passing retest evidence, so it is recorded in resolved_finding_ids. The backtest research_result is not_supported_on_synthetic_sample (hypothesis_supported=false); this is an accepted outcome for the synthetic exercise and does not affect the process verdict. No open findings remain.\",\"findings\":[],\"resolved_finding_ids\":[\"same_period_signal_leak_v1\"],\"evidence_refs\":[\"eval_dfa5943151c647fcb69f566f1b717762\",\"eval_36aaabde89c04b64ba6b8c22cf22585c\"]}",
+  "record": {
+    "approval_binding": {
+      "goal_hash": "f1b87270f2673dbb78f942a8a533d4913ea9fa9ff30ee59570028c9c370d2250",
+      "goal_revision_id": "goal_d9f9a55a9b144d74985ceab3b85e81a9",
+      "plan_hash": "ae897e27893859bf48f851aa7706dfe44827d8125770736b3cf9b3dcdd9addb9",
+      "plan_revision_id": "plan_09b5419815354deda4c9a56d41069c45"
+    },
+    "artifacts": [
+      {
+        "artifact_id": "artifact_afdbc2f5b4d14973aaa2567bd487f516",
+        "kind": "model_report",
+        "path": "collaboration_data/engineering_evidence/task_144fcfe85f5146ceb04bdd1a0af0d0fd/model_jobs/ejob_52e864a97df543adaf5b5c4398f47389.json",
+        "sha256": "a158f51896b932d6dc2bbf89eb917825d8d065605b8767dd4c358230350def63",
+        "size_bytes": 1209
+      }
+    ],
+    "conversation_job_id": "cjob_e079649d918d402495612afad459c0bb",
+    "conversation_session_id": "agent_40bf812202c34169a3488554687b8367",
+    "created_at": "2026-10-27T09:00:32.365102+00:00",
+    "delivery_bundle_hash": "bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2",
+    "delivery_id": "edel_caf71590e5e04c2f9b0abf4ed0145613",
+    "evidence_refs": [
+      "eval_dfa5943151c647fcb69f566f1b717762",
+      "eval_36aaabde89c04b64ba6b8c22cf22585c"
+    ],
+    "findings": [],
+    "job_id": "ejob_52e864a97df543adaf5b5c4398f47389",
+    "profile_fingerprint": "4d13840d9d75067adfc11bb845ff248a264ce80222ef4508561fcb8667c30557",
+    "profile_id": "qwen-qwen3.8-max",
+    "raw_report": "{\"schema\":\"phoenix_engineering_review_v1\",\"delivery_bundle_hash\":\"bb4c07ff6100ec7ac764cd50509ae284f85850b1b7556715f939b2fe5689e2b2\",\"verdict\":\"pass\",\"summary\":\"In this delivery, strategy.py implements the one-period-lagged rule exactly as required: index>=2 warmup guard with the condition prices[index-1] > prices[index-2], so each position depends only on pre-period information. The behavioral tests bound to this bundle passed 4/4 (eval_dfa5943151c647fcb69f566f1b717762, exit 0), and the synthetic backtest result matched the oracle exactly (matched=true, mismatches=[]) with locked data/config hashes (eval_36aaabde89c04b64ba6b8c22cf22585c, exit 0). The prior blocker same_period_signal_leak_v1 is fixed by precisely the expected_change and cleared by passing retest evidence, so it is recorded in resolved_finding_ids. The backtest research_result is not_supported_on_synthetic_sample (hypothesis_supported=false); this is an accepted outcome for the synthetic exercise and does not affect the process verdict. No open findings remain.\",\"findings\":[],\"resolved_finding_ids\":[\"same_period_signal_leak_v1\"],\"evidence_refs\":[\"eval_dfa5943151c647fcb69f566f1b717762\",\"eval_36aaabde89c04b64ba6b8c22cf22585c\"]}",
+    "resolved_finding_ids": [
+      "same_period_signal_leak_v1"
+    ],
+    "review_id": "review_665d98b122274132a08f71377939cbe2",
+    "role": "reviewer",
+    "run_id": "erun_39227cd1f1d84c47ae4a496830460345",
+    "schema": "phoenix_engineering_review_v1",
+    "stale": false,
+    "stale_reasons": [],
+    "summary": "In this delivery, strategy.py implements the one-period-lagged rule exactly as required: index>=2 warmup guard with the condition prices[index-1] > prices[index-2], so each position depends only on pre-period information. The behavioral tests bound to this bundle passed 4/4 (eval_dfa5943151c647fcb69f566f1b717762, exit 0), and the synthetic backtest result matched the oracle exactly (matched=true, mismatches=[]) with locked data/config hashes (eval_36aaabde89c04b64ba6b8c22cf22585c, exit 0). The prior blocker same_period_signal_leak_v1 is fixed by precisely the expected_change and cleared by passing retest evidence, so it is recorded in resolved_finding_ids. The backtest research_result is not_supported_on_synthetic_sample (hypothesis_supported=false); this is an accepted outcome for the synthetic exercise and does not affect the process verdict. No open findings remain.",
+    "task_id": "task_144fcfe85f5146ceb04bdd1a0af0d0fd",
+    "validation_ids": [
+      "eval_dfa5943151c647fcb69f566f1b717762",
+      "eval_36aaabde89c04b64ba6b8c22cf22585c"
+    ],
+    "verdict": "pass"
+  }
+}
