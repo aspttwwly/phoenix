@@ -721,9 +721,12 @@ class StudioService:
         system_prefix = "\n\n".join(static_sections)
 
         # ── 2) VOLATILE PER-ROUND USER SUFFIX (changes every round without invalidating system KV cache) ──
-        dynamic_sections = [
-            f"## 本轮角色任务\n{role_instructions.get(role, role_instructions['diverge'])}",
-        ]
+        role_sec = f"## 本轮角色任务\n{role_instructions.get(role, role_instructions['diverge'])}"
+        dynamic_sections = [role_sec]
+        guardrails_chars = 0
+        focus_chars = 0
+        candidates_chars = 0
+        memories_chars = 0
         if quest.get("domain") == "strategy":
             try:
                 from .strategy_factory import build_factory_overview, format_factory_prompt_section
@@ -734,16 +737,25 @@ class StudioService:
                 factory_sec = format_factory_prompt_section(factory_ov)
                 if factory_sec:
                     dynamic_sections.append(factory_sec)
+                    guardrails_chars = len(factory_sec)
             except Exception:
                 pass
         if focus_note.strip():
-            dynamic_sections.append(f"## 所有者本轮聚焦提示\n{focus_note.strip()}")
+            focus_sec = f"## 所有者本轮聚焦提示\n{focus_note.strip()}"
+            dynamic_sections.append(focus_sec)
+            focus_chars = len(focus_sec)
         if prior_lines:
-            dynamic_sections.append("## 本课题已有候选实测结果（请勿重复）\n" + "\n".join(prior_lines))
+            cand_sec = "## 本课题已有候选实测结果（请勿重复）\n" + "\n".join(prior_lines)
+            dynamic_sections.append(cand_sec)
+            candidates_chars = len(cand_sec)
         if fail_lines:
-            dynamic_sections.append("## 历史已证伪 / 避坑记忆（切勿重踩）\n" + "\n".join(fail_lines))
+            fail_sec = "## 历史已证伪 / 避坑记忆（切勿重踩）\n" + "\n".join(fail_lines)
+            dynamic_sections.append(fail_sec)
+            memories_chars += len(fail_sec)
         if find_lines:
-            dynamic_sections.append("## 历史有效发现与知识卡片\n" + "\n".join(find_lines))
+            find_sec = "## 历史有效发现与知识卡片\n" + "\n".join(find_lines)
+            dynamic_sections.append(find_sec)
+            memories_chars += len(find_sec)
         user_suffix = "\n\n".join(dynamic_sections)
 
         prefix_hash = hashlib.sha256(system_prefix.encode("utf-8")).hexdigest()[:16]
@@ -761,6 +773,15 @@ class StudioService:
             "prefix_chars": prefix_chars,
             "suffix_chars": suffix_chars,
             "prefix_ratio": round(prefix_chars / max(1, prefix_chars + suffix_chars), 4),
+            "suffix_breakdown": {
+                "role_chars": len(role_sec),
+                "guardrails_chars": guardrails_chars,
+                "focus_chars": focus_chars,
+                "candidates_chars": candidates_chars,
+                "memories_chars": memories_chars,
+                "candidate_count": len(prior_lines),
+                "memory_count": len(fail_lines) + len(find_lines),
+            },
         }
 
     def build_guidance_prompt(
@@ -2735,13 +2756,53 @@ class StudioService:
         avg_ttft = round(sum(ttft_rows) / len(ttft_rows), 1) if ttft_rows else None
         p50_ttft = ttft_rows[len(ttft_rows) // 2] if ttft_rows else None
 
-        # Check DeepSeek V4.1 Flash route readiness
+        # Check all DeepSeek V4.1 Flash routes (Direct API api_chat + Harness CLI dsh_headless)
+        from runners.profiles import load_profiles
+
+        profile_map = {str(p.get("profile_id") or ""): p for p in load_profiles(self.source_root)}
         catalog = self.routes()
         all_routes = [*catalog.get("primary_routes", []), *catalog.get("alternate_routes", [])]
-        ds_route = next(
-            (r for r in all_routes if "deepseek" in str(r.get("route_id", "")).lower() or "deepseek" in str(r.get("requested_model", "")).lower()),
-            None,
+        deepseek_routes: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for r in all_routes:
+            rid = str(r.get("route_id") or "")
+            if not rid or rid in seen_ids:
+                continue
+            if "deepseek" not in rid.lower() and "deepseek" not in str(r.get("requested_model", "")).lower():
+                continue
+            # Keep task-specific EX02/EX03 bounded variants out of the general probe switcher
+            if rid.endswith(("-ex02", "-ex03")):
+                continue
+            seen_ids.add(rid)
+            prof = profile_map.get(rid) or {}
+            runner_kind = str(prof.get("runner") or "")
+            available = bool(r.get("enabled") and r.get("dispatch_mode") != "manual_handoff")
+            if not available and runner_kind not in {"api_chat", "dsh_headless"}:
+                continue
+            deepseek_routes.append(
+                {
+                    "route_id": rid,
+                    "label": r.get("label") or f"{r.get('display_model') or 'DeepSeek V4.1 Flash'} · {r.get('client_name') or runner_kind}",
+                    "client_name": r.get("client_name") or ("Direct API" if runner_kind == "api_chat" else "DeepSeek Harness"),
+                    "runner": runner_kind,
+                    "display_model": r.get("display_model") or "DeepSeek V4.1 Flash",
+                    "requested_model": r.get("requested_model") or "deepseek-flash",
+                    "available": available,
+                    "supports_direct_prefix_split": runner_kind == "api_chat",
+                    "supports_determinism": runner_kind == "api_chat",
+                    "capability_status": r.get("capability_status") or "unavailable",
+                    "blocked_reasons": r.get("blocked_reasons", []),
+                }
+            )
+        # Prefer enabled Direct API (full SSE TTFT + prefix split + determinism) first, then enabled DSH CLI
+        deepseek_routes.sort(
+            key=lambda item: (
+                0 if item["available"] else 1,
+                0 if item["runner"] == "api_chat" else (1 if item["runner"] == "dsh_headless" else 2),
+                item["route_id"],
+            )
         )
+        ds_route = deepseek_routes[0] if deepseek_routes else None
 
         # Current quest prefix-split preview (helps verify byte-identical prefix share before calling)
         quest_prefix_preview = None
@@ -2761,6 +2822,7 @@ class StudioService:
                     "prefix_chars": built["prefix_chars"],
                     "suffix_chars": built["suffix_chars"],
                     "prefix_ratio": built["prefix_ratio"],
+                    "suffix_breakdown": built.get("suffix_breakdown"),
                 }
             except Exception:
                 quest_prefix_preview = None
@@ -2790,14 +2852,21 @@ class StudioService:
                 if (tot_prefix_chars + tot_suffix_chars) > 0
                 else 0.0,
             },
-            "deepseek_route": {
-                "route_id": ds_route["route_id"] if ds_route else "dsh-deepseek-flash",
-                "display_model": ds_route["display_model"] if ds_route else "DeepSeek V4.1 Flash",
-                "requested_model": ds_route.get("requested_model") if ds_route else "deepseek-flash",
-                "available": bool(ds_route and ds_route.get("enabled") and ds_route.get("dispatch_mode") != "manual_handoff"),
-                "capability_status": ds_route.get("capability_status") if ds_route else "unavailable",
-                "blocked_reasons": ds_route.get("blocked_reasons", []) if ds_route else ["未检测到 DeepSeek 讨论配置"],
+            "deepseek_route": ds_route
+            or {
+                "route_id": "dsh-deepseek-flash",
+                "label": "DeepSeek V4.1 Flash",
+                "client_name": "DeepSeek Harness",
+                "runner": "dsh_headless",
+                "display_model": "DeepSeek V4.1 Flash",
+                "requested_model": "deepseek-flash",
+                "available": False,
+                "supports_direct_prefix_split": False,
+                "supports_determinism": False,
+                "capability_status": "unavailable",
+                "blocked_reasons": ["未检测到 DeepSeek 讨论配置"],
             },
+            "deepseek_routes": deepseek_routes,
             "pillars": [
                 {"id": "prefix_split", "name": "前缀缓存分家（System 冻结 + User 置尾）", "active": True},
                 {"id": "block_eviction", "name": "P2 历史整页翻篇裁剪（4 条对齐）", "active": True},
@@ -2888,6 +2957,11 @@ class StudioService:
                     "reply_excerpt": str(rec.get("text") or "")[:120],
                 }
             )
+        runner_kind = ""
+        try:
+            runner_kind = str(self._find_profile(route_id).get("runner") or "")
+        except Exception:
+            runner_kind = ""
         r1, r2 = results[0], results[1]
         hit_confirmed = (r2["cached_tokens"] > 0) or (r2["cache_hit_rate"] >= 0.25)
         ttft_speedup = (
@@ -2896,16 +2970,28 @@ class StudioService:
             else None
         )
         verdict = "PREFIX_CACHE_CONFIRMED" if hit_confirmed else "CACHE_NOT_REPORTED"
-        summary = (
-            f"第 2 轮命中前缀缓存 {r2['cached_tokens']}/{r2['prompt_tokens']} tokens（{r2['cache_hit_rate'] * 100:.1f}%），"
-            + (f"TTFT {r1['ttft_ms']}ms → {r2['ttft_ms']}ms（{ttft_speedup}x）；" if ttft_speedup else "")
-            + "服务端真实支持 KV 前缀缓存！"
-            if hit_confirmed
-            else f"两轮均正常返回（{r2['prompt_tokens']} tokens），但接口 usage 未报告缓存命中字段（当前代理或套餐可能未透传 prompt_cache_hit_tokens）。"
-        )
+        if hit_confirmed:
+            summary = (
+                f"[{route_id}] 第 2 轮命中前缀缓存 {r2['cached_tokens']}/{r2['prompt_tokens']} tokens（{r2['cache_hit_rate'] * 100:.1f}%），"
+                + (f"TTFT {r1['ttft_ms']}ms → {r2['ttft_ms']}ms（{ttft_speedup}x）；" if ttft_speedup else "")
+                + "服务端真实支持 KV 前缀缓存！"
+            )
+        elif runner_kind == "dsh_headless":
+            summary = (
+                f"[{route_id}] 通过 Harness CLI 两轮均正常返回（{r2['prompt_tokens']} tokens"
+                + (f"，TTFT {r1['ttft_ms']}ms → {r2['ttft_ms']}ms" if r1.get("ttft_ms") and r2.get("ttft_ms") else "")
+                + "），但 CLI 事件流未透传缓存命中字段；可切换「Direct API」路线直接验证官方接口前缀缓存。"
+            )
+        else:
+            summary = (
+                f"[{route_id}] 两轮均正常返回（{r2['prompt_tokens']} tokens"
+                + (f"，TTFT {r1['ttft_ms']}ms → {r2['ttft_ms']}ms" if r1.get("ttft_ms") and r2.get("ttft_ms") else "")
+                + "），但接口 usage 未报告缓存命中字段（当前代理或套餐可能未透传 prompt_cache_hit_tokens）。"
+            )
         return {
             "schema": "phoenix-deepinfer-probe/v1",
             "route_id": route_id,
+            "runner": runner_kind,
             "prefix_hash": prefix_hash,
             "prefix_chars": len(stable_system),
             "deterministic": deterministic,

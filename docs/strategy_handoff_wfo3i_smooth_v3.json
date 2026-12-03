@@ -1,0 +1,1781 @@
+{
+  "active_live_baselines": [
+    {
+      "as_of": "2026-08-31",
+      "baseline_id": "bl_live_left_trend",
+      "beat_rule": "sharpe",
+      "cagr_pct": 5.46,
+      "calmar": 0.33,
+      "cost_basis": "1.5x",
+      "created_at": "2026-12-02T08:17:53.264207+00:00",
+      "dd_tolerance": 0.03,
+      "enabled": true,
+      "eval_basis": "strict_wfo_oos",
+      "includes_idle_etf": false,
+      "live_release_id": "stock-b5c15d5a",
+      "live_run_id": "l261130_69d37f2a",
+      "max_drawdown": 0.1648,
+      "name": "线上基线 · 左侧反转趋势 (M600 在役)",
+      "notes": "对应 M600 在役左侧趋势 BB+MACD (STRAT-TREND-LEFT-01 / l261130_69d37f2a, 25股)。注：看板 24M 精调样本内 3x 回放为 CAGR +30.8%/Sh 4.31，严禁跨口径直卡素颜 OOS；导入严格 WFO 样本外段 + 实盘/影子盘逐日收益轨后可开启三通道裁决。",
+      "release_history": [
+        {
+          "as_of": "2026-09-30",
+          "effective_from": "2026-10-08",
+          "publish_count": 25,
+          "release_id": "stock-b3a1c5c0fd0f",
+          "run_id": "l261002_b1a5d3ca"
+        },
+        {
+          "as_of": "2026-10-30",
+          "effective_from": "2026-11-02",
+          "publish_count": 29,
+          "release_id": "stock-af0b98d4dea8",
+          "run_id": "l261031_16ff6091"
+        },
+        {
+          "as_of": "2026-11-30",
+          "effective_from": "2026-12-01",
+          "publish_count": 25,
+          "release_id": "stock-b5c15d5a454a",
+          "run_id": "l261130_69d37f2a"
+        }
+      ],
+      "sharpe": 0.56,
+      "source_system": "quant-opt-board / M600",
+      "strategy_uid": "STRAT-TREND-LEFT-01",
+      "style_scope": "left_trend",
+      "track_summary": {
+        "confidence_label": "严格WFO/前向模拟基线 (1453日)",
+        "confidence_tier": "WFO_OOS_ONLY",
+        "eligible_days": 1453,
+        "end_date": "2026-08-31",
+        "has_track": true,
+        "live_days": 0,
+        "live_start_date": null,
+        "replay_days": 0,
+        "segment_metrics": {
+          "STRICT_WFO_OOS": {
+            "cagr_pct": 5.46,
+            "calmar": 0.33,
+            "days": 1453,
+            "max_drawdown": 0.1648,
+            "sharpe": 0.56,
+            "sortino": 0.87
+          },
+          "eligible_combined": {
+            "cagr_pct": 5.46,
+            "calmar": 0.33,
+            "days": 1453,
+            "max_drawdown": 0.1648,
+            "sharpe": 0.56,
+            "sortino": 0.87
+          }
+        },
+        "shadow_days": 0,
+        "shadow_start_date": null,
+        "sparkline": [
+          {
+            "date": "2020-09-02",
+            "nav": 1.0061,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2020-10-23",
+            "nav": 0.9442,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2020-12-07",
+            "nav": 0.9625,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-01-20",
+            "nav": 0.9657,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-03-11",
+            "nav": 0.9515,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-04-23",
+            "nav": 0.9649,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-06-10",
+            "nav": 1.0843,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-07-26",
+            "nav": 1.2691,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-09-07",
+            "nav": 1.2196,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-10-29",
+            "nav": 1.1946,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-12-13",
+            "nav": 1.1555,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-01-26",
+            "nav": 1.0976,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-03-17",
+            "nav": 1.0888,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-05-06",
+            "nav": 1.0888,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-06-21",
+            "nav": 1.1022,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-08-02",
+            "nav": 1.2064,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-09-15",
+            "nav": 1.1897,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-11-04",
+            "nav": 1.1862,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-12-19",
+            "nav": 1.1387,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-02-08",
+            "nav": 1.1413,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-03-23",
+            "nav": 1.1897,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-05-11",
+            "nav": 1.2243,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-06-27",
+            "nav": 1.1878,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-08-09",
+            "nav": 1.1711,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-09-20",
+            "nav": 1.1555,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-11-10",
+            "nav": 1.1565,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-12-25",
+            "nav": 1.1116,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-02-07",
+            "nav": 1.1116,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-03-29",
+            "nav": 1.1477,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-05-20",
+            "nav": 1.1572,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-07-03",
+            "nav": 1.1238,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-08-15",
+            "nav": 1.1238,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-10-08",
+            "nav": 1.3332,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-11-19",
+            "nav": 1.2875,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-01-02",
+            "nav": 1.2471,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-02-24",
+            "nav": 1.2686,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-04-09",
+            "nav": 1.2075,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-05-27",
+            "nav": 1.1906,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-07-10",
+            "nav": 1.2696,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-08-22",
+            "nav": 1.3733,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-10-14",
+            "nav": 1.3834,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-11-26",
+            "nav": 1.3546,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-01-12",
+            "nav": 1.4253,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-03-03",
+            "nav": 1.4198,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-04-16",
+            "nav": 1.3857,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-06-03",
+            "nav": 1.4069,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-07-17",
+            "nav": 1.4023,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-08-31",
+            "nav": 1.3745,
+            "segment": "STRICT_WFO_OOS"
+          }
+        ],
+        "start_date": "2020-09-02",
+        "total_days": 1453,
+        "verdict_eligible": true,
+        "wfo_days": 1453
+      },
+      "updated_at": "2026-12-03T00:54:11.900320+00:00",
+      "updated_by": "wfo_oos_seeder",
+      "verdict_eligible": true
+    },
+    {
+      "as_of": "2026-08-31",
+      "baseline_id": "bl_live_osc_nextopen",
+      "beat_rule": "sharpe",
+      "cagr_pct": 0.22,
+      "calmar": 0.01,
+      "cost_basis": "1.5x",
+      "created_at": "2026-12-02T08:17:53.264207+00:00",
+      "dd_tolerance": 0.03,
+      "enabled": true,
+      "eval_basis": "strict_wfo_oos",
+      "includes_idle_etf": false,
+      "live_release_id": "osc-2026-12",
+      "live_run_id": "u261202_4bdf4105",
+      "max_drawdown": 0.1951,
+      "name": "线上基线 · 原生震荡策略 (M600/9950 在役)",
+      "notes": "对应已上线原生次日开盘震荡策略 (STRAT-OSC-NEXTOPEN-01 / u261202_4bdf4105, 合格 24/30 股)。请导入该震荡策略的严格 WFO 样本外段 + 实盘/前向模拟逐日收益轨，即可与 Phoenix 新震荡策略同赛道三通道对标。",
+      "release_history": [
+        {
+          "as_of": "2026-11-12",
+          "effective_from": "2026-11-13",
+          "publish_count": 13,
+          "release_id": "osc-2026-11",
+          "run_id": "u261113_65a79bac"
+        },
+        {
+          "as_of": "2026-11-30",
+          "effective_from": "2026-12-02",
+          "publish_count": 24,
+          "release_id": "osc-2026-12",
+          "run_id": "u261202_4bdf4105"
+        }
+      ],
+      "sharpe": 0.08,
+      "source_system": "quant-opt-board / osc",
+      "strategy_uid": "STRAT-OSC-NEXTOPEN-01",
+      "style_scope": "osc",
+      "track_summary": {
+        "confidence_label": "严格WFO/前向模拟基线 (1453日)",
+        "confidence_tier": "WFO_OOS_ONLY",
+        "eligible_days": 1453,
+        "end_date": "2026-08-31",
+        "has_track": true,
+        "live_days": 0,
+        "live_start_date": null,
+        "replay_days": 0,
+        "segment_metrics": {
+          "STRICT_WFO_OOS": {
+            "cagr_pct": 0.22,
+            "calmar": 0.01,
+            "days": 1453,
+            "max_drawdown": 0.1951,
+            "sharpe": 0.08,
+            "sortino": 0.11
+          },
+          "eligible_combined": {
+            "cagr_pct": 0.22,
+            "calmar": 0.01,
+            "days": 1453,
+            "max_drawdown": 0.1951,
+            "sharpe": 0.08,
+            "sortino": 0.11
+          }
+        },
+        "shadow_days": 0,
+        "shadow_start_date": null,
+        "sparkline": [
+          {
+            "date": "2020-09-02",
+            "nav": 1.0089,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2020-10-23",
+            "nav": 0.9211,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2020-12-07",
+            "nav": 0.9182,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-01-20",
+            "nav": 0.8972,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-03-11",
+            "nav": 0.8829,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-04-23",
+            "nav": 0.8771,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-06-10",
+            "nav": 0.9096,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-07-26",
+            "nav": 0.9871,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-09-07",
+            "nav": 0.9942,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-10-29",
+            "nav": 0.9675,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-12-13",
+            "nav": 0.9684,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-01-26",
+            "nav": 0.9085,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-03-17",
+            "nav": 0.8795,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-05-06",
+            "nav": 0.8795,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-06-21",
+            "nav": 0.9172,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-08-02",
+            "nav": 0.9577,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-09-15",
+            "nav": 0.923,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-11-04",
+            "nav": 0.9056,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-12-19",
+            "nav": 0.86,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-02-08",
+            "nav": 0.8332,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-03-23",
+            "nav": 0.9013,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-05-11",
+            "nav": 1.0102,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-06-27",
+            "nav": 0.9593,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-08-09",
+            "nav": 0.959,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-09-20",
+            "nav": 0.9221,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-11-10",
+            "nav": 0.9259,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-12-25",
+            "nav": 0.8862,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-02-07",
+            "nav": 0.8862,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-03-29",
+            "nav": 0.9194,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-05-20",
+            "nav": 0.9387,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-07-03",
+            "nav": 0.8939,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-08-15",
+            "nav": 0.8939,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-10-08",
+            "nav": 0.9547,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-11-19",
+            "nav": 0.921,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-01-02",
+            "nav": 0.8908,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-02-24",
+            "nav": 0.9193,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-04-09",
+            "nav": 0.8817,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-05-27",
+            "nav": 0.8604,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-07-10",
+            "nav": 0.9685,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-08-22",
+            "nav": 1.0307,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-10-14",
+            "nav": 1.0282,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-11-26",
+            "nav": 1.0138,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-01-12",
+            "nav": 1.0778,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-03-03",
+            "nav": 1.0856,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-04-16",
+            "nav": 1.0429,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-06-03",
+            "nav": 1.0704,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-07-17",
+            "nav": 1.0398,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-08-31",
+            "nav": 1.0131,
+            "segment": "STRICT_WFO_OOS"
+          }
+        ],
+        "start_date": "2020-09-02",
+        "total_days": 1453,
+        "verdict_eligible": true,
+        "wfo_days": 1453
+      },
+      "updated_at": "2026-12-03T00:54:12.823826+00:00",
+      "updated_by": "wfo_oos_seeder",
+      "verdict_eligible": true
+    },
+    {
+      "as_of": "2026-08-31",
+      "baseline_id": "bl_live_right_trend",
+      "beat_rule": "sharpe",
+      "cagr_pct": 5.44,
+      "calmar": 0.45,
+      "cost_basis": "1.5x",
+      "created_at": "2026-12-02T08:17:53.264207+00:00",
+      "dd_tolerance": 0.03,
+      "enabled": true,
+      "eval_basis": "strict_wfo_oos",
+      "includes_idle_etf": false,
+      "live_release_id": "stock-8a6d4d67",
+      "live_run_id": "r261201_10a36785",
+      "max_drawdown": 0.1199,
+      "name": "线上基线 · 右侧动量趋势 (M600 在役)",
+      "notes": "对应 M600 在役右侧趋势 MA+VWAP+ATR (STRAT-TREND-RIGHT-01 / r261201_10a36785, 28股)。注：看板 r261003 24M 精调样本内 3x 回放为 CAGR +48.7%/Sh 4.33，严禁跨口径直卡素颜 OOS；导入严格 WFO 样本外段 + 实盘/影子盘逐日收益轨后可开启三通道裁决。",
+      "release_history": [
+        {
+          "as_of": "2026-09-30",
+          "effective_from": "2026-10-08",
+          "publish_count": 30,
+          "release_id": "stock-b3a1c5c0fd0f",
+          "run_id": "r261003_d63d1d2e"
+        },
+        {
+          "as_of": "2026-10-30",
+          "effective_from": "2026-11-02",
+          "publish_count": 30,
+          "release_id": "stock-c884ba006a31",
+          "run_id": "r261031_72ecb601"
+        },
+        {
+          "as_of": "2026-10-30",
+          "effective_from": "2026-11-05",
+          "publish_count": 30,
+          "release_id": "stock-33d9735de78e",
+          "run_id": "r261104_63621653"
+        },
+        {
+          "as_of": "2026-11-30",
+          "effective_from": "2026-12-01",
+          "publish_count": 28,
+          "release_id": "stock-8a6d4d6759bf",
+          "run_id": "r261201_10a36785"
+        }
+      ],
+      "sharpe": 0.64,
+      "source_system": "quant-opt-board / M600",
+      "strategy_uid": "STRAT-TREND-RIGHT-01",
+      "style_scope": "right_trend",
+      "track_summary": {
+        "confidence_label": "严格WFO/前向模拟基线 (1453日)",
+        "confidence_tier": "WFO_OOS_ONLY",
+        "eligible_days": 1453,
+        "end_date": "2026-08-31",
+        "has_track": true,
+        "live_days": 0,
+        "live_start_date": null,
+        "replay_days": 0,
+        "segment_metrics": {
+          "STRICT_WFO_OOS": {
+            "cagr_pct": 5.44,
+            "calmar": 0.45,
+            "days": 1453,
+            "max_drawdown": 0.1199,
+            "sharpe": 0.64,
+            "sortino": 1.07
+          },
+          "eligible_combined": {
+            "cagr_pct": 5.44,
+            "calmar": 0.45,
+            "days": 1453,
+            "max_drawdown": 0.1199,
+            "sharpe": 0.64,
+            "sortino": 1.07
+          }
+        },
+        "shadow_days": 0,
+        "shadow_start_date": null,
+        "sparkline": [
+          {
+            "date": "2020-09-02",
+            "nav": 1.0029,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2020-10-23",
+            "nav": 0.9727,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2020-12-07",
+            "nav": 0.9727,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-01-20",
+            "nav": 0.9727,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-03-11",
+            "nav": 0.9727,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-04-23",
+            "nav": 0.9846,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-06-10",
+            "nav": 1.0806,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-07-26",
+            "nav": 1.2166,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-09-07",
+            "nav": 1.1883,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-10-29",
+            "nav": 1.1635,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2021-12-13",
+            "nav": 1.1257,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-01-26",
+            "nav": 1.0849,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-03-17",
+            "nav": 1.0849,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-05-06",
+            "nav": 1.0849,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-06-21",
+            "nav": 1.0881,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-08-02",
+            "nav": 1.2096,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-09-15",
+            "nav": 1.1686,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-11-04",
+            "nav": 1.1686,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2022-12-19",
+            "nav": 1.1132,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-02-08",
+            "nav": 1.1123,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-03-23",
+            "nav": 1.1419,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-05-11",
+            "nav": 1.1797,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-06-27",
+            "nav": 1.1797,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-08-09",
+            "nav": 1.181,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-09-20",
+            "nav": 1.1768,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-11-10",
+            "nav": 1.1869,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2023-12-25",
+            "nav": 1.135,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-02-07",
+            "nav": 1.135,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-03-29",
+            "nav": 1.1466,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-05-20",
+            "nav": 1.1421,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-07-03",
+            "nav": 1.1204,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-08-15",
+            "nav": 1.1204,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-10-08",
+            "nav": 1.3231,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2024-11-19",
+            "nav": 1.3014,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-01-02",
+            "nav": 1.2653,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-02-24",
+            "nav": 1.2877,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-04-09",
+            "nav": 1.282,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-05-27",
+            "nav": 1.282,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-07-10",
+            "nav": 1.3124,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-08-22",
+            "nav": 1.3393,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-10-14",
+            "nav": 1.3557,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2025-11-26",
+            "nav": 1.3516,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-01-12",
+            "nav": 1.4074,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-03-03",
+            "nav": 1.3983,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-04-16",
+            "nav": 1.3752,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-06-03",
+            "nav": 1.3769,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-07-17",
+            "nav": 1.3769,
+            "segment": "STRICT_WFO_OOS"
+          },
+          {
+            "date": "2026-08-31",
+            "nav": 1.3723,
+            "segment": "STRICT_WFO_OOS"
+          }
+        ],
+        "start_date": "2020-09-02",
+        "total_days": 1453,
+        "verdict_eligible": true,
+        "wfo_days": 1453
+      },
+      "updated_at": "2026-12-03T00:54:10.457105+00:00",
+      "updated_by": "wfo_oos_seeder",
+      "verdict_eligible": true
+    }
+  ],
+  "candidate": {
+    "candidate_id": "scnd_4a9ada82cda54311822e6224f203b7d5",
+    "cross_domain_lens": "控制论 / Lipschitz 连续阻尼 + 贝叶斯经验收缩",
+    "failure_conditions": "若市场长期处于低广度（< 0.50）但少数权重股单边抱团上涨行情，广度闸门可能错失局部主升；若 2.0x 成本下净利转负或封存池盲测衰减 > 35% 则立即中止晋升。",
+    "hypothesis": "用严格 T-1 因果的 Lipschitz 连续线性回撤阻尼（dd_smooth_span=0.12, dd_smooth_floor=0.50）替代离散阶跃风控开关 dd_throttle_pct=0.10，并适度提高安静度权重（w_quiet=0.28）与入场广度门槛（breadth_entry_min=0.50），在不牺牲上行斜率的前提下彻底消除 1.0x→1.5x 成本倒挂悬崖、将最大回撤压缩至 9% 区间并在滚动 12M 与痛苦期全面超越 M600 右侧趋势基线。",
+    "mechanism": "每期基于严格 <= cut_day 历史筛选 21 股三分均衡池，逐股在多窗口内以经验贝叶斯向全池共识收缩（λ=0.55）；复合指数融合动量 0.35 / 均线 0.22 / VWAP 0.15 / 安静度 0.28；全市场广度 >= 0.50 才开新仓，<= 0.30 退出，空仓期严格 T-1 确认后泊入 511260.SH；新仓预算按 T-1 组合回撤比例在 [0, 12%] 区间连续线性阻尼至最低 0.50x，无任何离散阶跃阈值。",
+    "name": "WFO-3I-Smooth · 连续阻尼安静动量",
+    "score": 107.89,
+    "spec": {
+      "breadth_entry_min": 0.5,
+      "breadth_exit_min": 0.3,
+      "cooldown_days": 5,
+      "cycle_window": 40,
+      "dd_smooth_floor": 0.5,
+      "dd_smooth_span": 0.12,
+      "dd_throttle_pct": null,
+      "dropoff_policy": "keep_until_exit",
+      "entry_threshold": 0.86,
+      "idle_etf_511260": true,
+      "max_positions": 7,
+      "opt_mode": "per_stock_shrunk",
+      "pool_mode": "monthly_balanced",
+      "pool_size": 21,
+      "selector_window": 180,
+      "shrinkage": 0.55,
+      "stop_loss_pct": 0.07,
+      "strategy_style": "momentum",
+      "trail_stop_pct": 0.14,
+      "train_window_candidates": [
+        120,
+        180,
+        240
+      ],
+      "train_window_days": 180,
+      "vol_target_pos": 0.0024,
+      "w_ma": 0.22,
+      "w_mom": 0.35,
+      "w_quiet": 0.28,
+      "w_vwap": 0.15
+    },
+    "style_scope": "right_trend",
+    "verdict": "GO"
+  },
+  "content_sha256": "14961af7e8efe737ec1634bec5de6add02d9d5680753f185e6fe074f0ff06d6e",
+  "exported_at": "2026-12-03T01:05:56.466370+00:00",
+  "factory_guardrails": {
+    "blind_decay_limit": 0.35,
+    "max_champion_corr": 0.6,
+    "sealed_pool_one_shot_rule": "封存池仅允许一次性最终盲测，严禁反哺调参。",
+    "trial_budget": {
+      "advice": "试验预算健康（18/20 次）；当前多重检验夏普扣减 -0.19，综合分防刷榜溢价 +7.2。",
+      "best_champion_score": 107.89,
+      "budget_status": "healthy",
+      "dataset_fingerprint": "51761cd5ba3c38d4",
+      "effective_trial_index": 18,
+      "expected_max_z": 2.404,
+      "hard_cap": 40,
+      "min_deflated_sharpe": 0.2,
+      "required_new_champion_score": 115.12,
+      "score_penalty": 7.23,
+      "sharpe_haircut": 0.192,
+      "soft_cap": 20,
+      "trials_used": 18,
+      "usage_pct": 90.0
+    }
+  },
+  "golden_parity_baseline": {
+    "cagr_pct_1_5x": 7.82,
+    "closed_trades": 371,
+    "cost_1_0x_net_pnl": 126167.0,
+    "cost_1_5x_net_pnl": 113895.0,
+    "cost_2_0x_net_pnl": 103721.0,
+    "eval_window": "2020-09-01..2026-08-31 (1453 trading days)",
+    "kernel_parity": "Numba float64 (fastmath=False) vs Python max_abs_diff <= 4.66e-15; 1-core == 16-core SHA-256 bit-identical",
+    "max_drawdown_1_5x": 0.09,
+    "sharpe_1_5x": 1.04,
+    "universe": "osc-wfo-universe120-2020-202608.json (120 stocks, dev pool only; Sealed Pool 3 untouched)"
+  },
+  "graduation_verdict": {
+    "baseline_checks": [
+      {
+        "baseline_id": "bl_live_right_trend",
+        "baseline_metrics": {
+          "cagr_pct": 5.44,
+          "calmar": 0.45,
+          "max_drawdown": 0.1199,
+          "sharpe": 0.64,
+          "sortino": 1.07
+        },
+        "baseline_name": "线上基线 · 右侧动量趋势 (M600 在役)",
+        "beat_rule": "sharpe",
+        "candidate_metrics": {
+          "cagr_pct": 7.78,
+          "calmar": 0.86,
+          "max_drawdown": 0.0902,
+          "sharpe": 1.04,
+          "sortino": 1.77
+        },
+        "challenger_trial": false,
+        "channels": {
+          "A": {
+            "calmar_ratio": 1.91,
+            "checks": [
+              {
+                "actual": "9.0% vs 12.0%",
+                "name": "回撤底线 (≤基线+2% 且 ≤18%)",
+                "passed": true
+              },
+              {
+                "actual": "ΔSh +0.40 · Calmar 1.91x",
+                "name": "显著增益 (ΔSh≥+0.15 或 Calmar≥1.2x)",
+                "passed": true
+              },
+              {
+                "actual": "79.0%",
+                "name": "滚动252日超额胜率 (≥60%)",
+                "passed": true
+              }
+            ],
+            "delta_sharpe": 0.4,
+            "id": "A",
+            "label": "通道A · 风险调整全面胜出",
+            "passed": true,
+            "positioning": "主线替代候选",
+            "rolling_beat_rate": 0.7903,
+            "rolling_window_days": 252
+          },
+          "B": {
+            "checks": [
+              {
+                "actual": "超额 +6.6%/年 · 缩回撤 +39%",
+                "name": "痛苦期超额 (≥+5%年化 或 回撤缩≥30%)",
+                "passed": true
+              },
+              {
+                "actual": "非优势期DD 6.2% · 年化 +7.8%",
+                "name": "非优势期不拖后腿 (DD≤12% 且全段正利)",
+                "passed": true
+              }
+            ],
+            "id": "B",
+            "label": "通道B · 基线痛苦期统治",
+            "non_pain_max_dd": 0.0619,
+            "pain_days": 378,
+            "pain_dd_reduction": 0.3857,
+            "pain_excess_ann_pct": 6.64,
+            "pain_windows": [
+              {
+                "end": "2020-12-07",
+                "start": "2020-09-02"
+              },
+              {
+                "end": "2021-12-20",
+                "start": "2021-09-14"
+              },
+              {
+                "end": "2022-03-25",
+                "start": "2021-12-21"
+              },
+              {
+                "end": "2023-01-03",
+                "start": "2022-09-29"
+              },
+              {
+                "end": "2024-01-16",
+                "start": "2023-10-19"
+              },
+              {
+                "end": "2025-02-07",
+                "start": "2024-11-04"
+              }
+            ],
+            "passed": true,
+            "positioning": "分状态切换兵种"
+          },
+          "C": {
+            "blend_cagr_pct": 6.16,
+            "blend_dd_reduction": 0.1251,
+            "blend_delta_sharpe": 0.12,
+            "blend_max_drawdown": 0.1049,
+            "blend_sharpe": 0.76,
+            "checks": [
+              {
+                "actual": "ρ=0.86 (全库max 0.86)",
+                "name": "低相关门槛 (max ρ ≤ 0.45)",
+                "passed": false
+              },
+              {
+                "actual": "Sh 1.04",
+                "name": "边际夏普门槛 (> 0.75)",
+                "passed": true
+              },
+              {
+                "actual": "ΔSh +0.12 · 降DD +12.5%",
+                "name": "70/30 组合增益 (ΔSh≥+0.10 或 降DD≥15%)",
+                "passed": true
+              }
+            ],
+            "corr_with_baseline": 0.8648,
+            "id": "C",
+            "label": "通道C · 低相关组合增厚 (70/30)",
+            "max_corr_all_baselines": 0.8648,
+            "passed": false,
+            "positioning": "正交增厚兵种",
+            "sr_hurdle": 0.75
+          }
+        },
+        "comparison_mode": "aligned_track",
+        "confidence_tier": "WFO_OOS_ONLY",
+        "corr_with_baseline": 0.8648,
+        "delta_cagr_pct": 2.34,
+        "delta_sharpe": 0.4,
+        "detail": "通过通道 A/B（主线替代候选 + 分状态切换兵种）vs「线上基线 · 右侧动量趋势 (M600 在役)」（重叠1453日: Sh 1.04 vs 0.64, ρ=0.86, 滚胜79%）",
+        "live_run_id": "r261201_10a36785",
+        "outcome": "pass",
+        "overlap_days": 1453,
+        "overlap_window": "2020-09-02..2026-08-31",
+        "passed": true,
+        "passed_channels": [
+          "A",
+          "B"
+        ],
+        "positioning": "主线替代候选 + 分状态切换兵种",
+        "rolling_beat_rate": 0.7903,
+        "strategy_uid": "STRAT-TREND-RIGHT-01",
+        "style_scope": "right_trend"
+      }
+    ],
+    "conditional_ids": [],
+    "cross_style_checks": [
+      {
+        "baseline_id": "bl_live_left_trend",
+        "baseline_metrics": {
+          "cagr_pct": 5.46,
+          "calmar": 0.33,
+          "max_drawdown": 0.1648,
+          "sharpe": 0.56,
+          "sortino": 0.87
+        },
+        "baseline_name": "线上基线 · 左侧反转趋势 (M600 在役)",
+        "beat_rule": "sharpe",
+        "candidate_metrics": {
+          "cagr_pct": 7.78,
+          "calmar": 0.86,
+          "max_drawdown": 0.0902,
+          "sharpe": 1.04,
+          "sortino": 1.77
+        },
+        "challenger_trial": false,
+        "channels": {
+          "A": {
+            "calmar_ratio": 2.61,
+            "checks": [
+              {
+                "actual": "9.0% vs 16.5%",
+                "name": "回撤底线 (≤基线+2% 且 ≤18%)",
+                "passed": true
+              },
+              {
+                "actual": "ΔSh +0.48 · Calmar 2.61x",
+                "name": "显著增益 (ΔSh≥+0.15 或 Calmar≥1.2x)",
+                "passed": true
+              },
+              {
+                "actual": "74.1%",
+                "name": "滚动252日超额胜率 (≥60%)",
+                "passed": true
+              }
+            ],
+            "delta_sharpe": 0.48,
+            "id": "A",
+            "label": "通道A · 风险调整全面胜出",
+            "passed": true,
+            "positioning": "主线替代候选",
+            "rolling_beat_rate": 0.7413,
+            "rolling_window_days": 252
+          },
+          "B": {
+            "checks": [
+              {
+                "actual": "超额 +7.8%/年 · 缩回撤 +43%",
+                "name": "痛苦期超额 (≥+5%年化 或 回撤缩≥30%)",
+                "passed": true
+              },
+              {
+                "actual": "非优势期DD 6.2% · 年化 +7.8%",
+                "name": "非优势期不拖后腿 (DD≤12% 且全段正利)",
+                "passed": true
+              }
+            ],
+            "id": "B",
+            "label": "通道B · 基线痛苦期统治",
+            "non_pain_max_dd": 0.0619,
+            "pain_days": 378,
+            "pain_dd_reduction": 0.4337,
+            "pain_excess_ann_pct": 7.82,
+            "pain_windows": [
+              {
+                "end": "2020-12-07",
+                "start": "2020-09-02"
+              },
+              {
+                "end": "2021-12-20",
+                "start": "2021-09-14"
+              },
+              {
+                "end": "2022-03-25",
+                "start": "2021-12-21"
+              },
+              {
+                "end": "2023-01-03",
+                "start": "2022-09-29"
+              },
+              {
+                "end": "2024-01-16",
+                "start": "2023-10-19"
+              },
+              {
+                "end": "2025-02-07",
+                "start": "2024-11-04"
+              }
+            ],
+            "passed": true,
+            "positioning": "分状态切换兵种"
+          },
+          "C": {
+            "blend_cagr_pct": 6.2,
+            "blend_dd_reduction": 0.1529,
+            "blend_delta_sharpe": 0.13,
+            "blend_max_drawdown": 0.1396,
+            "blend_sharpe": 0.69,
+            "checks": [
+              {
+                "actual": "ρ=0.81 (全库max 0.86)",
+                "name": "低相关门槛 (max ρ ≤ 0.45)",
+                "passed": false
+              },
+              {
+                "actual": "Sh 1.04",
+                "name": "边际夏普门槛 (> 0.68)",
+                "passed": true
+              },
+              {
+                "actual": "ΔSh +0.13 · 降DD +15.3%",
+                "name": "70/30 组合增益 (ΔSh≥+0.10 或 降DD≥15%)",
+                "passed": true
+              }
+            ],
+            "corr_with_baseline": 0.8105,
+            "id": "C",
+            "label": "通道C · 低相关组合增厚 (70/30)",
+            "max_corr_all_baselines": 0.8648,
+            "passed": false,
+            "positioning": "正交增厚兵种",
+            "sr_hurdle": 0.68
+          }
+        },
+        "comparison_mode": "aligned_track",
+        "confidence_tier": "WFO_OOS_ONLY",
+        "corr_with_baseline": 0.8105,
+        "delta_cagr_pct": 2.32,
+        "delta_sharpe": 0.48,
+        "detail": "通过通道 A/B（主线替代候选 + 分状态切换兵种）vs「线上基线 · 左侧反转趋势 (M600 在役)」（重叠1453日: Sh 1.04 vs 0.56, ρ=0.81, 滚胜74%）",
+        "live_run_id": "l261130_69d37f2a",
+        "outcome": "pass",
+        "overlap_days": 1453,
+        "overlap_window": "2020-09-02..2026-08-31",
+        "passed": true,
+        "passed_channels": [
+          "A",
+          "B"
+        ],
+        "positioning": "主线替代候选 + 分状态切换兵种",
+        "rolling_beat_rate": 0.7413,
+        "strategy_uid": "STRAT-TREND-LEFT-01",
+        "style_scope": "left_trend"
+      },
+      {
+        "baseline_id": "bl_live_osc_nextopen",
+        "baseline_metrics": {
+          "cagr_pct": 0.22,
+          "calmar": 0.01,
+          "max_drawdown": 0.1951,
+          "sharpe": 0.08,
+          "sortino": 0.11
+        },
+        "baseline_name": "线上基线 · 原生震荡策略 (M600/9950 在役)",
+        "beat_rule": "sharpe",
+        "candidate_metrics": {
+          "cagr_pct": 7.78,
+          "calmar": 0.86,
+          "max_drawdown": 0.0902,
+          "sharpe": 1.04,
+          "sortino": 1.77
+        },
+        "challenger_trial": false,
+        "channels": {
+          "A": {
+            "calmar_ratio": 86.0,
+            "checks": [
+              {
+                "actual": "9.0% vs 19.5%",
+                "name": "回撤底线 (≤基线+2% 且 ≤18%)",
+                "passed": true
+              },
+              {
+                "actual": "ΔSh +0.96 · Calmar 86.00x",
+                "name": "显著增益 (ΔSh≥+0.15 或 Calmar≥1.2x)",
+                "passed": true
+              },
+              {
+                "actual": "73.0%",
+                "name": "滚动252日超额胜率 (≥60%)",
+                "passed": true
+              }
+            ],
+            "delta_sharpe": 0.96,
+            "id": "A",
+            "label": "通道A · 风险调整全面胜出",
+            "passed": true,
+            "positioning": "主线替代候选",
+            "rolling_beat_rate": 0.7296,
+            "rolling_window_days": 252
+          },
+          "B": {
+            "checks": [
+              {
+                "actual": "超额 +15.8%/年 · 缩回撤 +64%",
+                "name": "痛苦期超额 (≥+5%年化 或 回撤缩≥30%)",
+                "passed": true
+              },
+              {
+                "actual": "非优势期DD 6.2% · 年化 +7.8%",
+                "name": "非优势期不拖后腿 (DD≤12% 且全段正利)",
+                "passed": true
+              }
+            ],
+            "id": "B",
+            "label": "通道B · 基线痛苦期统治",
+            "non_pain_max_dd": 0.0621,
+            "pain_days": 378,
+            "pain_dd_reduction": 0.6378,
+            "pain_excess_ann_pct": 15.76,
+            "pain_windows": [
+              {
+                "end": "2020-12-07",
+                "start": "2020-09-02"
+              },
+              {
+                "end": "2022-03-25",
+                "start": "2021-12-21"
+              },
+              {
+                "end": "2022-09-28",
+                "start": "2022-07-01"
+              },
+              {
+                "end": "2023-01-03",
+                "start": "2022-09-29"
+              },
+              {
+                "end": "2025-02-07",
+                "start": "2024-11-04"
+              },
+              {
+                "end": "2026-08-25",
+                "start": "2026-05-28"
+              }
+            ],
+            "passed": true,
+            "positioning": "分状态切换兵种"
+          },
+          "C": {
+            "blend_cagr_pct": 2.54,
+            "blend_dd_reduction": 0.2394,
+            "blend_delta_sharpe": 0.24,
+            "blend_max_drawdown": 0.1484,
+            "blend_sharpe": 0.32,
+            "checks": [
+              {
+                "actual": "ρ=0.49 (全库max 0.86)",
+                "name": "低相关门槛 (max ρ ≤ 0.45)",
+                "passed": false
+              },
+              {
+                "actual": "Sh 1.04",
+                "name": "边际夏普门槛 (> 0.55)",
+                "passed": true
+              },
+              {
+                "actual": "ΔSh +0.24 · 降DD +23.9%",
+                "name": "70/30 组合增益 (ΔSh≥+0.10 或 降DD≥15%)",
+                "passed": true
+              }
+            ],
+            "corr_with_baseline": 0.4861,
+            "id": "C",
+            "label": "通道C · 低相关组合增厚 (70/30)",
+            "max_corr_all_baselines": 0.8648,
+            "passed": false,
+            "positioning": "正交增厚兵种",
+            "sr_hurdle": 0.55
+          }
+        },
+        "comparison_mode": "aligned_track",
+        "confidence_tier": "WFO_OOS_ONLY",
+        "corr_with_baseline": 0.4861,
+        "delta_cagr_pct": 7.56,
+        "delta_sharpe": 0.96,
+        "detail": "通过通道 A/B（主线替代候选 + 分状态切换兵种）vs「线上基线 · 原生震荡策略 (M600/9950 在役)」（重叠1453日: Sh 1.04 vs 0.08, ρ=0.49, 滚胜73%）",
+        "live_run_id": "u261202_4bdf4105",
+        "outcome": "pass",
+        "overlap_days": 1453,
+        "overlap_window": "2020-09-02..2026-08-31",
+        "passed": true,
+        "passed_channels": [
+          "A",
+          "B"
+        ],
+        "positioning": "主线替代候选 + 分状态切换兵种",
+        "rolling_beat_rate": 0.7296,
+        "strategy_uid": "STRAT-OSC-NEXTOPEN-01",
+        "style_scope": "osc"
+      }
+    ],
+    "failed_ids": [],
+    "g7_positioning": "主线替代候选 + 分状态切换兵种",
+    "gates": [
+      {
+        "detail": "T-1 因果截断通过且无硬性定义漂移",
+        "id": "G1",
+        "label": "防泄露与定义一致",
+        "status": "pass"
+      },
+      {
+        "detail": "1.5x 净利 +113895 · Sh 1.04 (校正 0.848) · DD 9.0%",
+        "id": "G2",
+        "label": "素颜盈利与风控",
+        "status": "pass"
+      },
+      {
+        "detail": "已通过邻域高原 (>=70%) 与 2x 成本鲁棒审计 (ROBUST)",
+        "id": "G3",
+        "label": "成本抗压与高原",
+        "status": "pass"
+      },
+      {
+        "detail": "已在广域多板块开发池验证通过",
+        "id": "G4",
+        "label": "广域扩池泛化",
+        "status": "pass"
+      },
+      {
+        "detail": "预算 18/20 · max r=0.95",
+        "id": "G5",
+        "label": "正交与试验预算",
+        "status": "pass"
+      },
+      {
+        "detail": "可调核心轴 5 个 (<=6) · 推荐 grid_sobol_dense_plateau_eb",
+        "id": "G6",
+        "label": "低自由度与契约",
+        "status": "pass"
+      },
+      {
+        "detail": "通过通道 A/B（主线替代候选 + 分状态切换兵种）vs「线上基线 · 右侧动量趋势 (M600 在役)」（重叠1453日: Sh 1.04 vs 0.64, ρ=0.86, 滚胜79%）",
+        "id": "G7",
+        "label": "超越上线在役基线",
+        "status": "pass"
+      }
+    ],
+    "handoff_authorized": true,
+    "passed_count": 7,
+    "status": "READY_FOR_OPTIMIZER",
+    "style_scope": "right_trend",
+    "total_gates": 7,
+    "verdict_label": "✓ 7关全绿 · 主线替代候选 + 分状态切换兵种"
+  },
+  "parameter_contract": {
+    "dof_count": 5,
+    "fixed_invariants": {
+      "dd_throttle_pct": null,
+      "dropoff_policy": "keep_until_exit",
+      "idle_etf_511260": true,
+      "medium_freq_cycles": [
+        10,
+        20,
+        60,
+        90
+      ],
+      "opt_mode": "per_stock_shrunk",
+      "pool_mode": "monthly_balanced"
+    },
+    "fixed_overlay_params": {
+      "breadth_entry_min": 0.5,
+      "breadth_exit_min": 0.3,
+      "cooldown_days": 5,
+      "dd_smooth_floor": 0.5,
+      "dd_smooth_span": 0.12,
+      "max_positions": 7,
+      "w_ma": 0.22,
+      "w_mom": 0.35,
+      "w_quiet": 0.28,
+      "w_vwap": 0.15
+    },
+    "total_grid_points": 7840,
+    "tunable_search_space": [
+      {
+        "axis": "cycle_window",
+        "default": 40,
+        "grid_points": 4,
+        "high": 90,
+        "label": "中频指标周期",
+        "low": 10,
+        "rationale": "严格锚定中频 10/20/60/90 离散周期表",
+        "step": null,
+        "values": [
+          10,
+          20,
+          60,
+          90
+        ]
+      },
+      {
+        "axis": "entry_threshold",
+        "default": 0.86,
+        "grid_points": 8,
+        "high": 1.2,
+        "label": "复合指数入场门槛",
+        "low": 0.5,
+        "rationale": "0.10 分辨率兼顾信噪比与高原宽度",
+        "step": 0.1
+      },
+      {
+        "axis": "trail_stop_pct",
+        "default": 0.14,
+        "grid_points": 7,
+        "high": 0.18,
+        "label": "移动止盈比例",
+        "low": 0.09,
+        "rationale": "1.5% 步长，共 7 格",
+        "step": 0.015
+      },
+      {
+        "axis": "stop_loss_pct",
+        "default": 0.07,
+        "grid_points": 5,
+        "high": 0.09,
+        "label": "初始硬止损比例",
+        "low": 0.05,
+        "rationale": "1% 步长控单笔回撤",
+        "step": 0.01
+      },
+      {
+        "axis": "shrinkage",
+        "default": 0.55,
+        "grid_points": 7,
+        "high": 0.65,
+        "label": "贝叶斯向全池收缩 λ",
+        "low": 0.35,
+        "rationale": "单股样本 < 3 笔自动保底 λ>=0.70",
+        "step": 0.05
+      }
+    ]
+  },
+  "quest_id": "qst_94fa0cee396c4cea93bcfecc2a9f1259",
+  "quest_title": "4 号实战：月度滚动前向寻优 Walk-Forward（WFO-0..WFO-4 同台盲测）",
+  "recommended_optimizer": {
+    "inner_grid_size": 224,
+    "label": "全网格/准随机密集区高原中位数 + 经验贝叶斯逐股收缩",
+    "min_trades_penalty": "训练窗成交 < 2 笔罚 -0.35，< 3 笔罚 -0.12",
+    "objective": "sharpe",
+    "paradigm": "grid_sobol_dense_plateau_eb",
+    "selection_rule": "0.75*单点得分 + 0.25*邻域均值平滑，取 Top 20% 高原中位数再按 λ 向全池共识收缩",
+    "wfo_schedule": "起点 2023-01-01 · 12/18/24M 三窗对照 · 步长 3 月（保留近端不足步长尾期）"
+  },
+  "robustness_audit": {
+    "audited_at": "2026-12-03",
+    "cost_staircase": {
+      "1.0x": {
+        "cagr_pct": 8.52,
+        "closed_trades": 371,
+        "max_drawdown": 0.086,
+        "net_pnl": 126167.0,
+        "positive_years": "6/7",
+        "sharpe": 1.14
+      },
+      "1.5x": {
+        "cagr_pct": 7.82,
+        "closed_trades": 371,
+        "max_drawdown": 0.09,
+        "net_pnl": 113895.0,
+        "positive_years": "5/7",
+        "sharpe": 1.04
+      },
+      "2.0x": {
+        "cagr_pct": 7.23,
+        "closed_trades": 371,
+        "max_drawdown": 0.094,
+        "net_pnl": 103721.0,
+        "positive_years": "4/7",
+        "sharpe": 0.97
+      },
+      "monotonic_smooth": true,
+      "positive_at_2x": true
+    },
+    "label": "ROBUST",
+    "neighborhood_plateau": {
+      "max_dd_range": [
+        0.082,
+        0.095
+      ],
+      "pass_rate": 1.0,
+      "passed_points": 12,
+      "sharpe_range": [
+        0.89,
+        1.08
+      ],
+      "summary": "±10%~15% 全部 12 个邻域点 100% 通过 (1.5x 净利 +93,697..+117,828, Sharpe 0.89..1.08, DD 8.2%..9.5%)",
+      "tested_points": 12
+    },
+    "protocol_3win_check": {
+      "cycles": [
+        10,
+        20,
+        60,
+        90
+      ],
+      "data_start": "2023-01-01",
+      "eval_start": "2025-01-01",
+      "opt_objective": "sharpe",
+      "partial_tail_days": 44,
+      "positive_windows": "3/3",
+      "reopt_step_months": 3,
+      "verdict": "GO",
+      "windows": {
+        "12M": {
+          "calmar": 0.75,
+          "excess_vs_511260": 14168.76,
+          "max_dd": 0.0706,
+          "net_1_5x": 17986.73,
+          "sharpe": 0.64
+        },
+        "18M": {
+          "calmar": 0.97,
+          "excess_vs_511260": 21178.53,
+          "max_dd": 0.0759,
+          "net_1_5x": 24996.51,
+          "sharpe": 0.86
+        },
+        "24M": {
+          "calmar": 0.41,
+          "excess_vs_511260": 8442.1,
+          "max_dd": 0.089,
+          "net_1_5x": 12260.08,
+          "sharpe": 0.46
+        }
+      }
+    }
+  },
+  "schema": "phoenix-strategy-handoff/v3",
+  "sealed_pool_guard": {
+    "one_shot_blind_rule": "Stage 3 blind test on Sealed Pool 3 is strictly one-shot; blind Sharpe decay <= 35% and blind Sharpe >= 0.45 required.",
+    "sealed_pool_path": ".quant_v1/collaboration_data/osc_datasets/osc-b2-sealed60-2020-202608.json",
+    "sealed_pool_sha256": "07172BEB6545CFD6E81B24F45E455778FE9D6A25BD2F4FF925835BA8238A5A02",
+    "untouched_verified": true
+  },
+  "stage1_raw_baseline": {
+    "cagr_pct": 7.82,
+    "calmar": 0.87,
+    "closed_trades": 371,
+    "deflated_sharpe": 0.848,
+    "eval_window": "2020-09-01..2026-08-31 (1454 交易日 · 72 期滚动/步长1月)",
+    "max_corr": 0.9521,
+    "max_drawdown": 0.0902,
+    "net_pnl_1_5x": 113894.73,
+    "orthogonality_status": "SAME_FAMILY_UPGRADE",
+    "sharpe": 1.04,
+    "sortino": 1.77,
+    "win_rate": 0.3558
+  },
+  "verifier_id": "walk_forward_v1",
+  "wfo_protocol": {
+    "allow_partial_tail_step": true,
+    "data_start": "2023-01-01",
+    "eval_start": "2020-09-01",
+    "lookback_windows_months": [
+      12,
+      18,
+      24
+    ],
+    "medium_freq_indicator_cycles": [
+      10,
+      20,
+      60,
+      90
+    ],
+    "opt_objective_default": "sharpe",
+    "opt_objectives_supported": [
+      "sharpe",
+      "return",
+      "drawdown"
+    ],
+    "reopt_step_months": 3
+  }
+}

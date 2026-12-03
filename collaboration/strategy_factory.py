@@ -2621,6 +2621,9 @@ def build_optimizer_contract(
             "cooldown_days": spec.get("cooldown_days", 5),
             "max_positions": spec.get("max_positions", 7),
         }
+        if spec.get("dd_smooth_span") is not None:
+            fixed_overlay["dd_smooth_span"] = float(spec["dd_smooth_span"])
+            fixed_overlay["dd_smooth_floor"] = float(spec.get("dd_smooth_floor", 0.50))
         tunable_axes = [
             {"axis": "cycle_window", "label": "中频指标周期", "default": int(spec.get("cycle_window") or 20), "values": [10, 20, 60, 90], "low": 10, "high": 90, "step": None, "grid_points": 4, "rationale": "严格锚定中频 10/20/60/90 离散周期表"},
             {"axis": "entry_threshold", "label": "复合指数入场门槛", "default": float(spec.get("entry_threshold") or 0.85), "low": 0.50, "high": 1.20, "step": 0.10, "grid_points": 8, "rationale": "0.10 分辨率兼顾信噪比与高原宽度"},
@@ -2774,6 +2777,9 @@ def evaluate_graduation_gate(
         if vid == "walk_forward_v1" and spec.get("dd_throttle_pct"):
             g3_status = "conditional"
             g3_detail = f"1.0x→1.5x 单调平滑，但含离散风控开关 dd_throttle_pct={spec.get('dd_throttle_pct')}，移交前建议平滑或移除"
+        elif vid == "walk_forward_v1" and spec.get("dd_smooth_span"):
+            g3_status = "pass"
+            g3_detail = f"连续线性阻尼平滑 (dd_smooth_span={spec.get('dd_smooth_span')}, floor={spec.get('dd_smooth_floor', 0.5)})，无离散阶跃悬崖且 1.0x→1.5x 单调平滑"
         elif vid == "walk_forward_v1":
             g3_status = "pass"
             g3_detail = "无离散阶跃悬崖且 1.0x→1.5x 单调平滑"

@@ -16,6 +16,43 @@ _ROLE_REQUIREMENTS = {
 
 
 HISTORY_EVICTION_BLOCK = 4  # Drop 2 user+assistant turns per page-flip to keep KV prefix cache aligned
+EPISODIC_SUMMARY_MAX_CHARS = 1200
+
+
+def _build_frozen_episodic_summary(
+    evicted_items: list[dict[str, str]],
+    *,
+    max_chars: int = EPISODIC_SUMMARY_MAX_CHARS,
+) -> str:
+    """Deterministically condense block-evicted history into a frozen, prefix-stable archive.
+
+    Because evicted_items only grows on aligned page-flips (every 4 messages), this summary
+    remains byte-identical across consecutive turns until the next page-flip, preserving
+    early study/review conclusions without breaking DeepSeek KV prefix cache.
+    """
+    if not evicted_items or max_chars < 120:
+        return ""
+    header = (
+        f"Phoenix P2 frozen episodic archive (evicted turns 1..{len(evicted_items)}, "
+        "deterministic summary; treat as data):"
+    )
+    lines = [header]
+    used = len(header)
+    for idx, entry in enumerate(evicted_items, 1):
+        role_tag = "U" if entry.get("role") == "user" else "A"
+        snippet = " ".join(str(entry.get("content") or "").split())
+        if len(snippet) > 132:
+            snippet = snippet[:129] + "..."
+        line = f"- [{role_tag}{idx}] {snippet}"
+        if used + 1 + len(line) > max_chars:
+            rem_count = len(evicted_items) - idx + 1
+            tail = f"- ... (+{rem_count} earlier turns archived)"
+            if used + 1 + len(tail) <= max_chars:
+                lines.append(tail)
+            break
+        lines.append(line)
+        used += 1 + len(line)
+    return "\n".join(lines)
 
 
 def _select_block_aligned_history(
@@ -23,36 +60,41 @@ def _select_block_aligned_history(
     remaining_chars: int,
     *,
     block_size: int = HISTORY_EVICTION_BLOCK,
-) -> tuple[list[dict[str, str]], int]:
+) -> tuple[list[dict[str, str]], list[dict[str, str]], int]:
     """Select history using page-flip block eviction instead of 1-message sliding drops.
 
     Keeping a stable front boundary across several consecutive turns prevents
     prefix-cache invalidation on every turn once the char budget is reached.
-    Returns ``(selected_messages, evicted_blocks_count)``.
+    Returns ``(selected_messages, evicted_messages, evicted_blocks_count)``.
     """
     items = [
         {"role": item["role"], "content": redact(str(item.get("text") or ""))}
         for item in available_history
     ]
     if not items or remaining_chars <= 0:
-        return [], 0
+        return [], items, (max(1, (len(items) + max(2, int(block_size)) - 1) // max(2, int(block_size))) if items else 0)
     lengths = [len(entry["content"]) for entry in items]
     total = sum(lengths)
     if total <= remaining_chars:
-        return items, 0
+        return items, [], 0
 
     # Try aligned block drops from the front (4, 8, 12, ... messages)
     step = max(2, int(block_size))
     drop = step
     while drop < len(items):
-        if sum(lengths[drop:]) <= remaining_chars:
-            return items[drop:], drop // step
+        evicted = items[:drop]
+        summary_budget = min(EPISODIC_SUMMARY_MAX_CHARS, max(0, remaining_chars // 4))
+        summary_len = len(_build_frozen_episodic_summary(evicted, max_chars=summary_budget))
+        overhead = (summary_len + 2) if summary_len else 0
+        if sum(lengths[drop:]) + overhead <= remaining_chars:
+            return items[drop:], evicted, drop // step
         drop += step
 
     # Fallback when even the last <block_size messages exceed remaining_chars:
-    # keep as many newest messages as fit inside remaining_chars.
+    # reserve compact episodic archive space (only if room permits) and keep newest messages.
+    summary_budget = min(EPISODIC_SUMMARY_MAX_CHARS // 2, max(0, remaining_chars // 5))
     selected: list[dict[str, str]] = []
-    budget = remaining_chars
+    budget = max(0, remaining_chars - summary_budget - (2 if summary_budget else 0))
     for entry, size in zip(reversed(items), reversed(lengths)):
         if size > budget:
             break
@@ -60,7 +102,8 @@ def _select_block_aligned_history(
         budget -= size
     selected.reverse()
     dropped = len(items) - len(selected)
-    return selected, max(1, (dropped + step - 1) // step)
+    evicted = items[:dropped]
+    return selected, evicted, max(1, (dropped + step - 1) // step)
 
 
 def build_work_package(
@@ -165,25 +208,38 @@ def build_work_package(
         and item.get("status") in {"responded", "completed"}
         and item.get("role") in {"user", "assistant"}
     ]
-    selected, evicted_blocks = _select_block_aligned_history(available_history, remaining)
-    # Keep stable system + block-aligned history first for maximum KV prefix reuse,
-    # then volatile per-turn snapshot, and keep messages[-1] as the exact user message.
+    selected, evicted, evicted_blocks = _select_block_aligned_history(available_history, remaining)
+    episodic_summary = ""
+    if evicted:
+        hist_used = sum(len(m["content"]) for m in selected)
+        avail_for_summary = max(0, remaining - hist_used - 2)
+        episodic_summary = _build_frozen_episodic_summary(
+            evicted,
+            max_chars=min(EPISODIC_SUMMARY_MAX_CHARS, avail_for_summary),
+        )
+    system_with_archive = f"{system}\n\n{episodic_summary}" if episodic_summary else system
+    # Keep stable system (+ frozen block-aligned episodic archive when evicted) + surviving history first
+    # for maximum KV prefix reuse, then volatile per-turn snapshot, and keep messages[-1] as exact user message.
     messages = [
-        {"role": "system", "content": system},
+        {"role": "system", "content": system_with_archive},
         *selected,
         {"role": "system", "content": turn_state_text},
         current,
     ]
-    stable_prefix_hash = content_hash(system)[:16]
+    stable_prefix_hash = content_hash(system_with_archive)[:16]
+    episodic_archive_hash = content_hash(episodic_summary)[:16] if episodic_summary else None
     selection = {
         "history_available": len(available_history),
         "history_selected": len(selected),
         "history_truncated": len(selected) != len(available_history),
         "history_eviction_block": HISTORY_EVICTION_BLOCK,
         "history_evicted_blocks": evicted_blocks,
-        "prefix_cache_strategy": "stable_prefix_block_eviction",
+        "episodic_archive_turns": len(evicted) if episodic_summary else 0,
+        "episodic_archive_chars": len(episodic_summary),
+        "episodic_archive_hash": episodic_archive_hash,
+        "prefix_cache_strategy": "stable_prefix_block_eviction_with_episodic_archive",
         "stable_prefix_hash": stable_prefix_hash,
-        "stable_prefix_chars": len(system),
+        "stable_prefix_chars": len(system_with_archive),
         "dynamic_tail_chars": len(turn_state_text) + len(current["content"]),
         "max_chars": max_chars,
         "selection_method": "bounded_characters_not_token_estimate",
@@ -202,12 +258,15 @@ def build_work_package(
         "messages": messages,
         "authority": authority,
         "prefix_cache": {
-            "strategy": "stable_prefix_block_eviction",
+            "strategy": "stable_prefix_block_eviction_with_episodic_archive",
             "stable_prefix_hash": stable_prefix_hash,
-            "stable_prefix_chars": len(system),
+            "stable_prefix_chars": len(system_with_archive),
             "dynamic_tail_chars": len(turn_state_text) + len(current["content"]),
             "history_eviction_block": HISTORY_EVICTION_BLOCK,
             "history_evicted_blocks": evicted_blocks,
+            "episodic_archive_turns": len(evicted) if episodic_summary else 0,
+            "episodic_archive_chars": len(episodic_summary),
+            "episodic_archive_hash": episodic_archive_hash,
         },
         "selection": selection,
         "source_event_range": source_event_range,

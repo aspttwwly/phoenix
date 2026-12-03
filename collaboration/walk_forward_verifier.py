@@ -26,6 +26,8 @@ from typing import Any
 
 import numpy as np
 
+from .wfo_fast_kernel import NUMBA_AVAILABLE, NUMBA_VERSION, fused_stock_window_score_nb
+
 SCHEMA = "phoenix-studio-verifier/v1"
 WFO_DEFAULT_DATA = (
     Path(__file__).resolve().parents[1]
@@ -48,6 +50,9 @@ _WFO_ENGINE_STATS: dict[str, Any] = {
     "feat_cache_hits": 0,
     "feat_cache_misses": 0,
     "comp_vector_reuses": 0,
+    "numba_calls": 0,
+    "kernel_backend": "numba_njit_float64" if NUMBA_AVAILABLE else "python_float64",
+    "numba_version": NUMBA_VERSION or None,
     "deterministic_tie_precision": 1e-10,
     "dtype": "float64",
 }
@@ -448,6 +453,7 @@ def _fast_stock_window_score(
     train_start_date: str | None = None,
     opt_objective: str = "balanced",
     precomputed_slice: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
+    use_numba: bool = True,
 ) -> tuple[float, int]:
     """Fast strictly-causal single-stock sliding-window backtest score.
 
@@ -472,6 +478,17 @@ def _fast_stock_window_score(
         )
         ac = sf["ac"][start_i : end_i + 1]
         ma_s = cyc["ma_s"][start_i : end_i + 1]
+    if use_numba and NUMBA_AVAILABLE:
+        _WFO_ENGINE_STATS["numba_calls"] += 1
+        return fused_stock_window_score_nb(
+            comp,
+            ac,
+            ma_s,
+            entry_th,
+            trail_stop,
+            style=style,
+            opt_objective=opt_objective,
+        )
     n = len(ac)
 
     in_pos = False
@@ -1012,6 +1029,8 @@ def _simulate_walk_forward(
     breadth_exit_min = spec.get("breadth_exit_min")
     breadth_exit_f = float(breadth_exit_min) if breadth_exit_min is not None else None
     dd_throttle_pct = float(spec["dd_throttle_pct"]) if spec.get("dd_throttle_pct") is not None else None
+    dd_smooth_span = float(spec["dd_smooth_span"]) if spec.get("dd_smooth_span") is not None else None
+    dd_smooth_floor = max(0.15, min(0.95, float(spec.get("dd_smooth_floor", 0.50))))
     cooldown_days = max(0, min(30, int(spec.get("cooldown_days", 5))))
     idle_etf_511260 = bool(spec.get("idle_etf_511260", False))
 
@@ -1276,7 +1295,12 @@ def _simulate_walk_forward(
                 s20 = float(sf["std20"][si - 1]) if si > 0 and np.isfinite(sf["std20"][si - 1]) else 0.03
                 vol_budget = (vol_target * initial_cash) / max(0.015, s20)
                 budget = min(cash, cap_slot, vol_budget)
-                if dd_throttle_pct is not None and peak_eq > 0:
+                if dd_smooth_span is not None and dd_smooth_span > 1e-6 and peak_eq > 0:
+                    cur_est = cash + sum(h["last_val"] for h in holdings.values())
+                    cur_dd = max(0.0, (peak_eq - cur_est) / peak_eq)
+                    damp = 1.0 - (1.0 - dd_smooth_floor) * min(1.0, cur_dd / dd_smooth_span)
+                    budget *= damp
+                elif dd_throttle_pct is not None and peak_eq > 0:
                     cur_est = cash + sum(h["last_val"] for h in holdings.values())
                     if (peak_eq - cur_est) / peak_eq >= dd_throttle_pct:
                         budget *= 0.5

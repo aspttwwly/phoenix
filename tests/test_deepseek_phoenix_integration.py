@@ -37,6 +37,7 @@ from collaboration.walk_forward_verifier import (
 from phoenix_cost import PRICE_TABLE, calculate_cost, calculate_usage_cost, extract_cache_stats, format_cost_summary
 from runners.api import ApiChatRunner
 from runners.base import RunnerRequest, usage_values
+from runners.cli import CliOutput
 from runners.probes import FIXTURE_KEY, FixtureServer
 from web.api.app import app
 from web.api.routers.collaboration import get_collaboration_store
@@ -125,6 +126,45 @@ class ApiRunnerDeterminismAndTelemetryTests(unittest.TestCase):
             {"prompt_tokens": 1200, "completion_tokens": 50, "prompt_tokens_details": {"cached_tokens": 960}}
         )
         self.assertEqual(parsed, {"prompt_tokens": 1200, "completion_tokens": 50, "cached_input_tokens": 960})
+
+    def test_dsh_cli_output_preserves_camelcase_cache_tokens_and_ttft(self):
+        events = []
+        import time as _t
+
+        out = CliOutput("dsh_headless", events.append, started_at=_t.monotonic() - 0.12)
+        self.assertTrue(out.consume(json.dumps({"type": "text", "text": "ATR 14日", "systemFingerprint": "fp_dsh_950"})))
+        self.assertIsNotNone(out.ttft_ms)
+        self.assertGreaterEqual(out.ttft_ms, 80)
+        self.assertEqual(out.system_fingerprint, "fp_dsh_950")
+        self.assertTrue(
+            out.consume(
+                json.dumps(
+                    {
+                        "type": "status",
+                        "phase": "turn_end",
+                        "usage": {
+                            "inputTokens": 2400,
+                            "outputTokens": 20,
+                            "totalTokens": 2420,
+                            "cacheReadInputTokens": 2000,
+                        },
+                    }
+                )
+            )
+        )
+        self.assertEqual(out.usage["input_tokens"], 2400)
+        self.assertEqual(out.usage["cache_read_input_tokens"], 2000)
+        stats = extract_cache_stats(out.usage)
+        self.assertEqual(stats["cached_tokens"], 2000)
+        self.assertAlmostEqual(stats["cache_hit_rate"], round(2000 / 2400, 4), places=4)
+
+        # Also verify uncached-only input_tokens + cache_read_input_tokens == total - output normalization
+        uncached_only = extract_cache_stats(
+            {"input_tokens": 400, "cache_read_input_tokens": 2000, "output_tokens": 20, "total_tokens": 2420}
+        )
+        self.assertEqual(uncached_only["prompt_tokens"], 2400)
+        self.assertEqual(uncached_only["cached_tokens"], 2000)
+        self.assertAlmostEqual(uncached_only["cache_hit_rate"], round(2000 / 2400, 4), places=4)
 
     def test_api_runner_captures_ttft_fingerprint_and_explicit_deterministic_seed(self):
         captured_bodies: list[dict] = []
@@ -418,6 +458,8 @@ class StudioDeepInferAndWfoDeterminismTests(unittest.TestCase):
             self.assertEqual(body["summary"]["total_cached_tokens"], 1980)
             self.assertGreater(body["summary"]["total_savings_usd"], 0.0)
             self.assertIsNotNone(body["quest_prefix_preview"])
+            self.assertIn("suffix_breakdown", body["quest_prefix_preview"])
+            self.assertIsInstance(body.get("deepseek_routes"), list)
             self.assertEqual(len(body["pillars"]), 5)
 
     def test_wfo_causal_vector_reuse_and_batch_invariant_pool_order(self):
@@ -462,6 +504,212 @@ class StudioDeepInferAndWfoDeterminismTests(unittest.TestCase):
         self.assertEqual(meta_fwd, meta_rev)
         for s in syms:
             self.assertEqual(map_fwd[s], map_rev[s])
+
+    def test_p2_frozen_episodic_archive_stays_byte_identical_between_block_flips(self):
+        project = {
+            "project_id": "proj_ep",
+            "name": "Episodic Archive Test",
+            "approved_goal": {"objective": "Verify frozen episodic summary preserves KV prefix"},
+            "approved_spec": {"architecture": "Prefix-first"},
+        }
+        task = {"task_id": "task_ep", "title": "Long-horizon chat", "status": "open", "blocked_reasons": []}
+        session = {"session_id": "sess_ep", "role": "planner", "profile_id": "api-deepseek-flash", "fingerprint": "fp_ep"}
+
+        def mk_hist(n: int):
+            return [
+                {
+                    "session_id": "sess_ep",
+                    "task_id": "task_ep",
+                    "message_id": f"m{i}",
+                    "role": "user" if i % 2 == 0 else "assistant",
+                    "status": "completed",
+                    "text": f"TURN_{i:02d}_" + ("x" * 340),
+                }
+                for i in range(n)
+            ]
+
+        # 10 turns inside 4600 chars evicts 1 aligned block (4 turns) and freezes them into messages[0]
+        p_a = build_work_package(
+            task=task,
+            project=project,
+            session=session,
+            message={"message_id": "u1", "text": "Followup A", "binding": {"task_version": 1, "event_seq": 10}},
+            history=mk_hist(10),
+            recent_jobs=[],
+            source_event_range={"first_seq": 1, "last_seq": 10},
+            max_chars=4600,
+        )
+        # 11 turns inside 4950 chars still keeps 7 surviving turns -> STILL exactly 1 evicted block (same 4 archived turns!)
+        p_b = build_work_package(
+            task=task,
+            project=project,
+            session=session,
+            message={"message_id": "u2", "text": "Followup B", "binding": {"task_version": 2, "event_seq": 12}},
+            history=mk_hist(11),
+            recent_jobs=[],
+            source_event_range={"first_seq": 1, "last_seq": 12},
+            max_chars=4950,
+        )
+        self.assertEqual(p_a["selection"]["history_evicted_blocks"], 1)
+        self.assertEqual(p_b["selection"]["history_evicted_blocks"], 1)
+        self.assertEqual(p_a["selection"]["episodic_archive_turns"], HISTORY_EVICTION_BLOCK)
+        self.assertGreater(p_a["selection"]["episodic_archive_chars"], 40)
+        self.assertIn("Phoenix P2 frozen episodic archive", p_a["messages"][0]["content"])
+        self.assertEqual(p_a["messages"][0]["content"], p_b["messages"][0]["content"])
+        self.assertEqual(p_a["prefix_cache"]["episodic_archive_hash"], p_b["prefix_cache"]["episodic_archive_hash"])
+        self.assertEqual(p_a["prefix_cache"]["stable_prefix_hash"], p_b["prefix_cache"]["stable_prefix_hash"])
+        self.assertTrue(p_a["messages"][1]["content"].startswith("TURN_04_"))
+        self.assertEqual(p_b["messages"][-1]["content"], "Followup B")
+
+    def test_numba_fused_kernel_parity_determinism_funnel_and_async_writer(self):
+        import hashlib
+        import numpy as np
+        from collaboration.walk_forward_verifier import _fast_stock_window_score
+        from collaboration.wfo_fast_kernel import (
+            AsyncEvidenceWriter,
+            NUMBA_AVAILABLE,
+            fused_stock_window_score_nb,
+            parallel_stock_grid_sweep_9950,
+            two_stage_funnel_sweep,
+        )
+
+        ds = _synthetic_wfo_dataset()
+        feats = _precompute_wfo_features(ds, truncate_before=None)
+        syms = sorted(feats["syms"].keys())[:8]
+        cut_day = feats["calendar"][260]
+        weights = (0.35, 0.22, 0.15, 0.28)
+        cycles = (10, 20, 60)
+
+        # Build contiguous stock_slices for cut_day window [si-180 : si+1]
+        stock_slices: dict[str, dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]] = {}
+        for sym in syms:
+            sf = feats["syms"][sym]
+            si = sf["idx"][cut_day]
+            start_i = max(20, si - 180)
+            stock_slices[sym] = {}
+            for cw in cycles:
+                cyc = sf["by_cycle"][cw]
+                comp = (
+                    weights[0] * cyc["i_mom"][start_i : si + 1]
+                    + weights[1] * cyc["i_ma"][start_i : si + 1]
+                    + weights[2] * cyc["i_vwap"][start_i : si + 1]
+                    + weights[3] * sf["i_quiet"][start_i : si + 1]
+                )
+                stock_slices[sym][cw] = (
+                    np.ascontiguousarray(comp, dtype=np.float64),
+                    np.ascontiguousarray(sf["ac"][start_i : si + 1], dtype=np.float64),
+                    np.ascontiguousarray(cyc["ma_s"][start_i : si + 1], dtype=np.float64),
+                )
+
+        # 1. Numba vs Python parity across all 4 objectives & both styles
+        sf0 = feats["syms"][syms[0]]
+        si0 = sf0["idx"][cut_day]
+        sl0 = stock_slices[syms[0]][20]
+        max_diff = 0.0
+        for style in ("trend", "oscillation"):
+            for obj in ("sharpe", "return", "drawdown", "balanced"):
+                for th in (0.60, 0.85, 1.10):
+                    for ts in (0.10, 0.14):
+                        s_py, t_py = _fast_stock_window_score(
+                            sf0, si0, 180, 20, th, ts, weights, style, opt_objective=obj, precomputed_slice=sl0, use_numba=False
+                        )
+                        s_nb, t_nb = fused_stock_window_score_nb(
+                            sl0[0], sl0[1], sl0[2], th, ts, style=style, opt_objective=obj
+                        )
+                        self.assertEqual(t_py, t_nb, f"trade mismatch for {style}/{obj}/{th}/{ts}")
+                        max_diff = max(max_diff, abs(s_py - s_nb))
+        self.assertLess(max_diff, 1e-12)
+        if NUMBA_AVAILABLE:
+            self.assertEqual(get_wfo_engine_stats()["kernel_backend"], "numba_njit_float64")
+
+        # 2. 1-core vs 4-core canonical SHA-256 bit-exactness (independent of dict insertion order!)
+        grid = [
+            (cw, th, ts)
+            for cw in cycles
+            for th in (0.55, 0.70, 0.85, 1.00, 1.15)
+            for ts in (0.09, 0.12, 0.15, 0.18)
+        ]
+        rev_slices = {s: stock_slices[s] for s in reversed(syms)}
+        res_1 = parallel_stock_grid_sweep_9950(stock_slices, grid, style="trend", opt_objective="sharpe", max_workers=1)
+        res_4 = parallel_stock_grid_sweep_9950(rev_slices, grid, style="trend", opt_objective="sharpe", max_workers=4)
+        self.assertEqual(res_1["surface_sha256"], res_4["surface_sha256"])
+        self.assertEqual(res_1["best_cfg"], res_4["best_cfg"])
+
+        # 3. Two-stage speculative funnel pruning & deterministic surface
+        funnel_1 = two_stage_funnel_sweep(
+            stock_slices, grid, style="trend", opt_objective="sharpe", keep_ratio=0.25, min_keep=8, max_workers=1
+        )
+        funnel_4 = two_stage_funnel_sweep(
+            rev_slices, grid, style="trend", opt_objective="sharpe", keep_ratio=0.25, min_keep=8, max_workers=4
+        )
+        self.assertGreater(funnel_1["pruned_pct"], 0.0)
+        self.assertEqual(funnel_1["surface_sha256"], funnel_4["surface_sha256"])
+        self.assertEqual(funnel_1["best_cfg"], funnel_4["best_cfg"])
+
+        # 4. AsyncEvidenceWriter atomic write + SHA-256 receipt
+        out_file = self.root / "evidence" / "receipt_test.json"
+        payload = {"schema": "test/v1", "sha_check": res_1["surface_sha256"], "ok": True}
+        with AsyncEvidenceWriter() as writer:
+            rec = writer.submit_json(out_file, payload).result(timeout=10)
+        self.assertTrue(out_file.exists())
+        self.assertEqual(rec["sha256"], hashlib.sha256(out_file.read_bytes()).hexdigest())
+        self.assertEqual(json.loads(out_file.read_text(encoding="utf-8"))["sha_check"], res_1["surface_sha256"])
+
+    def test_smooth_drawdown_damping_causality_and_g3_pass(self):
+        from collaboration.strategy_factory import evaluate_graduation_gate
+        from collaboration.walk_forward_verifier import verify_walk_forward
+
+        ds = _synthetic_wfo_dataset()
+        quest = {
+            "quest_id": "q_smooth",
+            "domain": "strategy",
+            "verifier_id": "walk_forward_v1",
+            "verifier_config": {"dataset_obj": ds},
+            "gates": {"min_closed_trades": 5, "max_drawdown": 0.35},
+        }
+        base_spec = {
+            "pool_mode": "monthly_balanced",
+            "opt_mode": "per_stock_shrunk",
+            "strategy_style": "momentum",
+            "pool_size": 9,
+            "shrinkage": 0.45,
+            "dd_throttle_pct": None,
+            "dd_smooth_span": 0.12,
+            "dd_smooth_floor": 0.50,
+        }
+        ev = verify_walk_forward(base_spec, quest)
+        # Midpoint truncation causality witness MUST pass 100%
+        causality_checks = [c for c in ev["checks"] if "因果" in c["name"]]
+        self.assertTrue(causality_checks and all(c["passed"] for c in causality_checks))
+
+        # G3: smooth damping earns 'pass' (when 1.0x >= 1.5x > 0), whereas discrete dd_throttle_pct earns 'conditional'
+        fake_ev = {
+            "checks": [{"name": "T-1 滚动因果截断校验", "passed": True}],
+            "metrics": {"net_pnl_1x": 50000.0, "net_pnl": 42000.0, "top1_profit_share": 0.25},
+            "data_source": "osc-wfo-universe120",
+        }
+        stage1 = {"sharpe": 0.95, "deflated_sharpe": 0.80, "max_drawdown": 0.10, "net_pnl_1_5x": 42000.0, "closed_trades": 60}
+        tb = {"trials_used": 5, "soft_cap": 20, "budget_status": "healthy", "sharpe_haircut": 0.0}
+
+        grad_smooth = evaluate_graduation_gate(
+            quest=quest,
+            candidate={"candidate_id": "c_sm", "verdict": "GO", "spec": base_spec, "evaluation": fake_ev},
+            stage1_raw=stage1,
+            trial_budget=tb,
+            baselines=[],
+        )
+        grad_discrete = evaluate_graduation_gate(
+            quest=quest,
+            candidate={"candidate_id": "c_di", "verdict": "GO", "spec": {**base_spec, "dd_smooth_span": None, "dd_throttle_pct": 0.10}, "evaluation": fake_ev},
+            stage1_raw=stage1,
+            trial_budget=tb,
+            baselines=[],
+        )
+        g3_sm = next(g for g in grad_smooth["gates"] if g["id"] == "G3")
+        g3_di = next(g for g in grad_discrete["gates"] if g["id"] == "G3")
+        self.assertEqual(g3_sm["status"], "pass")
+        self.assertIn("dd_smooth_span", g3_sm["detail"])
+        self.assertEqual(g3_di["status"], "conditional")
 
 
 if __name__ == "__main__":

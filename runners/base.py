@@ -86,14 +86,45 @@ def usage_values(value: Any) -> dict | None:
         "prompt_cache_hit_tokens",
         "prompt_cache_miss_tokens",
         "cache_read_input_tokens",
+        "cache_creation_input_tokens",
         "reasoning_tokens",
     }
+    camel_aliases = {
+        "inputTokens": "input_tokens",
+        "outputTokens": "output_tokens",
+        "totalTokens": "total_tokens",
+        "promptTokens": "prompt_tokens",
+        "completionTokens": "completion_tokens",
+        "cachedInputTokens": "cached_input_tokens",
+        "cachedTokens": "cached_input_tokens",
+        "cached_tokens": "cached_input_tokens",
+        "promptCacheHitTokens": "prompt_cache_hit_tokens",
+        "promptCacheMissTokens": "prompt_cache_miss_tokens",
+        "cacheHitTokens": "prompt_cache_hit_tokens",
+        "cacheMissTokens": "prompt_cache_miss_tokens",
+        "cache_hit_tokens": "prompt_cache_hit_tokens",
+        "cache_miss_tokens": "prompt_cache_miss_tokens",
+        "cacheReadInputTokens": "cache_read_input_tokens",
+        "cacheReadTokens": "cache_read_input_tokens",
+        "cache_read_tokens": "cache_read_input_tokens",
+        "cacheCreationInputTokens": "cache_creation_input_tokens",
+        "cacheWriteTokens": "cache_creation_input_tokens",
+        "reasoningTokens": "reasoning_tokens",
+    }
     result = {key: item for key, item in value.items() if key in keys and type(item) is int and item >= 0}
-    details = value.get("prompt_tokens_details")
-    if isinstance(details, dict) and "cached_input_tokens" not in result and "prompt_cache_hit_tokens" not in result:
-        nested_cached = details.get("cached_tokens")
-        if type(nested_cached) is int and nested_cached >= 0:
-            result["cached_input_tokens"] = nested_cached
+    for alias, canonical in camel_aliases.items():
+        if canonical not in result:
+            item = value.get(alias)
+            if type(item) is int and item >= 0:
+                result[canonical] = item
+    for detail_key in ("prompt_tokens_details", "promptTokensDetails", "input_tokens_details", "inputTokensDetails"):
+        details = value.get(detail_key)
+        if isinstance(details, dict) and "cached_input_tokens" not in result and "prompt_cache_hit_tokens" not in result:
+            nested_cached = details.get("cached_tokens")
+            if nested_cached is None:
+                nested_cached = details.get("cachedTokens")
+            if type(nested_cached) is int and nested_cached >= 0:
+                result["cached_input_tokens"] = nested_cached
     return result or None
 
 

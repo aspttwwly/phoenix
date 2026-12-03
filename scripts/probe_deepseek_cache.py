@@ -28,6 +28,7 @@ from collaboration.studio_templates import DEFAULT_INDICATOR_PERIODS, STRATEGY_M
 from phoenix_cost import calculate_usage_cost
 from runners.api import ApiChatRunner
 from runners.base import RunnerRequest
+from runners.factory import create_runner
 from runners.profiles import load_profiles
 
 
@@ -49,7 +50,7 @@ def _build_stable_prefix() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--route", default="dsh-deepseek-flash", help="Phoenix profile_id (default: dsh-deepseek-flash)")
+    parser.add_argument("--route", default="", help="Phoenix profile_id (auto-picks Direct API api-deepseek_flash_remote first, else dsh-deepseek-flash)")
     parser.add_argument("--delay", type=float, default=0.0, help="Seconds to wait between Round 1 and Round 2 (TTL test)")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic seed (default: 42)")
     parser.add_argument("--repeat-check", action="store_true", help="Send Round 2 twice with identical prompt to test determinism")
@@ -57,12 +58,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     profiles = load_profiles(ROOT)
-    profile = next((p for p in profiles if p.get("profile_id") == args.route), None)
+    route_id = args.route.strip()
+    if not route_id:
+        preferred = next(
+            (p for p in profiles if p.get("enabled") and p.get("runner") == "api_chat" and "deepseek" in str(p.get("profile_id", "")).lower() and not str(p.get("profile_id", "")).endswith(("-ex02", "-ex03"))),
+            None,
+        ) or next((p for p in profiles if p.get("profile_id") == "dsh-deepseek-flash"), None)
+        route_id = preferred["profile_id"] if preferred else "dsh-deepseek-flash"
+    profile = next((p for p in profiles if p.get("profile_id") == route_id), None)
     if profile is None:
-        print(f"ERROR: Profile '{args.route}' not found. Available: {[p.get('profile_id') for p in profiles]}", file=sys.stderr)
+        print(f"ERROR: Profile '{route_id}' not found. Available: {[p.get('profile_id') for p in profiles]}", file=sys.stderr)
         return 2
     if not profile.get("enabled"):
-        print(f"ERROR: Profile '{args.route}' is disabled: {profile.get('blocked_reasons')}", file=sys.stderr)
+        print(f"ERROR: Profile '{route_id}' is disabled: {profile.get('blocked_reasons')}", file=sys.stderr)
         return 2
 
     stable_system = _build_stable_prefix()
@@ -77,10 +85,10 @@ def main(argv: list[str] | None = None) -> int:
     parent_tmp = ROOT / ".model_committee_backups" / "probe_tmp"
     parent_tmp.mkdir(parents=True, exist_ok=True)
     results = []
-    runner = ApiChatRunner(profile, ROOT)
+    runner = create_runner(profile, ROOT)
     role = (profile.get("roles") or ["planner"])[0]
 
-    with tempfile.TemporaryDirectory(dir=parent_tmp) as tmpdir:
+    with tempfile.TemporaryDirectory(dir=parent_tmp, prefix="p_", ignore_cleanup_errors=True) as tmpdir:
         data_root = Path(tmpdir).resolve()
         for idx, (tag, question) in enumerate(turns):
             if idx == 1 and args.delay > 0:
@@ -127,7 +135,8 @@ def main(argv: list[str] | None = None) -> int:
     r1, r2 = results[0], results[1]
     det_identical = (results[1]["reply"] == results[2]["reply"]) if len(results) >= 3 else None
     payload = {
-        "route": args.route,
+        "route": route_id,
+        "runner": profile.get("runner"),
         "model": profile.get("model"),
         "prefix_hash": prefix_hash,
         "prefix_chars": len(stable_system),
@@ -140,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
-    print(f"=== Phoenix DeepSeek Prefix-Cache Probe ({args.route} / {profile.get('model')}) ===")
+    print(f"=== Phoenix DeepSeek Prefix-Cache Probe ({route_id} / {profile.get('runner')} / {profile.get('model')}) ===")
     print(f"Prefix Hash: {prefix_hash} | Prefix Chars: {len(stable_system)} | Delay: {args.delay}s | Seed: {args.seed}")
     for r in results:
         print(

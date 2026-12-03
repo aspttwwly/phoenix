@@ -91,6 +91,12 @@ def extract_cache_stats(usage: dict[str, Any] | None) -> dict[str, Any]:
 
     if prompt_tokens == 0 and (hit is not None or miss is not None):
         prompt_tokens = (hit or 0) + (miss or 0)
+    elif hit is not None and hit > 0:
+        # Some providers/harnesses report input_tokens as uncached-only while total_tokens includes cached reads.
+        if total_tokens > 0 and (prompt_tokens + hit + completion_tokens == total_tokens):
+            prompt_tokens = prompt_tokens + hit
+        elif hit > prompt_tokens and miss is None:
+            prompt_tokens = prompt_tokens + hit
     cached_tokens = min(prompt_tokens, hit or 0)
     uncached_tokens = max(0, miss if (miss is not None and (hit or 0) + miss == prompt_tokens) else (prompt_tokens - cached_tokens))
     hit_rate = round(cached_tokens / prompt_tokens, 4) if prompt_tokens > 0 else 0.0
