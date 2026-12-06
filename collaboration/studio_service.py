@@ -44,12 +44,15 @@ from .research_exchange import (
     VALID_VERDICT_STATES as EXCHANGE_VERDICT_STATES,
     VERDICT_LABELS as EXCHANGE_VERDICT_LABELS,
     build_exchange_export_packet,
+    compute_daily_relay_summary,
     ensure_exchange_schema,
     import_exchange_derivation,
     list_exchange_checkpoints,
     parse_external_derivation,
     update_exchange_verdict,
 )
+from .document_codec import decode_document, encode_exchange_document
+from .math_engine import audit_equations_against_contract, extract_latex_equations
 
 _STUDIO_SCHEMA = """
 CREATE TABLE IF NOT EXISTS studio_quests(
@@ -495,6 +498,7 @@ class StudioService:
             ).fetchall()
             exams = [json.loads(r[0]) for r in exam_rows]
             exchange_checkpoints = list_exchange_checkpoints(conn, quest_id, limit=60)
+            daily_relay = compute_daily_relay_summary(conn, quest_id, checkpoints=exchange_checkpoints)
 
         shortlist = [c for c in candidates if c.get("verdict") in {"GO", "RE_ESTIMATE"} or c.get("selected_for_delivery")]
         return {
@@ -505,6 +509,7 @@ class StudioService:
             "memories": memories,
             "exams": exams,
             "exchange_checkpoints": exchange_checkpoints,
+            "daily_relay": daily_relay,
             "shadow_tracks": self.shadow_tracks(quest_id),
             "model_governance": self.get_model_governance(quest_id=quest_id),
             "factory": self.get_factory_overview(quest_id),
@@ -3030,11 +3035,13 @@ class StudioService:
             _ensure_schema(conn)
             self._read_quest(conn, quest_id)
             checkpoints = list_exchange_checkpoints(conn, quest_id, limit=80)
+            daily_relay = compute_daily_relay_summary(conn, quest_id, checkpoints=checkpoints)
         return {
             "schema": "phoenix-research-exchange/v1",
             "quest_id": quest_id,
             "verdict_labels": dict(EXCHANGE_VERDICT_LABELS),
             "checkpoints": checkpoints,
+            "daily_relay": daily_relay,
         }
 
     def export_research_exchange(
@@ -3046,6 +3053,7 @@ class StudioService:
         include_pitfalls: bool = True,
         include_consensus: bool = True,
         custom_question: str = "",
+        day_number: int | None = None,
         persist: bool = True,
         actor: str = "local_owner",
     ) -> dict[str, Any]:
@@ -3067,12 +3075,58 @@ class StudioService:
                 include_pitfalls=include_pitfalls,
                 include_consensus=include_consensus,
                 custom_question=custom_question,
+                day_number=day_number,
                 persist=persist,
                 actor=actor,
             )
             if persist:
                 conn.commit()
         return result
+
+    def export_research_exchange_file(
+        self,
+        quest_id: str,
+        *,
+        fmt: str = "md",
+        candidate_id: str | None = None,
+        target_platform: str = "alibaba_bermuda_shared",
+        include_pitfalls: bool = True,
+        include_consensus: bool = True,
+        custom_question: str = "",
+        day_number: int | None = None,
+        persist: bool = True,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        import base64
+
+        packet = self.export_research_exchange(
+            quest_id,
+            candidate_id=candidate_id,
+            target_platform=target_platform,
+            include_pitfalls=include_pitfalls,
+            include_consensus=include_consensus,
+            custom_question=custom_question,
+            day_number=day_number,
+            persist=persist,
+            actor=actor,
+        )
+        try:
+            encoded = encode_exchange_document(packet, fmt)
+        except ValueError as exc:
+            raise _err("unsupported_export_format", str(exc), 422) from exc
+        return {
+            "format": encoded["format"],
+            "filename": encoded["filename"],
+            "mime_type": encoded["mime_type"],
+            "size_bytes": encoded["size_bytes"],
+            "sha256": encoded["sha256"],
+            "content_base64": base64.b64encode(encoded["content_bytes"]).decode("ascii"),
+            "day_number": packet.get("day_number", 1),
+            "checkpoint": packet.get("checkpoint"),
+            "markdown": packet.get("markdown"),
+            "equations": packet.get("equations") or [],
+            "daily_diff": packet.get("daily_diff") or {},
+        }
 
     def preview_research_exchange_import(
         self,
@@ -3081,16 +3135,162 @@ class StudioService:
         raw_text: str,
         source_platform: str = "alibaba_bermuda",
         filename: str = "",
+        day_number: int = 1,
     ) -> dict[str, Any]:
         with self.store._connection() as conn:
             _ensure_schema(conn)
-            self._read_quest(conn, quest_id)
+            quest = self._read_quest(conn, quest_id)
+            existing = list_exchange_checkpoints(conn, quest_id, limit=60)
+        prev_eqs = [eq for cp in existing if int(cp.get("day_number") or 1) < max(1, int(day_number or 1)) for eq in (cp.get("equations") or [])]
         parsed = parse_external_derivation(
             raw_text,
             source_platform=source_platform,
             filename=filename,
+            quest_contract=quest,
+            prev_equations=prev_eqs,
         )
-        return {"quest_id": quest_id, "parsed": parsed}
+        return {"quest_id": quest_id, "day_number": max(1, int(day_number or 1)), "parsed": parsed}
+
+    def _decode_uploaded_batch(self, files: list[dict[str, Any]], raw_text: str = "") -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        import base64
+
+        text_chunks: list[str] = []
+        all_eqs: list[dict[str, Any]] = []
+        all_tables: list[dict[str, Any]] = []
+        all_props: list[dict[str, Any]] = []
+        attachments: list[dict[str, Any]] = []
+
+        for fobj in files or []:
+            fname = str(fobj.get("filename") or "upload.md").strip()[:180]
+            b64 = str(fobj.get("content_base64") or "").strip()
+            if not b64:
+                continue
+            try:
+                raw_bytes = base64.b64decode(b64, validate=False)
+            except Exception as exc:
+                raise _err("invalid_base64_upload", f"文件 `{fname}` 解码失败：{exc}", 422) from exc
+            if len(raw_bytes) > 25 * 1024 * 1024:
+                raise _err("upload_too_large", f"文件 `{fname}` 超过 25MB 限制。", 413)
+            dec = decode_document(raw_bytes, fname)
+            text_chunks.append(dec["raw_text"])
+            all_eqs.extend(dec.get("equations") or [])
+            all_tables.extend(dec.get("tables") or [])
+            all_props.extend(dec.get("extra_proposals") or [])
+            attachments.append(
+                {
+                    "filename": dec["filename"],
+                    "format": dec["format"],
+                    "size_bytes": dec["size_bytes"],
+                    "file_sha256": dec["file_sha256"][:16],
+                    "stats": dec.get("stats") or {},
+                }
+            )
+
+        if raw_text and raw_text.strip():
+            text_chunks.append(raw_text.strip())
+        merged_text = "\n\n---\n\n".join(c for c in text_chunks if c.strip())
+        if not merged_text:
+            raise _err("empty_exchange_upload", "请上传至少一个受支持文档（MD/JSON/DOCX/XLSX/CSV/PPTX/PDF）或粘贴文本。", 422)
+        return merged_text, all_eqs, all_tables, all_props, attachments
+
+    def preview_research_exchange_upload(
+        self,
+        quest_id: str,
+        *,
+        files: list[dict[str, Any]] | None = None,
+        raw_text: str = "",
+        source_platform: str = "alibaba_bermuda",
+        day_number: int = 1,
+    ) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            existing = list_exchange_checkpoints(conn, quest_id, limit=60)
+        eff_day = max(1, int(day_number or 1))
+        prev_eqs = [eq for cp in existing if int(cp.get("day_number") or 1) < eff_day for eq in (cp.get("equations") or [])]
+        merged_text, all_eqs, all_tables, all_props, attachments = self._decode_uploaded_batch(files or [], raw_text=raw_text)
+        primary_fname = attachments[0]["filename"] if attachments else ""
+        parsed = parse_external_derivation(
+            merged_text,
+            source_platform=source_platform,
+            filename=primary_fname,
+            extra_equations=all_eqs,
+            tables=all_tables,
+            extra_proposals=all_props,
+            quest_contract=quest,
+            prev_equations=prev_eqs,
+        )
+        return {
+            "quest_id": quest_id,
+            "day_number": eff_day,
+            "attachments": attachments,
+            "parsed": parsed,
+        }
+
+    def import_research_exchange_upload(
+        self,
+        quest_id: str,
+        *,
+        files: list[dict[str, Any]] | None = None,
+        raw_text: str = "",
+        source_platform: str = "alibaba_bermuda",
+        day_number: int = 1,
+        parent_candidate_id: str = "",
+        parent_checkpoint_id: str = "",
+        verdict_state: str = "",
+        note: str = "",
+        auto_create_candidate: bool = True,
+        auto_verify: bool = True,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        merged_text, all_eqs, all_tables, all_props, attachments = self._decode_uploaded_batch(files or [], raw_text=raw_text)
+        primary_fname = ", ".join(a["filename"] for a in attachments[:3])
+        return self.import_research_exchange(
+            quest_id,
+            raw_text=merged_text,
+            source_platform=source_platform,
+            filename=primary_fname,
+            day_number=day_number,
+            attachments=attachments,
+            extra_equations=all_eqs,
+            tables=all_tables,
+            extra_proposals=all_props,
+            parent_candidate_id=parent_candidate_id,
+            parent_checkpoint_id=parent_checkpoint_id,
+            verdict_state=verdict_state,
+            note=note,
+            auto_create_candidate=auto_create_candidate,
+            auto_verify=auto_verify,
+            actor=actor,
+        )
+
+    def audit_research_equations(
+        self,
+        quest_id: str,
+        *,
+        raw_text: str = "",
+        latex_list: list[str] | None = None,
+        candidate_id: str = "",
+        extra_bounds: dict[str, list[float]] | None = None,
+    ) -> dict[str, Any]:
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        cand = next((c for c in detail["candidates"] if c.get("candidate_id") == candidate_id), None) if candidate_id else None
+        eqs = extract_latex_equations(raw_text, source="math_audit_api") if raw_text else []
+        for tex in latex_list or []:
+            if str(tex or "").strip():
+                from .math_engine import analyze_equation
+
+                eqs.append(analyze_equation(str(tex), source="math_audit_api"))
+        prev_eqs = [eq for cp in (detail.get("exchange_checkpoints") or [])[:12] for eq in (cp.get("equations") or [])]
+        audit = audit_equations_against_contract(
+            eqs,
+            contract=quest,
+            candidate_spec=(cand or {}).get("spec"),
+            prev_equations=prev_eqs,
+            extra_bounds=extra_bounds,
+        )
+        return {"quest_id": quest_id, **audit}
 
     def import_research_exchange(
         self,
@@ -3099,6 +3299,11 @@ class StudioService:
         raw_text: str,
         source_platform: str = "alibaba_bermuda",
         filename: str = "",
+        day_number: int = 1,
+        attachments: list[dict[str, Any]] | None = None,
+        extra_equations: list[dict[str, Any]] | None = None,
+        tables: list[dict[str, Any]] | None = None,
+        extra_proposals: list[dict[str, Any]] | None = None,
         parent_candidate_id: str = "",
         parent_checkpoint_id: str = "",
         verdict_state: str = "",
@@ -3129,6 +3334,7 @@ class StudioService:
                         "mode": "research_exchange_import",
                         "source_platform": source_platform,
                         "source_label": source_label,
+                        "day_number": max(1, int(day_number or 1)),
                         "parent_candidate_id": parent_candidate_id or None,
                         "parent_checkpoint_id": parent_checkpoint_id or None,
                         "actor": actor,
@@ -3146,6 +3352,11 @@ class StudioService:
                 raw_text=raw_text,
                 source_platform=source_platform,
                 filename=filename,
+                day_number=day_number,
+                attachments=attachments,
+                extra_equations=extra_equations,
+                tables=tables,
+                extra_proposals=extra_proposals,
                 parent_candidate_id=parent_candidate_id,
                 parent_checkpoint_id=parent_checkpoint_id,
                 verdict_state=verdict_state,

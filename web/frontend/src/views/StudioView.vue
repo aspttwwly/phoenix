@@ -293,6 +293,7 @@
           :quest="quest"
           :candidates="candidates"
           :checkpoints="exchangeCheckpoints"
+          :daily-relay="dailyRelay"
           :focus-candidate-id="exchangeFocusCandidateId"
           @updated="refreshAll"
           @locate-candidate="jumpToCandidate"
@@ -1506,6 +1507,7 @@ const selectedShadowTrackId = ref('')
 const modelGovernance = computed(() => detail.value?.model_governance || null)
 const factory = computed(() => detail.value?.factory || null)
 const exchangeCheckpoints = computed(() => detail.value?.exchange_checkpoints || [])
+const dailyRelay = computed(() => detail.value?.daily_relay || null)
 const goCount = computed(() => candidates.value.filter((c) => c.verdict === 'GO').length)
 const falsifiedCount = computed(() => candidates.value.filter((c) => c.verdict === 'NO_EFFECT' || c.verdict === 'FAIL_CLOSED').length)
 

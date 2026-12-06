@@ -236,19 +236,54 @@ class StudioExchangeExportRequest(CollaborationRequest):
     include_pitfalls: bool = True
     include_consensus: bool = True
     custom_question: str = Field(default="", max_length=2000)
+    day_number: int | None = Field(default=None, ge=1, le=365)
     persist: bool = True
+
+
+class StudioExchangeExportFileRequest(StudioExchangeExportRequest):
+    format: Literal["md", "json", "docx", "xlsx", "pptx", "pdf"] = "md"
 
 
 class StudioExchangePreviewRequest(CollaborationRequest):
     raw_text: str = Field(min_length=1, max_length=300000)
     source_platform: str = Field(default="alibaba_bermuda", max_length=80)
     filename: str = Field(default="", max_length=200)
+    day_number: int = Field(default=1, ge=1, le=365)
+
+
+class StudioExchangeUploadFileItem(CollaborationRequest):
+    filename: str = Field(min_length=1, max_length=200)
+    content_base64: str = Field(min_length=1, max_length=36000000)
+
+
+class StudioExchangeUploadPreviewRequest(CollaborationRequest):
+    files: list[StudioExchangeUploadFileItem] = Field(default_factory=list, max_length=12)
+    raw_text: str = Field(default="", max_length=300000)
+    source_platform: str = Field(default="alibaba_bermuda", max_length=80)
+    day_number: int = Field(default=1, ge=1, le=365)
+
+
+class StudioExchangeUploadImportRequest(StudioExchangeUploadPreviewRequest):
+    parent_candidate_id: str = Field(default="", max_length=80)
+    parent_checkpoint_id: str = Field(default="", max_length=80)
+    verdict_state: str = Field(default="", max_length=40)
+    note: str = Field(default="", max_length=500)
+    auto_create_candidate: bool = True
+    auto_verify: bool = True
+
+
+class StudioExchangeMathAuditRequest(CollaborationRequest):
+    raw_text: str = Field(default="", max_length=120000)
+    latex_list: list[str] = Field(default_factory=list, max_length=40)
+    candidate_id: str = Field(default="", max_length=80)
+    extra_bounds: dict[str, list[float]] | None = None
 
 
 class StudioExchangeImportRequest(CollaborationRequest):
     raw_text: str = Field(min_length=1, max_length=300000)
     source_platform: str = Field(default="alibaba_bermuda", max_length=80)
     filename: str = Field(default="", max_length=200)
+    day_number: int = Field(default=1, ge=1, le=365)
     parent_candidate_id: str = Field(default="", max_length=80)
     parent_checkpoint_id: str = Field(default="", max_length=80)
     verdict_state: str = Field(default="", max_length=40)
@@ -871,6 +906,29 @@ async def export_studio_exchange_packet(
         include_pitfalls=request.include_pitfalls,
         include_consensus=request.include_consensus,
         custom_question=request.custom_question,
+        day_number=request.day_number,
+        persist=request.persist,
+        actor=context.actor,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/export-file")
+async def export_studio_exchange_file(
+    quest_id: str,
+    request: StudioExchangeExportFileRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.export_research_exchange_file,
+        quest_id,
+        fmt=request.format,
+        candidate_id=request.candidate_id,
+        target_platform=request.target_platform,
+        include_pitfalls=request.include_pitfalls,
+        include_consensus=request.include_consensus,
+        custom_question=request.custom_question,
+        day_number=request.day_number,
         persist=request.persist,
         actor=context.actor,
     )
@@ -889,6 +947,65 @@ async def preview_studio_exchange_import(
         raw_text=request.raw_text,
         source_platform=request.source_platform,
         filename=request.filename,
+        day_number=request.day_number,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/upload-preview")
+async def preview_studio_exchange_upload(
+    quest_id: str,
+    request: StudioExchangeUploadPreviewRequest,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.preview_research_exchange_upload,
+        quest_id,
+        files=[f.model_dump() for f in request.files],
+        raw_text=request.raw_text,
+        source_platform=request.source_platform,
+        day_number=request.day_number,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/upload-import")
+async def import_studio_exchange_upload(
+    quest_id: str,
+    request: StudioExchangeUploadImportRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.import_research_exchange_upload,
+        quest_id,
+        files=[f.model_dump() for f in request.files],
+        raw_text=request.raw_text,
+        source_platform=request.source_platform,
+        day_number=request.day_number,
+        parent_candidate_id=request.parent_candidate_id,
+        parent_checkpoint_id=request.parent_checkpoint_id,
+        verdict_state=request.verdict_state,
+        note=request.note,
+        auto_create_candidate=request.auto_create_candidate,
+        auto_verify=request.auto_verify,
+        actor=context.actor,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/math-audit")
+async def audit_studio_exchange_math(
+    quest_id: str,
+    request: StudioExchangeMathAuditRequest,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.audit_research_equations,
+        quest_id,
+        raw_text=request.raw_text,
+        latex_list=request.latex_list,
+        candidate_id=request.candidate_id,
+        extra_bounds=request.extra_bounds,
     )
 
 
@@ -905,6 +1022,7 @@ async def import_studio_exchange_derivation(
         raw_text=request.raw_text,
         source_platform=request.source_platform,
         filename=request.filename,
+        day_number=request.day_number,
         parent_candidate_id=request.parent_candidate_id,
         parent_checkpoint_id=request.parent_checkpoint_id,
         verdict_state=request.verdict_state,

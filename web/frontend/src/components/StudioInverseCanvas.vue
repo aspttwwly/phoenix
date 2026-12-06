@@ -191,9 +191,9 @@
                 <div class="ic-dgrid">
                   <div>
                     <div class="ic-dlabel">核心假设（Hypothesis）</div>
-                    <p class="ic-dtext">{{ selectedCandidate.hypothesis || '—' }}</p>
+                    <MathText class="ic-dtext" :text="selectedCandidate.hypothesis || '—'" />
                     <div class="ic-dlabel" style="margin-top:10px">跨界机理（Mechanism）</div>
-                    <p class="ic-dtext">{{ selectedCandidate.mechanism || '—' }}</p>
+                    <MathText class="ic-dtext" :text="selectedCandidate.mechanism || '—'" />
                   </div>
                   <div>
                     <div class="ic-dlabel">显式失效边界（Failure Conditions）</div>
@@ -491,6 +491,7 @@
 
 <script setup>
 import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import MathText from './MathText.vue'
 
 const workspaceTheme = inject('workspaceTheme', ref('light'))
 const isDark = computed(() => workspaceTheme?.value === 'dark')

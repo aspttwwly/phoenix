@@ -24,6 +24,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from .math_engine import audit_equations_against_contract, extract_latex_equations
+
 EXCHANGE_SCHEMA = "phoenix-research-exchange/v1"
 
 VALID_VERDICT_STATES = {
@@ -143,6 +145,7 @@ def build_exchange_export_packet(
     include_pitfalls: bool = True,
     include_consensus: bool = True,
     custom_question: str = "",
+    day_number: int | None = None,
     persist: bool = True,
     actor: str = "local_owner",
 ) -> dict[str, Any]:
@@ -152,6 +155,9 @@ def build_exchange_export_packet(
     now = _now()
     checkpoint_id = _id("xcp")
     target = str(target_platform or "alibaba_bermuda_shared").strip()[:64]
+    existing_ledger = list_exchange_checkpoints(conn, qid, limit=80)
+    relay_before = compute_daily_relay_summary(conn, qid, checkpoints=existing_ledger)
+    eff_day = max(1, int(day_number)) if day_number is not None else max(1, int(relay_before.get("current_day") or 1))
 
     target_cand = None
     if candidate_id:
@@ -178,9 +184,36 @@ def build_exchange_export_packet(
     ]
     questions = ([custom_question.strip()] + default_questions) if custom_question.strip() else default_questions
 
+    # Gather equations from focus node prose, quest text, and latest inbound checkpoints, then audit with SymPy
+    eq_corpus = "\n".join(
+        [
+            str(quest.get("objective") or ""),
+            "\n".join(quest.get("hard_constraints") or []),
+            str((target_cand or {}).get("hypothesis") or ""),
+            str((target_cand or {}).get("mechanism") or ""),
+            str(custom_question or ""),
+        ]
+    )
+    local_eqs = extract_latex_equations(eq_corpus, source="phoenix_export")
+    merged_eqs: list[dict[str, Any]] = []
+    seen_eq: set[str] = set()
+    for eq in (relay_before.get("latest_equations") or []) + local_eqs:
+        k = re.sub(r"\s+", "", str(eq.get("latex") or ""))
+        if k and k not in seen_eq:
+            seen_eq.add(k)
+            merged_eqs.append(eq)
+    math_audit = audit_equations_against_contract(
+        merged_eqs[:25],
+        contract=quest,
+        candidate_spec=(target_cand or {}).get("spec"),
+    )
+    audited_equations = math_audit["equations"]
+    daily_diff = relay_before.get("latest_diff") or {}
+
     json_packet: dict[str, Any] = {
         "schema": EXCHANGE_SCHEMA,
         "checkpoint_id": checkpoint_id,
+        "day_number": eff_day,
         "direction": "REVERSE_DIAGNOSIS_OUT",
         "source_platform": "phoenix_research_studio",
         "target_platform": target,
@@ -195,6 +228,18 @@ def build_exchange_export_packet(
             "hard_constraints": quest.get("hard_constraints") or [],
             "acceptance_criteria": quest.get("acceptance_criteria") or [],
             "spec_schema_hint": quest.get("spec_schema_hint") or {},
+        },
+        "quest": {
+            "quest_id": qid,
+            "title": quest.get("title"),
+            "domain": quest.get("domain"),
+            "verifier_id": quest.get("verifier_id"),
+            "status": quest.get("status"),
+        },
+        "hard_invariants": {
+            "objective": quest.get("objective"),
+            "hard_constraints": quest.get("hard_constraints") or [],
+            "acceptance_criteria": quest.get("acceptance_criteria") or [],
         },
         "active_baselines": [
             {
@@ -218,6 +263,7 @@ def build_exchange_export_packet(
                 "failure_conditions": target_cand.get("failure_conditions"),
                 "spec": target_cand.get("spec") or {},
                 "metrics": (target_cand.get("evaluation") or {}).get("metrics") or {},
+                "evaluation": target_cand.get("evaluation") or {},
                 "failure_reasons": (target_cand.get("evaluation") or {}).get("failure_reasons") or [],
                 "graduation_status": ((pipe_item or {}).get("graduation") or {}).get("status"),
                 "lifecycle_stage": (pipe_item or {}).get("lifecycle_stage"),
@@ -226,6 +272,8 @@ def build_exchange_export_packet(
             if target_cand
             else None
         ),
+        "equations": audited_equations,
+        "daily_diff": daily_diff,
         "confirmed_consensus": [
             {"title": m.get("title"), "summary": _compact(m.get("summary") or m.get("conclusion"), 220)}
             for m in confirmed_mems
@@ -244,6 +292,7 @@ def build_exchange_export_packet(
         "---",
         f"schema: {EXCHANGE_SCHEMA}",
         f"checkpoint_id: {checkpoint_id}",
+        f"day_number: {eff_day}",
         "direction: REVERSE_DIAGNOSIS_OUT",
         "source_platform: phoenix_research_studio",
         f"target_platform: {target}",
@@ -255,7 +304,7 @@ def build_exchange_export_packet(
         f"exported_at: {now}",
         "---",
         "",
-        f"# Phoenix 逆向诊断简报 · {quest.get('title')}",
+        f"# Phoenix 日频逆向诊断与校正简报（Day {eff_day} → Day {eff_day + 1}）· {quest.get('title')}",
         "",
         "> 使用说明：可将本 `.md` 文件直接上传至 **阿里百慕大 `文件 → shared/` 目录**（全蜂群智能体立即可见），或直接粘贴给任意正向科研模型。对方输出推导结论后，可在 Phoenix「跨平台互证」页一键导回并自动挂接原节点。",
         "",
@@ -302,7 +351,22 @@ def build_exchange_export_packet(
         for m in pitfalls:
             md_lines.append(f"- **[已证伪] {m.get('title')}**：{_compact(m.get('summary') or m.get('conclusion'), 240)}")
 
-    md_lines.extend(["", "## 6. 请求上游正向平台求解与互证的问题"])
+    if audited_equations:
+        md_lines.extend(["", "## 5.5 核心数学表达式与符号口径审计（SymPy）"])
+        for idx, eq in enumerate(audited_equations[:12], 1):
+            ver = eq.get("verification") or {}
+            md_lines.append(f"\n**公式 ({idx})** [`{ver.get('status', 'SYMBOLIC_ONLY')}`]")
+            md_lines.append(f"$$\n{eq.get('latex', '')}\n$$")
+            md_lines.append(f"- 识别变量：`{', '.join(eq.get('variables') or []) or '—'}` · {ver.get('detail') or eq.get('parse_note', '')}")
+
+    if daily_diff and (daily_diff.get("summary") or daily_diff.get("drift_alerts")):
+        md_lines.extend(["", f"## 5.6 跨日差分（Day {max(1, eff_day - 1)} → Day {eff_day}）"])
+        if daily_diff.get("summary"):
+            md_lines.append(f"- {daily_diff['summary']}")
+        for alert in (daily_diff.get("drift_alerts") or [])[:5]:
+            md_lines.append(f"- **[符号口径漂移]** {alert.get('message', '')}")
+
+    md_lines.extend(["", f"## 6. 明日（Day {eff_day + 1}）请求百慕大 / 正向平台优先求解的问题"])
     for idx, q_txt in enumerate(questions, 1):
         md_lines.append(f"{idx}. {q_txt}")
 
@@ -324,6 +388,7 @@ def build_exchange_export_packet(
 
     record = {
         "checkpoint_id": checkpoint_id,
+        "day_number": eff_day,
         "quest_id": qid,
         "candidate_id": (target_cand or {}).get("candidate_id") or "",
         "candidate_name": (target_cand or {}).get("name") or "",
@@ -333,9 +398,10 @@ def build_exchange_export_packet(
         "verdict_state": "PENDING_VERIFICATION",
         "verdict_label": VERDICT_LABELS["PENDING_VERIFICATION"],
         "parent_checkpoint_id": "",
-        "title": f"导出诊断简报 · {(target_cand or {}).get('name') or quest.get('title')}",
+        "title": f"Day {eff_day} 导出诊断与次日校正简报 · {(target_cand or {}).get('name') or quest.get('title')}",
         "summary": _compact(custom_question or ((target_cand or {}).get("evaluation") or {}).get("summary") or quest.get("objective"), 280),
         "claims": [],
+        "equations": audited_equations[:15],
         "extracted_specs_count": 0,
         "content_sha256": content_sha,
         "filename_md": filename_md,
@@ -367,8 +433,12 @@ def build_exchange_export_packet(
 
     return {
         "checkpoint": record,
+        "day_number": eff_day,
         "markdown": markdown,
         "json_packet": json_packet,
+        "equations": audited_equations,
+        "daily_diff": daily_diff,
+        "ledger": [record, *existing_ledger[:50]] if persist else existing_ledger[:50],
         "filename_md": filename_md,
         "filename_json": filename_json,
         "content_sha256": content_sha,
@@ -417,6 +487,11 @@ def parse_external_derivation(
     *,
     source_platform: str = "alibaba_bermuda",
     filename: str = "",
+    extra_equations: list[dict[str, Any]] | None = None,
+    tables: list[dict[str, Any]] | None = None,
+    extra_proposals: list[dict[str, Any]] | None = None,
+    quest_contract: dict[str, Any] | None = None,
+    prev_equations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Parse an inbound Bermuda Markdown report, YAML frontmatter, or JSON exchange payload."""
     clean_text = str(raw_text or "").lstrip("\ufeff").strip()
@@ -515,7 +590,30 @@ def parse_external_derivation(
     prose = re.sub(r"```.*?```", "", body, flags=re.DOTALL).strip()
     summary = _compact(prose, 480)
 
-    confidence = "high" if (fm or extracted_proposals or len(uniq_claims) >= 2) else "medium"
+    # Merge table-inferred proposals if any
+    for ep in extra_proposals or []:
+        if isinstance(ep, dict) and isinstance(ep.get("spec"), dict) and ep["spec"]:
+            extracted_proposals.append(ep)
+
+    # Extract & SymPy-audit mathematical expressions
+    text_eqs = extract_latex_equations(body, source=f"inbound:{detected_platform}")
+    merged_eqs: list[dict[str, Any]] = []
+    seen_eq: set[str] = set()
+    for eq in list(extra_equations or []) + text_eqs:
+        k = re.sub(r"\s+", "", str(eq.get("latex") or ""))
+        if k and k not in seen_eq:
+            seen_eq.add(k)
+            merged_eqs.append(eq)
+
+    first_spec = extracted_proposals[0].get("spec") if extracted_proposals else None
+    math_audit = audit_equations_against_contract(
+        merged_eqs[:35],
+        contract=quest_contract,
+        candidate_spec=first_spec,
+        prev_equations=prev_equations,
+    )
+
+    confidence = "high" if (fm or extracted_proposals or len(uniq_claims) >= 2 or math_audit["parsed_count"] >= 1) else "medium"
     return {
         "schema": EXCHANGE_SCHEMA,
         "title": title,
@@ -527,6 +625,16 @@ def parse_external_derivation(
         "claims": uniq_claims[:12],
         "risk_notes": risk_notes[:8],
         "extracted_proposals": extracted_proposals[:5],
+        "equations": math_audit["equations"],
+        "math_audit": {
+            "total_equations": math_audit["total_equations"],
+            "parsed_count": math_audit["parsed_count"],
+            "verified_count": math_audit["verified_count"],
+            "counterexamples": math_audit["counterexamples"],
+            "drift_alerts": math_audit["drift_alerts"],
+            "all_variables": math_audit["all_variables"],
+        },
+        "tables": (tables or [])[:12],
         "parse_confidence": confidence,
         "content_sha256": hashlib.sha256(clean_text.encode("utf-8")).hexdigest(),
     }
@@ -555,6 +663,11 @@ def import_exchange_derivation(
     raw_text: str,
     source_platform: str = "alibaba_bermuda",
     filename: str = "",
+    day_number: int = 1,
+    attachments: list[dict[str, Any]] | None = None,
+    extra_equations: list[dict[str, Any]] | None = None,
+    tables: list[dict[str, Any]] | None = None,
+    extra_proposals: list[dict[str, Any]] | None = None,
     parent_candidate_id: str = "",
     parent_checkpoint_id: str = "",
     verdict_state: str = "",
@@ -565,8 +678,24 @@ def import_exchange_derivation(
 ) -> dict[str, Any]:
     """Persist an inbound external derivation checkpoint and optionally materialize & verify extracted proposals."""
     ensure_exchange_schema(conn)
-    parsed = parse_external_derivation(raw_text, source_platform=source_platform, filename=filename)
     qid = quest["quest_id"]
+    eff_day = max(1, int(day_number or 1))
+    existing_cps = list_exchange_checkpoints(conn, qid, limit=80)
+    prev_eqs: list[dict[str, Any]] = []
+    for cp in existing_cps:
+        if int(cp.get("day_number") or 1) < eff_day:
+            prev_eqs.extend(cp.get("equations") or [])
+
+    parsed = parse_external_derivation(
+        raw_text,
+        source_platform=source_platform,
+        filename=filename,
+        extra_equations=extra_equations,
+        tables=tables,
+        extra_proposals=extra_proposals,
+        quest_contract=quest,
+        prev_equations=prev_eqs,
+    )
     now = _now()
     checkpoint_id = _id("xcp")
     eff_parent_cp = parent_checkpoint_id.strip() or parsed.get("parent_checkpoint_id") or ""
@@ -574,10 +703,20 @@ def import_exchange_derivation(
 
     created_candidates: list[dict[str, Any]] = []
     if auto_create_candidate and create_candidates_fn and parsed["extracted_proposals"]:
-        src_lbl = f"外部科研互证 · {parsed['source_platform']} ({checkpoint_id[:10]})"
+        src_lbl = f"外部科研互证 Day {eff_day} · {parsed['source_platform']} ({checkpoint_id[:10]})"
         created_candidates = create_candidates_fn(parsed["extracted_proposals"], src_lbl)
 
     final_verdict = _infer_verdict_from_candidates(created_candidates, verdict_state)
+    # Escalate verdict automatically if symbolic math audit caught drift or counterexamples
+    ma = parsed.get("math_audit") or {}
+    if not str(verdict_state or "").strip() and final_verdict == "PENDING_VERIFICATION":
+        if ma.get("drift_alerts"):
+            final_verdict = "DEFINITION_DRIFT"
+        elif ma.get("counterexamples"):
+            final_verdict = "THEORY_FALSIFIED"
+        elif (ma.get("verified_count") or 0) > 0:
+            final_verdict = "CONFIRMED"
+
     linked_cand_id = (
         created_candidates[0].get("candidate_id") if created_candidates else eff_parent_cand
     )
@@ -587,6 +726,7 @@ def import_exchange_derivation(
 
     record = {
         "checkpoint_id": checkpoint_id,
+        "day_number": eff_day,
         "quest_id": qid,
         "candidate_id": linked_cand_id or "",
         "candidate_name": linked_cand_name or "",
@@ -601,6 +741,10 @@ def import_exchange_derivation(
         "summary": parsed["summary"],
         "claims": parsed["claims"],
         "risk_notes": parsed["risk_notes"],
+        "equations": (parsed.get("equations") or [])[:20],
+        "math_audit": ma,
+        "tables_count": len(parsed.get("tables") or []),
+        "attachments": (attachments or [])[:12],
         "extracted_specs_count": len(parsed["extracted_proposals"]),
         "created_candidate_ids": [c.get("candidate_id") for c in created_candidates if c.get("candidate_id")],
         "created_candidate_verdicts": [
@@ -688,3 +832,87 @@ def update_exchange_verdict(
         (vs, json.dumps(rec, ensure_ascii=False), checkpoint_id),
     )
     return rec
+
+
+def compute_daily_relay_summary(
+    conn: sqlite3.Connection,
+    quest_id: str,
+    *,
+    checkpoints: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Group cross-platform exchange checkpoints by Day-N cycle and compute Day-(N-1) -> Day-N delta."""
+    cps = checkpoints if checkpoints is not None else list_exchange_checkpoints(conn, quest_id, limit=120)
+    by_day: dict[int, list[dict[str, Any]]] = {}
+    for cp in cps:
+        d = max(1, int(cp.get("day_number") or 1))
+        by_day.setdefault(d, []).append(cp)
+
+    day_nums = sorted(by_day.keys())
+    current_day = day_nums[-1] if day_nums else 1
+    days_out: list[dict[str, Any]] = []
+    for d in day_nums:
+        items = by_day[d]
+        in_items = [x for x in items if x.get("direction") == "FORWARD_DERIVATION_IN"]
+        out_items = [x for x in items if x.get("direction") == "REVERSE_DIAGNOSIS_OUT"]
+        eqs = [eq for x in items for eq in (x.get("equations") or [])]
+        drift_n = sum(len((x.get("math_audit") or {}).get("drift_alerts") or []) for x in in_items)
+        days_out.append(
+            {
+                "day_number": d,
+                "inbound_count": len(in_items),
+                "outbound_count": len(out_items),
+                "confirmed_count": sum(1 for x in items if x.get("verdict_state") == "CONFIRMED"),
+                "falsified_count": sum(1 for x in items if x.get("verdict_state") == "THEORY_FALSIFIED"),
+                "drift_count": sum(1 for x in items if x.get("verdict_state") == "DEFINITION_DRIFT") + drift_n,
+                "equation_count": len(eqs),
+                "latest_title": items[0].get("title") if items else "",
+                "status": "STEERING_SENT" if out_items else ("VERIFIED_INBOUND" if in_items else "OPEN"),
+            }
+        )
+
+    # Deduplicated equations from latest day (fallback all days)
+    latest_eqs: list[dict[str, Any]] = []
+    seen_eq: set[str] = set()
+    for cp in (by_day.get(current_day) or []) + cps[:12]:
+        for eq in cp.get("equations") or []:
+            k = re.sub(r"\s+", "", str(eq.get("latex") or ""))
+            if k and k not in seen_eq:
+                seen_eq.add(k)
+                latest_eqs.append(eq)
+
+    # Compute cross-day diff (current_day vs previous recorded day)
+    latest_diff: dict[str, Any] = {"from_day": max(1, current_day - 1), "to_day": current_day, "summary": "", "drift_alerts": [], "new_claims": [], "falsified_items": []}
+    if current_day in by_day:
+        curr_in = [x for x in by_day[current_day] if x.get("direction") == "FORWARD_DERIVATION_IN"]
+        prev_day = day_nums[-2] if len(day_nums) >= 2 else 0
+        prev_in = [x for x in by_day.get(prev_day, []) if x.get("direction") == "FORWARD_DERIVATION_IN"] if prev_day else []
+        prev_claims = {c for x in prev_in for c in (x.get("claims") or [])}
+        new_claims = [c for x in curr_in for c in (x.get("claims") or []) if c not in prev_claims][:6]
+        drift_alerts = [a for x in curr_in for a in ((x.get("math_audit") or {}).get("drift_alerts") or [])][:6]
+        falsified_items = [x.get("title", "") for x in curr_in if x.get("verdict_state") == "THEORY_FALSIFIED"][:5]
+        parts = []
+        if prev_day:
+            parts.append(f"Day {prev_day} → Day {current_day}")
+        else:
+            parts.append(f"Day {current_day} 阶段汇总")
+        parts.append(f"导回 {len(curr_in)} 份材料，提取 {len(new_claims)} 条新主张，{len(latest_eqs)} 个数学表达式")
+        if falsified_items:
+            parts.append(f"证伪 {len(falsified_items)} 项")
+        if drift_alerts:
+            parts.append(f"捕获 {len(drift_alerts)} 处符号口径漂移")
+        latest_diff = {
+            "from_day": prev_day or current_day,
+            "to_day": current_day,
+            "summary": "；".join(parts) + "。",
+            "drift_alerts": drift_alerts,
+            "new_claims": new_claims,
+            "falsified_items": falsified_items,
+        }
+
+    return {
+        "current_day": current_day,
+        "next_day": current_day + 1 if current_day in by_day else current_day,
+        "days": days_out,
+        "latest_equations": latest_eqs[:25],
+        "latest_diff": latest_diff,
+    }

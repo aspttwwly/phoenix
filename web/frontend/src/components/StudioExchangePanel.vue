@@ -2,91 +2,59 @@
   <section class="xch" :class="{ 'is-dark': isDark }">
     <header class="xch-head">
       <div>
-        <div class="xch-kicker">PHOENIX-RESEARCH-EXCHANGE/V1 · BIDIRECTIONAL NODE VERIFICATION</div>
-        <h2 class="xch-title">跨平台节点互证（阿里百慕大 shared/ · Gemini · 通用正向平台）</h2>
+        <div class="xch-kicker">PHOENIX × ALIBABA BERMUDA · DAILY RELAY &amp; 6-FORMAT MATH EXCHANGE</div>
+        <h2 class="xch-title">日频跨平台互证舱（MD / JSON / Word / Excel / PPT / PDF · SymPy 公式理解）</h2>
         <p class="xch-sub">
-          正向科研平台擅长机理推演与文献检索，Phoenix 擅长冻结硬边界与确定性证伪。通过标准化简报双向导入导出，实现节点级四态互证闭环。
+          契合百慕大每日 100 万 Token 间断节拍：额度耗尽后批量导回当日报告、表格与数学公式 → Phoenix 执行 SymPy 符号审计、反例验真与跨日差分 → 次日重置前一键导出校正包上传 <code>shared/</code>。
         </p>
       </div>
     </header>
 
+    <!-- Daily Relay Timeline Strip (Day 1 -> Day 2 -> Day N) -->
+    <section class="xch-relay-bar">
+      <div class="xch-relay-left">
+        <span class="xch-relay-label">日频交接轮次</span>
+        <div class="xch-day-pills">
+          <button
+            v-for="d in dayButtons"
+            :key="d.day_number"
+            type="button"
+            class="xch-day-pill"
+            :class="{ 'is-active': activeDay === d.day_number, 'is-alert': d.drift_count > 0 }"
+            @click="activeDay = d.day_number"
+          >
+            <strong>Day {{ d.day_number }}</strong>
+            <span class="xch-day-meta">
+              ↙{{ d.inbound_count }} ↗{{ d.outbound_count }}
+              <template v-if="d.equation_count"> · ∑{{ d.equation_count }}</template>
+            </span>
+          </button>
+          <button type="button" class="xch-day-add" @click="advanceNextDay">
+            + 开启 Day {{ maxKnownDay + 1 }}
+          </button>
+        </div>
+      </div>
+
+      <!-- Daily Diff & Drift Alert Callout -->
+      <div v-if="dailyRelay?.latest_diff?.summary" class="xch-diff-banner" :class="{ 'is-drift': (dailyRelay.latest_diff.drift_alerts || []).length > 0 }">
+        <strong>跨日差分：</strong>
+        <span>{{ dailyRelay.latest_diff.summary }}</span>
+        <div v-for="(al, idx) in (dailyRelay.latest_diff.drift_alerts || []).slice(0, 2)" :key="idx" class="xch-drift-item">
+          ⚠ {{ al.message }}
+        </div>
+      </div>
+    </section>
+
     <p v-if="localError" class="xch-alert is-err" role="alert">{{ localError }}</p>
     <p v-if="localNotice" class="xch-alert is-ok" role="status">{{ localNotice }}</p>
 
-    <!-- 2-Column Export <-> Import Workbench -->
+    <!-- 2-Column Inbound (Multi-Format Dropzone) <-> Outbound (6-Format Next-Day Steering) -->
     <div class="xch-grid">
-      <!-- LEFT: OUTBOUND TO BERMUDA / EXTERNAL -->
+      <!-- LEFT: INBOUND MULTI-FORMAT FROM BERMUDA / EXTERNAL (PRIMARY AFTER QUOTA DEPLETED) -->
       <article class="xch-card">
         <div class="xch-card-head">
-          <span class="xch-dir-badge is-out">↗ 导出诊断简报</span>
-          <h3>发往百慕大 <code>shared/</code> 或正向科研模型</h3>
-        </div>
-
-        <div class="xch-form">
-          <label class="xch-field">
-            <span>焦点节点</span>
-            <select v-model="exportCandidateId">
-              <option value="">整个项目（冻结硬约束 + 基线概览）</option>
-              <option v-for="c in candidates" :key="c.candidate_id" :value="c.candidate_id">
-                [{{ c.verdict || 'PENDING' }}] {{ c.name }}
-              </option>
-            </select>
-          </label>
-
-          <label class="xch-field">
-            <span>目标平台</span>
-            <select v-model="targetPlatform">
-              <option value="alibaba_bermuda_shared">阿里百慕大（直接上传至 文件 → shared/ 目录）</option>
-              <option value="gemini_antigravity">Gemini / Antigravity 正向推导</option>
-              <option value="deepseek_reasoning">DeepSeek / 通用正向科研模型</option>
-            </select>
-          </label>
-
-          <div class="xch-checks-inline">
-            <label><input v-model="includePitfalls" type="checkbox" /> 附已证伪避坑红线</label>
-            <label><input v-model="includeConsensus" type="checkbox" /> 附已证实共识机理</label>
-          </div>
-
-          <label class="xch-field">
-            <span>希望上游正向平台求解/验证的问题（可选）</span>
-            <textarea
-              v-model="customQuestion"
-              rows="2"
-              placeholder="例如：请从第一性原理推导该节点在跨样本失效的机理原因，并给出满足硬边界的可量化改进参数 spec…"
-            ></textarea>
-          </label>
-
-          <div class="xch-btn-row">
-            <button
-              type="button"
-              class="xch-btn xch-btn--primary"
-              :disabled="busyExport || !quest"
-              @click="generateExport"
-            >
-              {{ busyExport ? '生成中…' : '生成标准互证简报 (.md + .json)' }}
-            </button>
-          </div>
-        </div>
-
-        <!-- Generated Preview -->
-        <div v-if="exportResult" class="xch-preview">
-          <div class="xch-preview-bar">
-            <span class="xch-mono">{{ exportResult.filename_md }} · SHA {{ (exportResult.content_sha256 || '').slice(0, 10) }}</span>
-            <div class="xch-preview-btns">
-              <button type="button" class="xch-mini-btn" @click="copyMarkdown">📋 复制</button>
-              <button type="button" class="xch-mini-btn is-accent" @click="downloadExportMd">⬇ 下载 .md</button>
-              <button type="button" class="xch-mini-btn" @click="downloadExportJson">⬇ .json</button>
-            </div>
-          </div>
-          <pre class="xch-code">{{ exportResult.markdown }}</pre>
-        </div>
-      </article>
-
-      <!-- RIGHT: INBOUND FROM BERMUDA / EXTERNAL -->
-      <article class="xch-card">
-        <div class="xch-card-head">
-          <span class="xch-dir-badge is-in">↙ 导回正向推导</span>
-          <h3>导入百慕大状态报告 / 外部推导并自动逆向证伪</h3>
+          <span class="xch-dir-badge is-in">↙ Day {{ activeDay }} 阶段导回 · 6 格式无损解析</span>
+          <h3>导入百慕大当日产出（MD / JSON / Word / Excel / PPT / PDF）</h3>
         </div>
 
         <div class="xch-form">
@@ -94,10 +62,10 @@
             <label class="xch-field">
               <span>来源平台</span>
               <select v-model="sourcePlatform">
-                <option value="alibaba_bermuda">阿里百慕大（状态报告 S1 / nodes）</option>
+                <option value="alibaba_bermuda">阿里百慕大（状态报告 / nodes / 表格）</option>
                 <option value="gemini_antigravity">Gemini / Antigravity</option>
                 <option value="deepseek_reasoning">DeepSeek / Qwen</option>
-                <option value="external_research">其他科研平台</option>
+                <option value="external_research">其他科研平台 / 论文文档</option>
               </select>
             </label>
 
@@ -112,27 +80,47 @@
             </label>
           </div>
 
-          <div class="xch-upload-bar">
+          <!-- Multi-Format Drag-and-Drop Zone -->
+          <div
+            class="xch-dropzone"
+            :class="{ 'is-dragging': isDragging }"
+            @dragover.prevent="isDragging = true"
+            @dragleave.prevent="isDragging = false"
+            @drop.prevent="onDropFiles"
+          >
             <label class="xch-file-label">
-              <span>📂 选择本地 .md / .json / .txt 报告文件</span>
-              <input type="file" accept=".md,.markdown,.json,.txt" @change="onFilePicked" />
+              <span>📂 拖拽或批量选择文件（.md / .json / .docx / .xlsx / .csv / .pptx / .pdf）</span>
+              <input
+                type="file"
+                multiple
+                accept=".md,.markdown,.txt,.json,.docx,.xlsx,.xlsm,.csv,.pptx,.pdf"
+                @change="onFilesPicked"
+              />
             </label>
-            <span v-if="importFilename" class="xch-mono">{{ importFilename }}</span>
+            <p class="xch-drop-hint">
+              支持 Word 原生公式 (OMML → LaTeX)、Excel 单元格公式与参数表、PPT 幻灯片与备注、PDF 文本与表格、Markdown LaTeX。
+            </p>
+            <div v-if="queuedFiles.length" class="xch-file-chips">
+              <span v-for="(f, idx) in queuedFiles" :key="`${f.filename}-${idx}`" class="xch-file-chip">
+                <span>{{ f.filename }} ({{ fmtBytes(f.sizeBytes) }})</span>
+                <button type="button" title="移除" @click="removeQueuedFile(idx)">×</button>
+              </span>
+            </div>
           </div>
 
           <label class="xch-field">
-            <span>或直接粘贴百慕大报告 / 正向推导内容（支持嵌入 ```json spec 块）</span>
+            <span>补充粘贴文本 / 数学表达式 / JSON Spec（可与上方文件合并提交）</span>
             <textarea
               v-model="importRawText"
-              rows="5"
-              placeholder="粘贴百慕大导出的状态报告 Markdown、结论片段，或包含可执行 spec 的 JSON…"
+              rows="4"
+              placeholder="支持直接粘贴百慕大状态报告、含 $$F = \frac{1}{2}\rho A U_0^2 C_f$$ 的推导过程，或 ```json spec 代码块…"
             ></textarea>
           </label>
 
           <div class="xch-checks-inline">
             <label>
               <input v-model="autoCreateCandidate" type="checkbox" />
-              检测到可执行 Spec 时自动创建候选节点并运行领域验真
+              自动提取可执行 Spec / Excel 参数表创建候选节点并运行确定性验真
             </label>
           </div>
 
@@ -140,49 +128,205 @@
             <button
               type="button"
               class="xch-btn"
-              :disabled="busyImport || !importRawText.trim()"
+              :disabled="busyImport || !hasInboundPayload"
               @click="previewImport"
             >
-              🔍 解析预览
+              🔍 解析预览 &amp; SymPy 公式审计
             </button>
             <button
               type="button"
               class="xch-btn xch-btn--ex"
-              :disabled="busyImport || !importRawText.trim()"
+              :disabled="busyImport || !hasInboundPayload"
               @click="confirmImport"
             >
-              {{ busyImport ? '入库与验真中…' : '✓ 确认入库并挂入画布' }}
+              {{ busyImport ? '入库与验真中…' : `✓ 入库 Day ${activeDay} 并挂入画布` }}
             </button>
           </div>
         </div>
 
-        <!-- Parsed Preview Box -->
+        <!-- Rich Parsed Preview with KaTeX Equations + SymPy Audit + Tables -->
         <div v-if="importPreview" class="xch-parsed">
           <div class="xch-parsed-title">
             <strong>解析预览：{{ importPreview.title }}</strong>
             <span class="xch-mono">
-              提取主张 {{ (importPreview.claims || []).length }} 条 · 可执行 Spec {{ (importPreview.extracted_proposals || []).length }} 个
+              主张 {{ (importPreview.claims || []).length }} · 公式 {{ (importPreview.equations || []).length }} · 表格 {{ (importPreview.tables || []).length }} · Spec {{ (importPreview.extracted_proposals || []).length }}
             </span>
           </div>
-          <p class="xch-parsed-sum">{{ importPreview.summary }}</p>
+
+          <!-- SymPy Drift / Counterexample Alerts -->
+          <div v-if="(importPreview.math_audit?.drift_alerts || []).length" class="xch-math-alert is-warn">
+            <strong>⚠ 跨日符号口径漂移预警：</strong>
+            <div v-for="(al, i) in importPreview.math_audit.drift_alerts" :key="i">{{ al.message }}</div>
+          </div>
+          <div v-if="(importPreview.math_audit?.counterexamples || []).length" class="xch-math-alert is-bad">
+            <strong>✕ 边界数值反例捕获：</strong>
+            <div v-for="(ce, i) in importPreview.math_audit.counterexamples" :key="i">
+              公式 <code>{{ ce.latex }}</code> 存在矛盾：{{ JSON.stringify(ce.counterexample || ce) }}
+            </div>
+          </div>
+
+          <!-- KaTeX Rendered Extracted Equations -->
+          <div v-if="(importPreview.equations || []).length" class="xch-eq-list">
+            <div class="xch-sec-mini">SymPy 已理解数学表达式（{{ importPreview.math_audit?.parsed_count || 0 }}/{{ importPreview.equations.length }} 符号解析成功）</div>
+            <div v-for="(eq, idx) in importPreview.equations.slice(0, 6)" :key="idx" class="xch-eq-card">
+              <MathText :latex="eq.latex" :display="true" />
+              <div class="xch-eq-meta">
+                <span class="xch-eq-status" :class="`is-${(eq.verification?.status || 'symbolic_only').toLowerCase()}`">
+                  {{ mathStatusLabel(eq.verification?.status) }}
+                </span>
+                <span class="xch-mono">变量: {{ (eq.variables || []).join(', ') || '—' }}</span>
+                <span class="xch-eq-detail">{{ eq.verification?.detail || eq.parse_note }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Extracted Table Sample -->
+          <div v-if="(importPreview.tables || []).length" class="xch-tbl-preview">
+            <div class="xch-sec-mini">抽取表格预览：{{ importPreview.tables[0].name }}（共 {{ importPreview.tables.length }} 张表）</div>
+            <div class="xch-tbl-scroll">
+              <table class="xch-tbl">
+                <thead>
+                  <tr>
+                    <th v-for="(h, hi) in (importPreview.tables[0].headers || []).slice(0, 6)" :key="hi">{{ h }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(r, ri) in (importPreview.tables[0].rows || []).slice(0, 4)" :key="ri">
+                    <td v-for="(c, ci) in r.slice(0, 6)" :key="ci">{{ c }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <ul v-if="importPreview.claims?.length" class="xch-parsed-list">
-            <li v-for="(cl, idx) in importPreview.claims.slice(0, 4)" :key="idx">{{ cl }}</li>
+            <li v-for="(cl, idx) in importPreview.claims.slice(0, 4)" :key="idx">
+              <MathText :text="cl" />
+            </li>
           </ul>
+        </div>
+      </article>
+
+      <!-- RIGHT: OUTBOUND 6-FORMAT NEXT-DAY STEERING EXPORTER -->
+      <article class="xch-card">
+        <div class="xch-card-head">
+          <span class="xch-dir-badge is-out">↗ Day {{ activeDay }} → Day {{ activeDay + 1 }} 校正输出 · 6 格式一键导出</span>
+          <h3>生成次日百慕大 <code>shared/</code> 校正指令包 &amp; 审阅报告</h3>
+        </div>
+
+        <div class="xch-form">
+          <div class="xch-row-2">
+            <label class="xch-field">
+              <span>焦点节点</span>
+              <select v-model="exportCandidateId">
+                <option value="">整个项目（冻结硬约束 + 基线 + 公式）</option>
+                <option v-for="c in candidates" :key="c.candidate_id" :value="c.candidate_id">
+                  [{{ c.verdict || 'PENDING' }}] {{ c.name }}
+                </option>
+              </select>
+            </label>
+
+            <label class="xch-field">
+              <span>目标平台</span>
+              <select v-model="targetPlatform">
+                <option value="alibaba_bermuda_shared">阿里百慕大（文件 → shared/ 目录）</option>
+                <option value="gemini_antigravity">Gemini / Antigravity 正向推导</option>
+                <option value="deepseek_reasoning">DeepSeek / 通用正向科研模型</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="xch-checks-inline">
+            <label><input v-model="includePitfalls" type="checkbox" /> 附已证伪避坑红线</label>
+            <label><input v-model="includeConsensus" type="checkbox" /> 附已证实共识机理</label>
+          </div>
+
+          <label class="xch-field">
+            <span>明日（Day {{ activeDay + 1 }}）重点校正与求解指令（支持直接写 LaTeX 公式）</span>
+            <textarea
+              v-model="customQuestion"
+              rows="3"
+              placeholder="例如：请统一定义总输入功率 $P_{\text{in}}$ 为总电功率，推导双腔在厚度 $h \le 2.0\text{ mm}$ 下的平均推力上界 $F_{\max}$，并在末尾给可执行 JSON spec。"
+            ></textarea>
+          </label>
+
+          <!-- Primary Generate Preview Button -->
+          <div class="xch-btn-row">
+            <button
+              type="button"
+              class="xch-btn xch-btn--primary"
+              :disabled="busyExport || !quest"
+              @click="generateExport"
+            >
+              {{ busyExport ? '生成中…' : `生成 Day ${activeDay} 互证简报预览` }}
+            </button>
+          </div>
+
+          <!-- 6-Format Direct Download Strip -->
+          <div class="xch-fmt-strip">
+            <span class="xch-sec-mini">一键导出任意格式（Word 含原生可编辑 OMML 公式 · Excel 含公式与图表 · PPT/PDF 含高清数学排版）：</span>
+            <div class="xch-fmt-grid">
+              <button
+                v-for="fmt in EXPORT_FORMATS"
+                :key="fmt.key"
+                type="button"
+                class="xch-fmt-btn"
+                :class="{ 'is-featured': fmt.featured }"
+                :disabled="busyFormat !== '' || !quest"
+                @click="downloadFormattedExport(fmt.key)"
+              >
+                <strong>{{ busyFormat === fmt.key ? '生成中…' : fmt.label }}</strong>
+                <span>{{ fmt.hint }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Generated Briefing Preview (KaTeX Rendered vs Raw Markdown) -->
+        <div v-if="exportResult" class="xch-preview">
+          <div class="xch-preview-bar">
+            <span class="xch-mono">{{ exportResult.filename_md }} · SHA {{ (exportResult.content_sha256 || '').slice(0, 10) }}</span>
+            <div class="xch-preview-btns">
+              <button
+                type="button"
+                class="xch-mini-btn"
+                :class="{ 'is-accent': previewMode === 'rendered' }"
+                @click="previewMode = 'rendered'"
+              >
+                ∑ 公式排版
+              </button>
+              <button
+                type="button"
+                class="xch-mini-btn"
+                :class="{ 'is-accent': previewMode === 'raw' }"
+                @click="previewMode = 'raw'"
+              >
+                MD 源码
+              </button>
+              <button type="button" class="xch-mini-btn" @click="copyMarkdown">📋 复制</button>
+            </div>
+          </div>
+          <div v-if="previewMode === 'rendered'" class="xch-rendered-box">
+            <MathText :text="exportResult.markdown" />
+          </div>
+          <pre v-else class="xch-code">{{ exportResult.markdown }}</pre>
         </div>
       </article>
     </div>
 
-    <!-- Bottom: 4-State Cross-Verification Ledger -->
+    <!-- Bottom: 4-State Daily Cross-Verification Ledger -->
     <section class="xch-ledger">
       <div class="xch-ledger-head">
         <div>
-          <h3>双向互证台账（{{ filteredCheckpoints.length }} 条检查点）</h3>
-          <p class="xch-mini">每条导出与导回均带 SHA-256 指纹与四态裁决，可随时在画布中定位或沉淀至共识库。</p>
+          <h3>日频双向互证台账（{{ filteredCheckpoints.length }} 条检查点）</h3>
+          <p class="xch-mini">每条导入与导出均绑定 Day 轮次、SHA-256 指纹、SymPy 数学表达式列表与四态裁决。</p>
         </div>
         <div class="xch-ledger-filters">
-          <button type="button" class="xch-fpill" :class="{ 'is-active': dirFilter === 'all' }" @click="dirFilter = 'all'">全部</button>
-          <button type="button" class="xch-fpill" :class="{ 'is-active': dirFilter === 'REVERSE_DIAGNOSIS_OUT' }" @click="dirFilter = 'REVERSE_DIAGNOSIS_OUT'">↗ 导出</button>
+          <button type="button" class="xch-fpill" :class="{ 'is-active': dayFilter === 'all' }" @click="dayFilter = 'all'">全部天数</button>
+          <button type="button" class="xch-fpill" :class="{ 'is-active': dayFilter === 'active' }" @click="dayFilter = 'active'">仅 Day {{ activeDay }}</button>
+          <button type="button" class="xch-fpill" :class="{ 'is-active': dirFilter === 'all' }" @click="dirFilter = 'all'">双向</button>
           <button type="button" class="xch-fpill" :class="{ 'is-active': dirFilter === 'FORWARD_DERIVATION_IN' }" @click="dirFilter = 'FORWARD_DERIVATION_IN'">↙ 导回</button>
+          <button type="button" class="xch-fpill" :class="{ 'is-active': dirFilter === 'REVERSE_DIAGNOSIS_OUT' }" @click="dirFilter = 'REVERSE_DIAGNOSIS_OUT'">↗ 导出</button>
         </div>
       </div>
 
@@ -190,8 +334,9 @@
         <article v-for="cp in filteredCheckpoints" :key="cp.checkpoint_id" class="xch-cp">
           <div class="xch-cp-top">
             <div class="xch-cp-left">
+              <span class="xch-day-tag">Day {{ cp.day_number || 1 }}</span>
               <span class="xch-dir-badge" :class="cp.direction === 'REVERSE_DIAGNOSIS_OUT' ? 'is-out' : 'is-in'">
-                {{ cp.direction === 'REVERSE_DIAGNOSIS_OUT' ? '↗ 导出诊断' : '↙ 外部导回' }}
+                {{ cp.direction === 'REVERSE_DIAGNOSIS_OUT' ? '↗ 导出校正' : '↙ 外部导回' }}
               </span>
               <span class="xch-verdict-pill" :class="`is-${(cp.verdict_state || '').toLowerCase()}`">
                 {{ verdictShortLabel(cp.verdict_state) }}
@@ -201,7 +346,23 @@
             <span class="xch-mono">{{ cp.source_platform }} → {{ cp.target_platform }} · {{ (cp.content_sha256 || '').slice(0, 8) }}</span>
           </div>
 
-          <p v-if="cp.summary" class="xch-cp-sum">{{ cp.summary }}</p>
+          <div v-if="cp.attachments?.length" class="xch-att-row">
+            <span v-for="(att, ai) in cp.attachments" :key="ai" class="xch-att-chip">
+              📎 {{ att.filename }} [{{ String(att.format || '').toUpperCase() }}]
+            </span>
+          </div>
+
+          <div v-if="cp.summary" class="xch-cp-sum">
+            <MathText :text="cp.summary" />
+          </div>
+
+          <!-- Inline KaTeX Equations inside Ledger Entry -->
+          <div v-if="(cp.equations || []).length" class="xch-cp-eqs">
+            <div v-for="(eq, ei) in cp.equations.slice(0, 3)" :key="ei" class="xch-cp-eq-pill">
+              <MathText :latex="eq.latex" :display="false" />
+            </div>
+            <span v-if="cp.equations.length > 3" class="xch-mono">+{{ cp.equations.length - 3 }} 个公式</span>
+          </div>
 
           <div v-if="cp.created_candidate_verdicts?.length" class="xch-cp-cands">
             <button
@@ -238,11 +399,7 @@
               >
                 ⬡ 在画布中查看
               </button>
-              <button
-                type="button"
-                class="xch-mini-btn"
-                @click="promoteToMemory(cp)"
-              >
+              <button type="button" class="xch-mini-btn" @click="promoteToMemory(cp)">
                 ❖ 沉淀至共识/禁区
               </button>
             </div>
@@ -251,7 +408,7 @@
       </div>
 
       <div v-else class="xch-empty">
-        暂无跨平台互证记录。点击上方「生成标准互证简报」导出 `.md` 拖入阿里百慕大 `shared/`，或粘贴外部正向推导报告即可建立第一条检查点。
+        暂无跨平台互证检查点。百慕大今日额度耗尽后，把它的状态报告、Word/PDF、Excel 或 PPT 直接拖入左侧 Day {{ activeDay }} 上传区，即可完成首轮两平台互联！
       </div>
     </section>
   </section>
@@ -260,6 +417,7 @@
 <script setup>
 import { computed, inject, ref, watch } from 'vue'
 import studioApi from '../studioApi.js'
+import MathText from './MathText.vue'
 
 const workspaceTheme = inject('workspaceTheme', ref('light'))
 const isDark = computed(() => workspaceTheme?.value === 'dark')
@@ -268,10 +426,23 @@ const props = defineProps({
   quest: { type: Object, default: null },
   candidates: { type: Array, default: () => [] },
   checkpoints: { type: Array, default: () => [] },
+  dailyRelay: { type: Object, default: null },
   focusCandidateId: { type: String, default: '' },
 })
 
 const emit = defineEmits(['updated', 'locate-candidate', 'promote-memory'])
+
+const EXPORT_FORMATS = [
+  { key: 'md', label: '⬇ Markdown (.md)', hint: '拖入百慕大 shared/', featured: true },
+  { key: 'docx', label: '⬇ Word (.docx)', hint: '含原生可编辑公式', featured: true },
+  { key: 'xlsx', label: '⬇ Excel (.xlsx)', hint: '多表+公式+图表', featured: false },
+  { key: 'pptx', label: '⬇ PPT (.pptx)', hint: '阶段评审幻灯片', featured: false },
+  { key: 'pdf', label: '⬇ PDF (.pdf)', hint: '中文+高清数学排版', featured: false },
+  { key: 'json', label: '⬇ JSON (.json)', hint: '机器协议+SHA256', featured: false },
+]
+
+const activeDay = ref(1)
+const manualMaxDay = ref(1)
 
 const exportCandidateId = ref('')
 const targetPlatform = ref('alibaba_bermuda_shared')
@@ -279,19 +450,62 @@ const includePitfalls = ref(true)
 const includeConsensus = ref(true)
 const customQuestion = ref('')
 const exportResult = ref(null)
+const previewMode = ref('rendered')
 const busyExport = ref(false)
+const busyFormat = ref('')
 
 const sourcePlatform = ref('alibaba_bermuda')
 const parentCandidateId = ref('')
-const importFilename = ref('')
+const queuedFiles = ref([])
+const isDragging = ref(false)
 const importRawText = ref('')
 const autoCreateCandidate = ref(true)
 const importPreview = ref(null)
 const busyImport = ref(false)
 
+const dayFilter = ref('all')
 const dirFilter = ref('all')
 const localError = ref('')
 const localNotice = ref('')
+
+const maxKnownDay = computed(() => {
+  const fromRelay = Number(props.dailyRelay?.current_day || 1)
+  return Math.max(1, fromRelay, manualMaxDay.value)
+})
+
+const dayButtons = computed(() => {
+  const byNum = new Map()
+  for (const d of props.dailyRelay?.days || []) {
+    byNum.set(Number(d.day_number), d)
+  }
+  const out = []
+  for (let i = 1; i <= maxKnownDay.value; i++) {
+    out.push(
+      byNum.get(i) || {
+        day_number: i,
+        inbound_count: 0,
+        outbound_count: 0,
+        equation_count: 0,
+        drift_count: 0,
+      },
+    )
+  }
+  return out
+})
+
+const hasInboundPayload = computed(() => queuedFiles.value.length > 0 || importRawText.value.trim().length > 0)
+
+watch(
+  () => props.dailyRelay?.current_day,
+  (val) => {
+    const n = Number(val || 1)
+    if (n > manualMaxDay.value) {
+      manualMaxDay.value = n
+      activeDay.value = n
+    }
+  },
+  { immediate: true },
+)
 
 watch(
   () => props.focusCandidateId,
@@ -309,15 +523,28 @@ watch(
   () => {
     exportResult.value = null
     importPreview.value = null
+    queuedFiles.value = []
     localError.value = ''
     localNotice.value = ''
+    activeDay.value = Number(props.dailyRelay?.current_day || 1)
+    manualMaxDay.value = activeDay.value
   },
 )
 
 const filteredCheckpoints = computed(() => {
-  if (dirFilter.value === 'all') return props.checkpoints
-  return props.checkpoints.filter((c) => c.direction === dirFilter.value)
+  return props.checkpoints.filter((c) => {
+    if (dirFilter.value !== 'all' && c.direction !== dirFilter.value) return false
+    if (dayFilter.value === 'active' && Number(c.day_number || 1) !== activeDay.value) return false
+    return true
+  })
 })
+
+function advanceNextDay() {
+  const next = maxKnownDay.value + 1
+  manualMaxDay.value = next
+  activeDay.value = next
+  localNotice.value = `已切换至 Day ${next} 交接槽位，可直接导回百慕大今日产出或生成明日校正包。`
+}
 
 function verdictShortLabel(state) {
   const map = {
@@ -328,6 +555,120 @@ function verdictShortLabel(state) {
     PENDING_VERIFICATION: '待逆向实证',
   }
   return map[state] || state || '待互证'
+}
+
+function mathStatusLabel(st) {
+  const map = {
+    VERIFIED_ON_BOUNDS: '✓ 硬边界成立',
+    NUMERIC_CONSISTENCY_OK: '✓ 数值自洽',
+    COUNTEREXAMPLE_FOUND: '✕ 捕获反例',
+    DEFINITION_SYMBOL_DRIFT: '⚠ 口径漂移',
+    SYMBOLIC_ONLY: '∑ 符号已解析',
+  }
+  return map[st] || '∑ 符号已解析'
+}
+
+function fmtBytes(n) {
+  const b = Number(n || 0)
+  if (b < 1024) return `${b} B`
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`
+  return `${(b / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = String(reader.result || '')
+      const comma = result.indexOf(',')
+      resolve(comma >= 0 ? result.slice(comma + 1) : result)
+    }
+    reader.onerror = () => reject(new Error(`读取文件 ${file.name} 失败`))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function enqueueFileList(fileList) {
+  localError.value = ''
+  const arr = Array.from(fileList || [])
+  for (const file of arr) {
+    if (queuedFiles.value.length >= 12) break
+    try {
+      const b64 = await fileToBase64(file)
+      queuedFiles.value.push({
+        filename: file.name,
+        sizeBytes: file.size,
+        content_base64: b64,
+      })
+    } catch (err) {
+      localError.value = err?.message || '文件读取失败'
+    }
+  }
+  importPreview.value = null
+}
+
+function onFilesPicked(ev) {
+  enqueueFileList(ev.target?.files)
+  if (ev.target) ev.target.value = ''
+}
+
+function onDropFiles(ev) {
+  isDragging.value = false
+  enqueueFileList(ev.dataTransfer?.files)
+}
+
+function removeQueuedFile(idx) {
+  queuedFiles.value.splice(idx, 1)
+  importPreview.value = null
+}
+
+async function previewImport() {
+  if (!props.quest || !hasInboundPayload.value) return
+  localError.value = ''
+  busyImport.value = true
+  try {
+    const res = await studioApi.previewExchangeUpload(props.quest.quest_id, {
+      files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
+      raw_text: importRawText.value,
+      source_platform: sourcePlatform.value,
+      day_number: activeDay.value,
+    })
+    importPreview.value = res.parsed || null
+    localNotice.value = `解析完成：识别 ${(res.parsed?.equations || []).length} 个数学表达式、${(res.parsed?.tables || []).length} 张数据表、${(res.parsed?.extracted_proposals || []).length} 个可执行 Spec。`
+  } catch (err) {
+    localError.value = err?.message || '解析多格式文档失败'
+  } finally {
+    busyImport.value = false
+  }
+}
+
+async function confirmImport() {
+  if (!props.quest || !hasInboundPayload.value) return
+  localError.value = ''
+  localNotice.value = ''
+  busyImport.value = true
+  try {
+    const res = await studioApi.importExchangeUpload(props.quest.quest_id, {
+      files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
+      raw_text: importRawText.value,
+      source_platform: sourcePlatform.value,
+      day_number: activeDay.value,
+      parent_candidate_id: parentCandidateId.value,
+      auto_create_candidate: autoCreateCandidate.value,
+      auto_verify: autoCreateCandidate.value,
+    })
+    const createdN = (res.created_candidates || []).length
+    const eqN = (res.checkpoint?.equations || []).length
+    localNotice.value = `Day ${activeDay.value} 导回成功：已记录 ${eqN} 个数学表达式${createdN ? `，并自动创建与验真 ${createdN} 个候选节点` : ''}。`
+    importRawText.value = ''
+    queuedFiles.value = []
+    importPreview.value = null
+    emit('updated')
+  } catch (err) {
+    localError.value = err?.message || '导回入库失败'
+  } finally {
+    busyImport.value = false
+  }
 }
 
 async function generateExport() {
@@ -342,15 +683,61 @@ async function generateExport() {
       include_pitfalls: includePitfalls.value,
       include_consensus: includeConsensus.value,
       custom_question: customQuestion.value.trim(),
+      day_number: activeDay.value,
       persist: true,
     })
     exportResult.value = res
-    localNotice.value = `已生成标准互证简报 ${res.filename_md}，可直接下载并上传至阿里百慕大 shared/ 目录。`
+    localNotice.value = `已生成 Day ${activeDay.value} → Day ${activeDay.value + 1} 互证简报，点击下方任意格式即可一键下载。`
     emit('updated')
   } catch (err) {
     localError.value = err?.message || '生成导出简报失败'
   } finally {
     busyExport.value = false
+  }
+}
+
+function triggerBase64Download(b64, filename, mimeType) {
+  const binStr = atob(b64)
+  const bytes = new Uint8Array(binStr.length)
+  for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i)
+  const blob = new Blob([bytes], { type: mimeType || 'application/octet-stream' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+async function downloadFormattedExport(fmt) {
+  if (!props.quest) return
+  localError.value = ''
+  localNotice.value = ''
+  busyFormat.value = fmt
+  try {
+    const res = await studioApi.exportExchangeFile(props.quest.quest_id, {
+      format: fmt,
+      candidate_id: exportCandidateId.value || null,
+      target_platform: targetPlatform.value,
+      include_pitfalls: includePitfalls.value,
+      include_consensus: includeConsensus.value,
+      custom_question: customQuestion.value.trim(),
+      day_number: activeDay.value,
+      persist: !exportResult.value,
+    })
+    exportResult.value = {
+      ...(exportResult.value || {}),
+      markdown: res.markdown || exportResult.value?.markdown || '',
+      filename_md: res.filename,
+      content_sha256: res.sha256,
+    }
+    triggerBase64Download(res.content_base64, res.filename, res.mime_type)
+    localNotice.value = `已导出 ${res.filename}（${fmtBytes(res.size_bytes)} · SHA ${String(res.sha256 || '').slice(0, 10)}）。`
+    emit('updated')
+  } catch (err) {
+    localError.value = err?.message || `导出 .${fmt} 失败`
+  } finally {
+    busyFormat.value = ''
   }
 }
 
@@ -360,90 +747,7 @@ async function copyMarkdown() {
     await navigator.clipboard.writeText(exportResult.value.markdown)
     localNotice.value = 'Markdown 互证简报已复制到剪贴板。'
   } catch {
-    localError.value = '浏览器剪贴板写入受限，请直接点击「下载 .md」。'
-  }
-}
-
-function downloadBlob(content, filename, mime = 'text/markdown;charset=utf-8') {
-  const blob = new Blob([content], { type: mime })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
-}
-
-function downloadExportMd() {
-  if (!exportResult.value) return
-  downloadBlob(exportResult.value.markdown, exportResult.value.filename_md || 'phoenix_to_bermuda.md')
-}
-
-function downloadExportJson() {
-  if (!exportResult.value) return
-  downloadBlob(
-    JSON.stringify(exportResult.value.json_packet || {}, null, 2),
-    exportResult.value.filename_json || 'phoenix_exchange.json',
-    'application/json;charset=utf-8',
-  )
-}
-
-function onFilePicked(ev) {
-  const file = ev.target?.files?.[0]
-  if (!file) return
-  importFilename.value = file.name
-  const reader = new FileReader()
-  reader.onload = () => {
-    importRawText.value = String(reader.result || '')
-    importPreview.value = null
-  }
-  reader.readAsText(file, 'utf-8')
-}
-
-async function previewImport() {
-  if (!props.quest || !importRawText.value.trim()) return
-  localError.value = ''
-  busyImport.value = true
-  try {
-    const res = await studioApi.previewExchangeImport(props.quest.quest_id, {
-      raw_text: importRawText.value,
-      source_platform: sourcePlatform.value,
-      filename: importFilename.value,
-    })
-    importPreview.value = res.parsed || null
-  } catch (err) {
-    localError.value = err?.message || '解析外部报告失败'
-  } finally {
-    busyImport.value = false
-  }
-}
-
-async function confirmImport() {
-  if (!props.quest || !importRawText.value.trim()) return
-  localError.value = ''
-  localNotice.value = ''
-  busyImport.value = true
-  try {
-    const res = await studioApi.importExchange(props.quest.quest_id, {
-      raw_text: importRawText.value,
-      source_platform: sourcePlatform.value,
-      filename: importFilename.value,
-      parent_candidate_id: parentCandidateId.value,
-      auto_create_candidate: autoCreateCandidate.value,
-      auto_verify: autoCreateCandidate.value,
-    })
-    const createdN = (res.created_candidates || []).length
-    localNotice.value = createdN > 0
-      ? `已入库互证检查点，并自动创建与验真 ${createdN} 个候选节点（可在逆向画布查看）。`
-      : '已入库外部正向推导检查点并挂接至逆向画布。'
-    importRawText.value = ''
-    importFilename.value = ''
-    importPreview.value = null
-    emit('updated')
-  } catch (err) {
-    localError.value = err?.message || '导回入库失败'
-  } finally {
-    busyImport.value = false
+    localError.value = '剪贴板权限受限，请直接点击「⬇ Markdown (.md)」下载。'
   }
 }
 
@@ -465,7 +769,7 @@ function promoteToMemory(cp) {
   const isPitfall = cp.verdict_state === 'THEORY_FALSIFIED' || cp.verdict_state === 'DEFINITION_DRIFT'
   emit('promote-memory', {
     kind: isPitfall ? 'pitfall' : 'confirmed',
-    title: `[互证·${verdictShortLabel(cp.verdict_state)}] ${cp.title || '跨平台节点结论'}`,
+    title: `[Day ${cp.day_number || 1}·${verdictShortLabel(cp.verdict_state)}] ${cp.title || '跨平台节点结论'}`,
     summary: cp.summary || (cp.claims || []).join('；') || '跨平台节点互证记录',
     conclusion: `来源：${cp.source_platform} → ${cp.target_platform}（SHA ${(cp.content_sha256 || '').slice(0, 10)}）`,
   })
@@ -491,13 +795,13 @@ function promoteToMemory(cp) {
   --x-ex-soft: rgba(124, 58, 237, 0.1);
   --x-warn: #d97706;
   --x-warn-soft: rgba(217, 119, 6, 0.12);
-  padding: 24px 28px 44px;
-  max-width: 1380px;
+  padding: 22px 26px 44px;
+  max-width: 1400px;
   margin: 0 auto;
   color: var(--x-ink);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .xch.is-dark {
@@ -526,19 +830,111 @@ function promoteToMemory(cp) {
   font-weight: 700;
   color: var(--x-ex);
   letter-spacing: 0.06em;
-  margin-bottom: 5px;
+  margin-bottom: 4px;
 }
 
 .xch-title {
   margin: 0;
-  font-size: 23px;
+  font-size: 21px;
   font-weight: 750;
 }
 
 .xch-sub {
   margin: 6px 0 0;
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--x-muted);
+}
+
+/* Daily Relay Timeline Strip */
+.xch-relay-bar {
+  background: var(--x-surface);
+  border: 1px solid var(--x-border);
+  border-radius: 13px;
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.xch-relay-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.xch-relay-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--x-subtle);
+  white-space: nowrap;
+}
+
+.xch-day-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.xch-day-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface-alt);
+  color: var(--x-ink);
+  font-size: 12.5px;
+}
+
+.xch-day-pill.is-active {
+  background: var(--x-accent-soft);
+  border-color: var(--x-accent);
+  color: var(--x-accent);
+}
+
+.xch-day-pill.is-alert {
+  border-color: var(--x-warn);
+}
+
+.xch-day-meta {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--x-subtle);
+}
+
+.xch-day-add {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px dashed var(--x-ex);
+  background: var(--x-ex-soft);
+  color: var(--x-ex);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.xch-diff-banner {
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--x-surface-alt);
+  border: 1px solid var(--x-border);
+  font-size: 12.5px;
+  color: var(--x-muted);
+}
+
+.xch-diff-banner.is-drift {
+  background: var(--x-warn-soft);
+  border-color: var(--x-warn);
+  color: var(--x-ink);
+}
+
+.xch-drift-item {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--x-warn);
+  font-weight: 600;
 }
 
 .xch-alert {
@@ -564,22 +960,22 @@ function promoteToMemory(cp) {
 .xch-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 18px;
+  gap: 16px;
 }
 
 .xch-card {
   background: var(--x-surface);
   border: 1px solid var(--x-border);
   border-radius: 14px;
-  padding: 18px 20px;
+  padding: 17px 19px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 
 .xch-card-head h3 {
-  margin: 8px 0 0;
-  font-size: 16px;
+  margin: 7px 0 0;
+  font-size: 15.5px;
   font-weight: 700;
 }
 
@@ -605,7 +1001,7 @@ function promoteToMemory(cp) {
 .xch-form {
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
 }
 
 .xch-row-2 {
@@ -633,11 +1029,72 @@ function promoteToMemory(cp) {
   font-size: 13px !important;
 }
 
+.xch-dropzone {
+  border: 1.5px dashed var(--x-ex);
+  background: var(--x-ex-soft);
+  border-radius: 11px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: all 0.14s ease;
+}
+
+.xch-dropzone.is-dragging {
+  transform: scale(1.01);
+  border-style: solid;
+}
+
+.xch-file-label {
+  display: inline-flex;
+  align-items: center;
+  color: var(--x-ex);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.xch-file-label input {
+  display: none;
+}
+
+.xch-drop-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--x-muted);
+}
+
+.xch-file-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.xch-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--x-surface);
+  border: 1px solid var(--x-border-strong);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.xch-file-chip button {
+  border: none;
+  background: transparent;
+  color: var(--x-bad);
+  font-weight: 700;
+  padding: 0 2px;
+}
+
 .xch-checks-inline {
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--x-ink);
 }
 
@@ -648,30 +1105,6 @@ function promoteToMemory(cp) {
   cursor: pointer;
 }
 
-.xch-upload-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.xch-file-label {
-  display: inline-flex;
-  align-items: center;
-  padding: 7px 12px;
-  border-radius: 9px;
-  border: 1px dashed var(--x-ex);
-  background: var(--x-ex-soft);
-  color: var(--x-ex);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.xch-file-label input {
-  display: none;
-}
-
 .xch-btn-row {
   display: flex;
   gap: 10px;
@@ -679,7 +1112,7 @@ function promoteToMemory(cp) {
 }
 
 .xch-btn {
-  padding: 9px 15px;
+  padding: 8px 14px;
   border-radius: 10px;
   border: 1px solid var(--x-border-strong);
   background: var(--x-surface-alt);
@@ -704,13 +1137,62 @@ function promoteToMemory(cp) {
   color: #ffffff;
 }
 
+/* 6-Format Direct Download Grid */
+.xch-fmt-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--x-border);
+}
+
+.xch-fmt-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+.xch-fmt-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface-alt);
+  color: var(--x-ink);
+  text-align: left;
+  transition: all 0.14s ease;
+}
+
+.xch-fmt-btn strong {
+  font-size: 12.5px;
+}
+
+.xch-fmt-btn span {
+  font-size: 11px;
+  color: var(--x-subtle);
+}
+
+.xch-fmt-btn:hover:not(:disabled) {
+  border-color: var(--x-accent);
+  transform: translateY(-1px);
+}
+
+.xch-fmt-btn.is-featured {
+  border-color: var(--x-accent);
+  background: var(--x-accent-soft);
+}
+
+/* Preview & Math Audit */
 .xch-preview,
 .xch-parsed {
   border-top: 1px solid var(--x-border);
-  padding-top: 12px;
+  padding-top: 11px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 .xch-preview-bar,
@@ -743,6 +1225,16 @@ function promoteToMemory(cp) {
   color: var(--x-accent);
 }
 
+.xch-rendered-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--x-surface-alt);
+  border: 1px solid var(--x-border);
+  font-size: 13px;
+  max-height: 260px;
+  overflow: auto;
+}
+
 .xch-code {
   margin: 0;
   padding: 10px 12px;
@@ -751,14 +1243,108 @@ function promoteToMemory(cp) {
   border: 1px solid var(--x-border);
   font-family: var(--mono);
   font-size: 12px;
-  max-height: 220px;
+  max-height: 240px;
   overflow: auto;
 }
 
-.xch-parsed-sum {
-  margin: 0;
-  font-size: 13px;
+.xch-sec-mini {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--x-subtle);
+}
+
+.xch-math-alert {
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+
+.xch-math-alert.is-warn {
+  background: var(--x-warn-soft);
+  border: 1px solid var(--x-warn);
+}
+
+.xch-math-alert.is-bad {
+  background: var(--x-bad-soft);
+  border: 1px solid var(--x-bad);
+}
+
+.xch-eq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.xch-eq-card {
+  background: var(--x-surface-alt);
+  border: 1px solid var(--x-border);
+  border-radius: 10px;
+  padding: 8px 11px;
+}
+
+.xch-eq-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 11.5px;
+}
+
+.xch-eq-status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 700;
+  background: var(--x-surface);
+  border: 1px solid var(--x-border);
+}
+
+.xch-eq-status.is-verified_on_bounds,
+.xch-eq-status.is-numeric_consistency_ok {
+  background: var(--x-go-soft);
+  border-color: transparent;
+  color: var(--x-go);
+}
+
+.xch-eq-status.is-counterexample_found {
+  background: var(--x-bad-soft);
+  border-color: transparent;
+  color: var(--x-bad);
+}
+
+.xch-eq-status.is-definition_symbol_drift {
+  background: var(--x-warn-soft);
+  border-color: transparent;
+  color: var(--x-warn);
+}
+
+.xch-eq-detail {
   color: var(--x-muted);
+}
+
+.xch-tbl-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--x-border);
+  border-radius: 9px;
+}
+
+.xch-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.xch-tbl th,
+.xch-tbl td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--x-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.xch-tbl th {
+  background: var(--x-surface-alt);
+  font-weight: 700;
 }
 
 .xch-parsed-list {
@@ -769,7 +1355,7 @@ function promoteToMemory(cp) {
 
 .xch-mono {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--x-subtle);
 }
 
@@ -778,7 +1364,7 @@ function promoteToMemory(cp) {
   background: var(--x-surface);
   border: 1px solid var(--x-border);
   border-radius: 14px;
-  padding: 18px 20px;
+  padding: 17px 19px;
 }
 
 .xch-ledger-head {
@@ -787,7 +1373,7 @@ function promoteToMemory(cp) {
   align-items: flex-start;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 13px;
 }
 
 .xch-ledger-head h3 {
@@ -804,10 +1390,11 @@ function promoteToMemory(cp) {
 .xch-ledger-filters {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .xch-fpill {
-  padding: 4px 11px;
+  padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--x-border);
   background: var(--x-surface-alt);
@@ -835,7 +1422,7 @@ function promoteToMemory(cp) {
   padding: 13px 15px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
 }
 
 .xch-cp-top {
@@ -849,8 +1436,44 @@ function promoteToMemory(cp) {
 .xch-cp-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
+}
+
+.xch-day-tag {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--x-surface);
+  border: 1px solid var(--x-border-strong);
+}
+
+.xch-att-row,
+.xch-cp-eqs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.xch-att-chip {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--x-surface);
+  border: 1px solid var(--x-border);
+  color: var(--x-muted);
+}
+
+.xch-cp-eq-pill {
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--x-surface);
+  border: 1px solid var(--x-border);
+  font-size: 12.5px;
 }
 
 .xch-verdict-pill {
@@ -887,7 +1510,6 @@ function promoteToMemory(cp) {
 }
 
 .xch-cp-sum {
-  margin: 0;
   font-size: 13px;
   color: var(--x-muted);
 }
@@ -949,11 +1571,18 @@ function promoteToMemory(cp) {
   font-size: 13.5px;
 }
 
-@media (max-width: 980px) {
+@media (max-width: 1040px) {
   .xch-grid {
     grid-template-columns: 1fr;
   }
-  .xch-row-2 {
+  .xch-fmt-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .xch-row-2,
+  .xch-fmt-grid {
     grid-template-columns: 1fr;
   }
 }

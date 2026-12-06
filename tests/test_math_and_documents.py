@@ -1,0 +1,257 @@
+"""Comprehensive unit & HTTP integration tests for SymPy math understanding, 6-format document codec, and Daily Relay Cycles."""
+
+from __future__ import annotations
+
+import base64
+import importlib.util
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from collaboration.document_codec import decode_document, encode_exchange_document
+from collaboration.math_engine import (
+    analyze_equation,
+    audit_equations_against_contract,
+    extract_latex_equations,
+    latex_to_omml_element,
+    omml_element_to_latex,
+)
+from collaboration.store import CollaborationStore
+from collaboration.studio_service import StudioService
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+class MathEngineComprehensionTests(unittest.TestCase):
+    def test_sympy_parses_complex_fluid_mechanics_latex_and_omml_roundtrip(self) -> None:
+        text = r"""
+        零净质量射流平均推力满足：
+        $$F = \frac{1}{2}\rho A U_0^2 C_f$$
+        且波形常数普遍上界为 $C_{\max} \le 0.9504$，功率标度律 $P_k = \sqrt{\rho A} \cdot U_0^3$。
+        """
+        eqs = extract_latex_equations(text)
+        self.assertEqual(len(eqs), 3)
+        self.assertTrue(all(e["parse_ok"] for e in eqs), eqs)
+        self.assertEqual(eqs[0]["variables"], ["A", "C_f", "F", "U_0", "rho"])
+        self.assertEqual(eqs[1]["relation"], "<=")
+
+        # Native Word OMML round-trip
+        om = latex_to_omml_element(r"F = \frac{1}{2}\rho A U_0^2 C_f")
+        rt = omml_element_to_latex(om)
+        self.assertIn(r"\frac", rt)
+        self.assertIn(r"\rho", rt)
+
+    def test_boundary_audit_verifies_valid_inequality_catches_counterexample_and_symbol_drift(self) -> None:
+        contract = {
+            "verifier_config": {
+                "constraints": [
+                    {"metric": "h", "op": "<=", "limit": 2.0},
+                    {"metric": "c_f", "op": "between", "low": 0.1, "high": 0.95},
+                ]
+            }
+        }
+        day1_eqs = [analyze_equation(r"P_{in} = \frac{1}{2}\rho A U_0^3")]
+        day2_eqs = [
+            analyze_equation(r"P_{in} = V \cdot I"),       # Symbol drift on P_in!
+            analyze_equation(r"h + c_f \le 4.0"),          # Holds on h in [0,2], c_f in [0.1,0.95]
+            analyze_equation(r"h \le 1.2"),                # Violated when h in (1.2, 2.0] -> counterexample!
+        ]
+        audit = audit_equations_against_contract(day2_eqs, contract=contract, prev_equations=day1_eqs)
+        self.assertEqual(len(audit["drift_alerts"]), 1)
+        self.assertEqual(audit["drift_alerts"][0]["symbol"], "P_in")
+        self.assertEqual(audit["equations"][0]["verification"]["status"], "DEFINITION_SYMBOL_DRIFT")
+        self.assertEqual(audit["equations"][1]["verification"]["status"], "VERIFIED_ON_BOUNDS")
+        self.assertEqual(audit["equations"][2]["verification"]["status"], "COUNTEREXAMPLE_FOUND")
+        self.assertGreaterEqual(len(audit["counterexamples"]), 1)
+
+
+class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = CollaborationStore(Path(self.tmp.name) / "daily_relay.sqlite3")
+        self.service = StudioService(self.store, REPO_ROOT)
+
+    def test_all_six_formats_encode_and_roundtrip_decode_with_equations(self) -> None:
+        q = self.service.create_quest(template_id="physics_envelope_inverse")
+        qid = q["quest_id"]
+        self.service.freeze_quest(qid)
+
+        # Seed Day 1 inbound with math equations + valid spec
+        day1_md = r"""# 状态报告 S1：串联双腔空气射流推导
+- 结论 1：稳态平均推力满足 $$F = \frac{1}{2}\rho A U_0^2 C_f$$ 且波形常数 $C_{\max} \le 0.9504$。
+- 结论 2：输入功率暂按流体动能口径 $P_{in} = \frac{1}{2}\rho A U_0^3$ 建模。
+
+```json
+{
+  "name": "Day1 · 串联双腔空气射流",
+  "spec": {
+    "metrics": {
+      "skin_thickness_mm": 1.75,
+      "avg_thrust_uN": 0.048,
+      "power_thermal_index": 0.76,
+      "low_end_continuity": 0.96
+    }
+  }
+}
+```
+"""
+        self.service.import_research_exchange(qid, raw_text=day1_md, day_number=1, source_platform="alibaba_bermuda")
+        packet = self.service.export_research_exchange(qid, day_number=1, persist=True)
+        self.assertGreaterEqual(len(packet["equations"]), 2)
+
+        magic_checks = {
+            "md": lambda b: b.startswith(b"---"),
+            "json": lambda b: json.loads(b.decode("utf-8"))["schema"] == "phoenix-research-exchange/v1",
+            "docx": lambda b: b.startswith(b"PK\x03\x04"),
+            "xlsx": lambda b: b.startswith(b"PK\x03\x04"),
+            "pptx": lambda b: b.startswith(b"PK\x03\x04"),
+            "pdf": lambda b: b.startswith(b"%PDF"),
+        }
+        for fmt, check in magic_checks.items():
+            enc = encode_exchange_document(packet, fmt)
+            self.assertTrue(check(enc["content_bytes"]), f"Magic bytes check failed for {fmt}")
+            dec = decode_document(enc["content_bytes"], enc["filename"])
+            self.assertGreater(len(dec["raw_text"]), 80, f"Decoded text too short for {fmt}")
+            self.assertGreaterEqual(len(dec["equations"]), 1, f"Lost equations on round-trip for {fmt}")
+
+    def test_excel_parameter_sheet_auto_extracts_verifiable_spec_and_formulas(self) -> None:
+        import openpyxl
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "JetParams"
+        ws.append(["metric", "value", "unit"])
+        ws.append(["skin_thickness_mm", 1.68, "mm"])
+        ws.append(["avg_thrust_uN", 0.052, "uN"])
+        ws.append(["power_thermal_index", 0.72, "idx"])
+        ws.append(["low_end_continuity", 0.95, "score"])
+        ws.append(["combined_check", "=B2+B4", "formula"])
+        buf = io.BytesIO()
+        wb.save(buf)
+
+        dec = decode_document(buf.getvalue(), "day2_bermuda_sweep.xlsx")
+        self.assertEqual(dec["format"], "xlsx")
+        self.assertEqual(len(dec["extra_proposals"]), 1)
+        self.assertAlmostEqual(dec["extra_proposals"][0]["spec"]["metrics"]["skin_thickness_mm"], 1.68)
+        self.assertGreaterEqual(dec["stats"]["excel_formulas"], 1)
+
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "optional FastAPI dependency")
+    def test_daily_relay_http_multifile_upload_drift_and_six_format_exports(self) -> None:
+        from docx import Document
+        from fastapi.testclient import TestClient
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+
+        q = self.service.create_quest(template_id="physics_envelope_inverse")
+        qid = q["quest_id"]
+        self.service.freeze_quest(qid)
+
+        # Build a real Word (.docx) with native OMML equation for Day 1
+        d1 = Document()
+        d1.add_heading("Day 1 百慕大推导报告", level=1)
+        p1 = d1.add_paragraph("第一天采用流体动能功率口径：")
+        p1._p.append(latex_to_omml_element(r"P_{in} = \frac{1}{2}\rho A U_0^3"))
+        b1 = io.BytesIO()
+        d1.save(b1)
+
+        # Build a Day 2 Word (.docx) where P_in switches to electrical power V*I -> triggers cross-day drift!
+        d2 = Document()
+        d2.add_heading("Day 2 百慕大进阶推导报告", level=1)
+        p2 = d2.add_paragraph("第二天改用电功率口径：")
+        p2._p.append(latex_to_omml_element(r"P_{in} = V \cdot I"))
+        b2 = io.BytesIO()
+        d2.save(b2)
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+            n = 0
+
+            def hdr() -> dict[str, str]:
+                nonlocal n
+                n += 1
+                return {"X-Phoenix-CSRF": csrf, "Idempotency-Key": f"relay-http-{n}"}
+
+            # 1) Upload Day 1 Word file with OMML equation
+            r1 = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/upload-import",
+                json={
+                    "day_number": 1,
+                    "source_platform": "alibaba_bermuda",
+                    "files": [{"filename": "day1_s1.docx", "content_base64": base64.b64encode(b1.getvalue()).decode("ascii")}],
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r1.status_code, 200, r1.text)
+            self.assertEqual(r1.json()["checkpoint"]["day_number"], 1)
+            self.assertGreaterEqual(len(r1.json()["checkpoint"]["equations"]), 1)
+
+            # 2) Preview Day 2 Word file -> must catch DEFINITION_SYMBOL_DRIFT on P_in!
+            r2_prev = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/upload-preview",
+                json={
+                    "day_number": 2,
+                    "source_platform": "alibaba_bermuda",
+                    "files": [{"filename": "day2_s2.docx", "content_base64": base64.b64encode(b2.getvalue()).decode("ascii")}],
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r2_prev.status_code, 200, r2_prev.text)
+            drifts = r2_prev.json()["parsed"]["math_audit"]["drift_alerts"]
+            self.assertEqual(len(drifts), 1)
+            self.assertEqual(drifts[0]["symbol"], "P_in")
+
+            # 3) Import Day 2 -> auto-escalates verdict to DEFINITION_DRIFT!
+            r2 = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/upload-import",
+                json={
+                    "day_number": 2,
+                    "source_platform": "alibaba_bermuda",
+                    "files": [{"filename": "day2_s2.docx", "content_base64": base64.b64encode(b2.getvalue()).decode("ascii")}],
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r2.status_code, 200, r2.text)
+            self.assertEqual(r2.json()["checkpoint"]["verdict_state"], "DEFINITION_DRIFT")
+
+            # 4) Verify Daily Relay summary via GET /exchange
+            r_led = client.get(f"/api/collaboration/studio/quests/{qid}/exchange")
+            self.assertEqual(r_led.status_code, 200, r_led.text)
+            relay = r_led.json()["daily_relay"]
+            self.assertEqual(relay["current_day"], 2)
+            self.assertEqual(len(relay["days"]), 2)
+            self.assertEqual(len(relay["latest_diff"]["drift_alerts"]), 1)
+
+            # 5) Export ALL 6 formats via POST /exchange/export-file
+            for fmt in ("md", "json", "docx", "xlsx", "pptx", "pdf"):
+                r_exp = client.post(
+                    f"/api/collaboration/studio/quests/{qid}/exchange/export-file",
+                    json={"format": fmt, "day_number": 2, "persist": False},
+                    headers=hdr(),
+                )
+                self.assertEqual(r_exp.status_code, 200, f"{fmt}: {r_exp.text}")
+                body = r_exp.json()
+                self.assertTrue(body["filename"].endswith(f".{fmt}"))
+                raw = base64.b64decode(body["content_base64"])
+                self.assertGreater(len(raw), 50)
+
+            # 6) Standalone Math Audit API
+            r_ma = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/math-audit",
+                json={"raw_text": r"检验式 $$x^2 + 1 \ge 1$$", "extra_bounds": {"x": [-5.0, 5.0]}},
+                headers=hdr(),
+            )
+            self.assertEqual(r_ma.status_code, 200, r_ma.text)
+            self.assertEqual(r_ma.json()["verified_count"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

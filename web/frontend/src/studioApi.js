@@ -81,8 +81,12 @@ export function createStudioApi(options = {}) {
     probeDeepseekCache: (data = {}, reqOptions) => send('POST', '/deepseek/probe-cache', data, reqOptions),
     exchangeLedger: (questId, reqOptions) => read(`/quests/${id(questId)}/exchange`, reqOptions),
     exportExchange: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/export`, data, reqOptions),
+    exportExchangeFile: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/export-file`, data, reqOptions),
     previewExchangeImport: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/preview-import`, data, reqOptions),
+    previewExchangeUpload: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/upload-preview`, data, reqOptions),
     importExchange: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/import`, data, reqOptions),
+    importExchangeUpload: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/upload-import`, data, reqOptions),
+    auditExchangeMath: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/math-audit`, data, reqOptions),
     updateExchangeVerdict: (questId, checkpointId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/${id(checkpointId)}/verdict`, data, reqOptions),
   }
 }
