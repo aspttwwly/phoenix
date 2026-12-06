@@ -73,6 +73,11 @@ const applyWorkspaceTheme = (mode, broadcast = false) => {
   try { document?.documentElement?.setAttribute?.('data-theme', next) } catch { /* Optional in non-DOM test harness. */ }
   try { globalThis.localStorage?.setItem('phoenix_workspace_theme', next) } catch { /* Preference is optional. */ }
   if (broadcast) {
+    const subMode = next === 'dark' ? 'obsidian' : 'linear'
+    try {
+      globalThis.localStorage?.setItem('phoenix_factory_theme', subMode)
+      globalThis.localStorage?.setItem('phoenix_deepinfer_theme', subMode)
+    } catch { /* ignore */ }
     try { globalThis.window?.dispatchEvent?.(new CustomEvent('phoenix-theme-change', { detail: { theme: next } })) } catch { /* ignore */ }
   }
 }
