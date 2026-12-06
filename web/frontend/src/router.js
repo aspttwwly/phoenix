@@ -2,7 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 const routes = [
   { path: '/studio', name: 'studio', component: () => import('./views/StudioView.vue'), meta: { icon: '✦', label: '研究工作室', primary: true } },
-  { path: '/tasks', name: 'tasks', component: () => import('./views/TaskBoardView.vue'), meta: { icon: '📋', label: '量化任务卡', primary: true } },
+  { path: '/tasks', name: 'tasks', component: () => import('./views/TaskBoardView.vue'), meta: { icon: '📋', label: '任务卡', primary: true } },
   { path: '/', name: 'home', component: () => import('./views/HomeView.vue'), meta: { icon: '🏠', label: '工作台', legacy: true } },
   { path: '/chat', name: 'chat', component: () => import('./views/ChatView.vue'), meta: { icon: '💬', label: '模型讨论', legacy: true } },
   { path: '/patch', name: 'patch', component: () => import('./views/PatchLabView.vue'), meta: { icon: '🔧', label: '补丁实验室', legacy: true } },

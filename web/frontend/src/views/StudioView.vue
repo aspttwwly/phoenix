@@ -209,6 +209,15 @@
                 <p>将精选放行候选汇总为标准化 Markdown 交付蓝图并支持一键下载。</p>
               </button>
             </div>
+
+            <div class="st-infra-sys">
+              <span>系统运维直达</span>
+              <div class="st-infra-sys-links">
+                <RouterLink to="/metrics" @click="infraModalOpen = false">调用指标 ↗</RouterLink>
+                <RouterLink to="/operations" @click="infraModalOpen = false">运行与恢复 ↗</RouterLink>
+                <RouterLink to="/settings" @click="infraModalOpen = false">系统设置 ↗</RouterLink>
+              </div>
+            </div>
           </section>
         </div>
 
@@ -2925,6 +2934,33 @@ onUnmounted(() => {
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--sr-muted);
+}
+
+.st-infra-sys {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sr-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--sr-subtle);
+}
+
+.st-infra-sys-links {
+  display: flex;
+  gap: 12px;
+}
+
+.st-infra-sys-links a {
+  color: var(--sr-muted);
+  font-weight: 600;
+}
+
+.st-infra-sys-links a:hover {
+  color: var(--sr-accent);
 }
 
 @media (max-width: 900px) {

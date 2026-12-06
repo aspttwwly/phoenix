@@ -9,12 +9,6 @@
     </header>
     <nav id="workspace-navigation" class="workspace-navigation workspace-navigation--studio" :class="{ 'is-open': menuOpen }" :aria-label="$t('工作台导航')" @keydown.esc="closeMenu(true)">
       <RouterLink v-for="(item, index) in primaryNavigation" :key="item.path" :to="item.path" :class="{ 'is-current': route.path === item.path }" :aria-current="route.path === item.path ? 'page' : undefined" @click="closeMenu()"><span class="nav-index">{{ String(index + 1).padStart(2, '0') }}</span><span class="nav-label">{{ $t(item.meta.label) }}</span><span class="nav-arrow" aria-hidden="true">↗</span></RouterLink>
-      <div class="legacy-nav-group">
-        <button type="button" class="legacy-nav-trigger" :class="{ 'is-current': isLegacyRoute }" :aria-expanded="legacyMenuOpen" @click="legacyMenuOpen = !legacyMenuOpen"><span class="nav-index">03</span><span class="nav-label">{{ $t('经典工程') }}</span><span class="legacy-nav-caret" aria-hidden="true">{{ legacyMenuOpen ? '▴' : '▾' }}</span></button>
-        <div v-if="legacyMenuOpen" class="legacy-nav-dropdown">
-          <RouterLink v-for="item in legacyNavigation" :key="item.path" :to="item.path" :class="{ 'is-current': route.path === item.path }" @click="closeMenu()"><span>{{ $t(item.meta.label) }}</span><span aria-hidden="true">↗</span></RouterLink>
-        </div>
-      </div>
     </nav>
     <div class="workspace-content" :class="{ 'with-route-geometry': showRouteGeometry }" :data-geometry-layout="geometryPresentation.layout" :style="geometryStyle">
       <main id="main-content" ref="mainContent" tabindex="-1" class="workspace-main" @click.capture="previewOptionGeometry" @change.capture="previewOptionGeometry"><RouterView /></main>
@@ -42,9 +36,7 @@ watch(() => route.query?.task_id, value => {
   if (typeof value === 'string' && /^task_[a-f0-9]{32}$/.test(value)) focusedTaskId.value = value
 }, { immediate: true })
 const primaryNavigation = computed(() => routes.filter(item => item?.meta?.primary))
-const legacyNavigation = computed(() => routes.filter(item => item?.meta?.legacy))
-const isLegacyRoute = computed(() => legacyNavigation.value.some(item => item.path === route.path))
-const connected = ref(false), menuOpen = ref(false), legacyMenuOpen = ref(false), menuButton = ref(null), reduceMotion = ref(true)
+const connected = ref(false), menuOpen = ref(false), menuButton = ref(null), reduceMotion = ref(true)
 const systemReduceMotion = ref(false)
 const tickerEnabled = ref(false)
 const workspaceTheme = ref('light')
@@ -60,7 +52,7 @@ const previewOptionGeometry = event => {
   if (selection !== null) geometryOptionKey.value = selection
 }
 let motionQuery, ws, disposed = false, motionOverride = null
-const closeMenu = (returnFocus = false) => { menuOpen.value = false; legacyMenuOpen.value = false; if (returnFocus) menuButton.value?.focus() }
+const closeMenu = (returnFocus = false) => { menuOpen.value = false; if (returnFocus) menuButton.value?.focus() }
 const syncMotion = () => { systemReduceMotion.value = motionQuery?.matches === true; reduceMotion.value = systemReduceMotion.value || (motionOverride ?? false) }
 const toggleMotion = () => {
   if (systemReduceMotion.value) return
