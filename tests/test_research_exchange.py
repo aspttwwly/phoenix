@@ -290,6 +290,22 @@ class ResearchExchangeRoundTripTests(unittest.TestCase):
             self.assertEqual(r_list.status_code, 200, r_list.text)
             self.assertEqual(len(r_list.json()["checkpoints"]), 2)
 
+            # 6) Project -> Multi-Stage Evolution grouping & Panoramic Overview
+            s2 = self.service.create_quest(
+                template_id="physics_envelope_inverse",
+                title="阶段 2：毫米级蒙皮热功耗与微力联合校验",
+                project_id=q["project_id"],
+                stage_milestone="引入热耗散硬边界与双腔占空比优化",
+            )
+            self.assertEqual(s2["stage_index"], 2)
+            self.assertEqual(s2["project_id"], q["project_id"])
+            projs = self.service.list_projects()
+            p_match = next(p for p in projs if p["project_id"] == q["project_id"])
+            self.assertEqual(p_match["stage_count"], 2)
+            self.assertEqual([s["stage_index"] for s in p_match["stages"]], [1, 2])
+            det = self.service.get_quest_detail(s2["quest_id"])
+            self.assertEqual(det["project_overview"]["stage_count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

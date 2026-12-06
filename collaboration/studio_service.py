@@ -265,12 +265,14 @@ class StudioService:
         if count == 0:
             self.seed_default_workspace()
         quests = self.list_quests()
+        projects = self.list_projects(quests=quests)
         memories = self.list_memories()
         return {
             "templates": list(STUDIO_TEMPLATES),
             "verifiers": list(VERIFIER_CATALOG),
             "routes": self.routes(),
             "quests": quests,
+            "projects": projects,
             "memory_count": len(memories),
             "inverse_db_available": self.inverse_db_path.is_file(),
         }
@@ -311,7 +313,65 @@ class StudioService:
                     (qid,),
                 ).fetchone()
                 q["active_run_id"] = active_run[0] if active_run else None
+                q["project_id"] = str(q.get("project_id") or f"proj_{qid}")
+                q["project_title"] = str(q.get("project_title") or q.get("title") or "未命名项目")
+                q["stage_index"] = max(1, int(q.get("stage_index") or 1))
+                q["stage_milestone"] = str(q.get("stage_milestone") or "")
             return quests
+
+    def list_projects(self, *, quests: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        """Group studio quests into top-level Research Projects with ordered evolution stages (S1 -> S2 -> SN)."""
+        all_quests = quests if quests is not None else self.list_quests()
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for q in all_quests:
+            pid = str(q.get("project_id") or f"proj_{q['quest_id']}")
+            groups.setdefault(pid, []).append(q)
+
+        projects: list[dict[str, Any]] = []
+        for pid, items in groups.items():
+            ordered = sorted(items, key=lambda x: (int(x.get("stage_index") or 1), str(x.get("created_at") or "")))
+            latest = ordered[-1]
+            # Prefer explicit project_title from latest stage (or earliest non-default)
+            proj_title = str(latest.get("project_title") or ordered[0].get("project_title") or latest.get("title") or "未命名项目")
+            stages = [
+                {
+                    "quest_id": st["quest_id"],
+                    "stage_index": int(st.get("stage_index") or (idx + 1)),
+                    "title": st.get("title"),
+                    "objective": st.get("objective"),
+                    "stage_milestone": st.get("stage_milestone") or "",
+                    "verifier_id": st.get("verifier_id"),
+                    "status": st.get("status"),
+                    "candidate_count": int(st.get("candidate_count") or 0),
+                    "go_count": int(st.get("go_count") or 0),
+                    "falsified_count": int(st.get("falsified_count") or 0),
+                    "exchange_count": int(st.get("exchange_count") or 0),
+                    "created_at": st.get("created_at"),
+                    "updated_at": st.get("updated_at"),
+                }
+                for idx, st in enumerate(ordered)
+            ]
+            projects.append(
+                {
+                    "project_id": pid,
+                    "title": proj_title,
+                    "domain": latest.get("domain") or "general",
+                    "latest_quest_id": latest["quest_id"],
+                    "latest_stage_index": stages[-1]["stage_index"],
+                    "stage_count": len(stages),
+                    "status": "frozen" if latest.get("status") == "frozen" else "active",
+                    "objective": latest.get("objective") or "",
+                    "verifier_id": latest.get("verifier_id") or "",
+                    "total_candidates": sum(s["candidate_count"] for s in stages),
+                    "total_go": sum(s["go_count"] for s in stages),
+                    "total_falsified": sum(s["falsified_count"] for s in stages),
+                    "total_exchange": sum(s["exchange_count"] for s in stages),
+                    "updated_at": max((str(s.get("updated_at") or "") for s in stages), default=""),
+                    "stages": stages,
+                }
+            )
+        projects.sort(key=lambda p: str(p.get("updated_at") or ""), reverse=True)
+        return projects
 
     def _read_quest(self, conn: sqlite3.Connection, quest_id: str) -> dict[str, Any]:
         row = conn.execute("SELECT data_json FROM studio_quests WHERE quest_id=?", (quest_id,)).fetchone()
@@ -334,6 +394,10 @@ class StudioService:
         verifier_config: dict[str, Any] | None = None,
         gates: dict[str, Any] | None = None,
         budget: dict[str, Any] | None = None,
+        project_id: str | None = None,
+        project_title: str | None = None,
+        stage_index: int | None = None,
+        stage_milestone: str | None = None,
         actor: str = "local_owner",
     ) -> dict[str, Any]:
         tpl = get_template(template_id) if template_id else None
@@ -351,13 +415,34 @@ class StudioService:
         chosen_budget["max_model_calls"] = max(1, min(20, int(chosen_budget.get("max_model_calls", 6))))
         chosen_budget["wall_seconds"] = max(30, min(900, int(chosen_budget.get("wall_seconds", 300))))
 
+        resolved_title = normalize_text(title or (tpl["title"] if tpl else "新研究课题"), "title", max_length=200)
+        resolved_project_id = str(project_id or "").strip()[:80]
+        resolved_project_title = str(project_title or "").strip()[:200]
+        resolved_stage_index = int(stage_index) if stage_index is not None else 1
+
+        if resolved_project_id:
+            siblings = [q for q in self.list_quests() if q.get("project_id") == resolved_project_id]
+            if siblings:
+                if not resolved_project_title:
+                    resolved_project_title = str(siblings[-1].get("project_title") or siblings[0].get("project_title") or resolved_title)
+                if stage_index is None:
+                    resolved_stage_index = max(int(s.get("stage_index") or 1) for s in siblings) + 1
+        else:
+            resolved_project_id = _id("proj")
+        if not resolved_project_title:
+            resolved_project_title = resolved_title
+
         record = {
             "quest_id": quest_id,
+            "project_id": resolved_project_id,
+            "project_title": resolved_project_title,
+            "stage_index": max(1, resolved_stage_index),
+            "stage_milestone": str(stage_milestone or "").strip()[:240],
             "template_id": tpl["template_id"] if tpl else "custom",
             "domain": effective_domain,
             "status": "draft",
             "revision": 1,
-            "title": normalize_text(title or (tpl["title"] if tpl else "新研究课题"), "title", max_length=200),
+            "title": resolved_title,
             "objective": normalize_text(objective or (tpl["objective"] if tpl else "明确研究目标与验收判据"), "objective", max_length=4000),
             "acceptance_criteria": _normalize_str_list(acceptance_criteria if acceptance_criteria is not None else (tpl["acceptance_criteria"] if tpl else [])),
             "hard_constraints": _normalize_str_list(hard_constraints if hard_constraints is not None else (tpl["hard_constraints"] if tpl else [])),
@@ -389,11 +474,19 @@ class StudioService:
             was_frozen = quest["status"] == "frozen"
             prev_sha = quest.get("contract_sha256")
             prev_rev = int(quest["revision"])
-            if was_frozen and not updates.get("unfreeze"):
+            org_only_keys = {"project_id", "project_title", "stage_index", "stage_milestone", "actor"}
+            mutated_keys = {k for k, v in updates.items() if v is not None and k not in {"unfreeze", "revision_reason"}}
+            is_org_only = bool(mutated_keys) and mutated_keys.issubset(org_only_keys)
+            if was_frozen and not updates.get("unfreeze") and not is_org_only:
                 raise _err("quest_frozen", "契约已冻结；如需修改约束请先解锁草稿或新建课题版本。", 409)
             reason = str(updates.get("revision_reason") or "").strip()[:500]
             if was_frozen and updates.get("unfreeze") and not reason:
                 raise _err("revision_reason_required", "解冻或修订已冻结契约必须填写 revision_reason（审计留痕要求）。", 422)
+            for key in ("project_id", "project_title", "stage_milestone"):
+                if key in updates and updates[key] is not None:
+                    quest[key] = str(updates[key]).strip()[:240]
+            if "stage_index" in updates and updates["stage_index"] is not None:
+                quest["stage_index"] = max(1, int(updates["stage_index"]))
             for key in ("title", "objective", "domain", "verifier_id"):
                 if key in updates and updates[key] is not None:
                     quest[key] = str(updates[key]).strip()[:4000]
@@ -500,6 +593,78 @@ class StudioService:
             exchange_checkpoints = list_exchange_checkpoints(conn, quest_id, limit=60)
             daily_relay = compute_daily_relay_summary(conn, quest_id, checkpoints=exchange_checkpoints)
 
+            # Build lightweight Project-Level Panoramic Overview (sibling stages + top highlight candidates)
+            pid = str(quest.get("project_id") or f"proj_{quest_id}")
+            quest["project_id"] = pid
+            quest["project_title"] = str(quest.get("project_title") or quest.get("title") or "未命名项目")
+            quest["stage_index"] = max(1, int(quest.get("stage_index") or 1))
+            quest["stage_milestone"] = str(quest.get("stage_milestone") or "")
+
+            all_q_rows = conn.execute("SELECT data_json FROM studio_quests").fetchall()
+            sib_quests = []
+            for (qdj,) in all_q_rows:
+                qd = json.loads(qdj)
+                q_pid = str(qd.get("project_id") or f"proj_{qd['quest_id']}")
+                if q_pid == pid:
+                    sib_quests.append(qd)
+            sib_quests.sort(key=lambda x: (int(x.get("stage_index") or 1), str(x.get("created_at") or "")))
+
+            panoramic_stages: list[dict[str, Any]] = []
+            for idx, sq in enumerate(sib_quests):
+                sqid = sq["quest_id"]
+                sc_rows = conn.execute("SELECT data_json FROM studio_candidates WHERE quest_id=?", (sqid,)).fetchall()
+                scands = [json.loads(r[0]) for r in sc_rows]
+                go_list = sorted([c for c in scands if c.get("verdict") == "GO"], key=lambda c: float(c.get("score") or 0), reverse=True)
+                re_list = sorted([c for c in scands if c.get("verdict") == "RE_ESTIMATE"], key=lambda c: float(c.get("score") or 0), reverse=True)
+                bad_list = sorted([c for c in scands if c.get("verdict") in {"NO_EFFECT", "FAIL_CLOSED"}], key=lambda c: float(c.get("score") or 0))
+                # Pick up to 3 representative highlight nodes per stage (up to 2 winners/re_est + 1 falsified lesson)
+                highlights = (go_list[:2] if go_list else re_list[:1]) + bad_list[:1]
+                if not highlights and scands:
+                    highlights = scands[:2]
+                ex_cnt = conn.execute("SELECT COUNT(*) FROM studio_exchange_checkpoints WHERE quest_id=?", (sqid,)).fetchone()[0]
+                panoramic_stages.append(
+                    {
+                        "quest_id": sqid,
+                        "stage_index": int(sq.get("stage_index") or (idx + 1)),
+                        "title": sq.get("title"),
+                        "objective": sq.get("objective"),
+                        "stage_milestone": str(sq.get("stage_milestone") or ""),
+                        "verifier_id": sq.get("verifier_id"),
+                        "status": sq.get("status"),
+                        "candidate_count": len(scands),
+                        "go_count": len(go_list),
+                        "falsified_count": len(bad_list),
+                        "exchange_count": int(ex_cnt or 0),
+                        "highlights": [
+                            {
+                                "candidate_id": c.get("candidate_id"),
+                                "name": c.get("name"),
+                                "verdict": c.get("verdict"),
+                                "score": c.get("score"),
+                                "hypothesis": c.get("hypothesis"),
+                                "summary": (c.get("evaluation") or {}).get("summary") or "",
+                                "metrics": {
+                                    k: v
+                                    for k, v in ((c.get("evaluation") or {}).get("metrics") or {}).items()
+                                    if k in {"sharpe", "cagr_pct", "max_drawdown", "net_pnl", "constraints_passed", "constraints_total", "min_margin_pct"}
+                                },
+                            }
+                            for c in highlights[:3]
+                        ],
+                    }
+                )
+            project_overview = {
+                "project_id": pid,
+                "title": quest["project_title"],
+                "domain": quest.get("domain") or "general",
+                "stage_count": len(panoramic_stages),
+                "total_candidates": sum(s["candidate_count"] for s in panoramic_stages),
+                "total_go": sum(s["go_count"] for s in panoramic_stages),
+                "total_falsified": sum(s["falsified_count"] for s in panoramic_stages),
+                "total_exchange": sum(s["exchange_count"] for s in panoramic_stages),
+                "stages": panoramic_stages,
+            }
+
         shortlist = [c for c in candidates if c.get("verdict") in {"GO", "RE_ESTIMATE"} or c.get("selected_for_delivery")]
         return {
             "quest": quest,
@@ -510,6 +675,7 @@ class StudioService:
             "exams": exams,
             "exchange_checkpoints": exchange_checkpoints,
             "daily_relay": daily_relay,
+            "project_overview": project_overview,
             "shadow_tracks": self.shadow_tracks(quest_id),
             "model_governance": self.get_model_governance(quest_id=quest_id),
             "factory": self.get_factory_overview(quest_id),

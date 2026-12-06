@@ -1,8 +1,28 @@
 <template>
   <section class="icanvas-root" :class="{ 'is-dark': isDark }">
-    <!-- Calm Top Filter & Quick Exchange Strip -->
+    <!-- Calm Top Filter & Scope Switcher Strip -->
     <header class="ic-toolbar">
-      <div class="ic-filters" role="group" aria-label="画布节点筛选">
+      <div class="ic-filters" role="group" aria-label="画布层级与节点筛选">
+        <!-- Panoramic Project vs Single Stage Switcher -->
+        <div v-if="(projectOverview?.stages?.length || 0) > 1" class="ic-scope-switch">
+          <button
+            type="button"
+            class="ic-scope-btn"
+            :class="{ 'is-active': canvasScope === 'project' }"
+            @click="setCanvasScope('project')"
+          >
+            ◈ 项目全景 (S1→S{{ projectOverview.stages.length }})
+          </button>
+          <button
+            type="button"
+            class="ic-scope-btn"
+            :class="{ 'is-active': canvasScope === 'stage' }"
+            @click="setCanvasScope('stage')"
+          >
+            ⬡ 当前阶段 (S{{ quest?.stage_index || 1 }})
+          </button>
+        </div>
+
         <button
           v-for="f in filterTabs"
           :key="f.key"
@@ -306,8 +326,66 @@
         </div>
 
         <div class="ic-ins-scroll">
+          <!-- CASE 0: PANORAMIC STAGE NODE INSPECTOR -->
+          <template v-if="selectedNode.kind === 'stage_milestone' && selectedNode.stageData">
+            <div class="ic-ins-banner is-target">
+              <strong>Stage {{ selectedNode.stageData.stage_index }} · {{ selectedNode.stageData.status === 'frozen' ? '契约已冻结' : '当前探索阶段' }}</strong>
+              <span>验真引擎：{{ selectedNode.stageData.verifier_id }}</span>
+            </div>
+
+            <div v-if="selectedNode.stageData.stage_milestone" class="ic-ins-sec">
+              <div class="ic-dlabel">✨ 本阶段演进新增机制</div>
+              <p class="ic-dtext">{{ selectedNode.stageData.stage_milestone }}</p>
+            </div>
+
+            <div class="ic-kpi-grid">
+              <div class="ic-kpi"><span>候选总数</span><strong>{{ selectedNode.stageData.candidate_count }}</strong></div>
+              <div class="ic-kpi"><span>放行 (GO)</span><strong class="is-go">{{ selectedNode.stageData.go_count }}</strong></div>
+              <div class="ic-kpi"><span>证伪淘汰</span><strong class="is-bad">{{ selectedNode.stageData.falsified_count }}</strong></div>
+              <div class="ic-kpi"><span>跨平台互证</span><strong>{{ selectedNode.stageData.exchange_count }}</strong></div>
+            </div>
+
+            <div class="ic-ins-sec">
+              <div class="ic-dlabel">阶段研究目标</div>
+              <p class="ic-dtext">{{ selectedNode.stageData.objective || '—' }}</p>
+            </div>
+
+            <div class="ic-ins-actions">
+              <button
+                type="button"
+                class="ic-ins-btn ic-ins-btn--ex"
+                @click="enterStageFineCanvas(selectedNode.stageData.quest_id)"
+              >
+                ⬡ 进入 Stage {{ selectedNode.stageData.stage_index }} 精细候选画布 →
+              </button>
+            </div>
+          </template>
+
+          <!-- CASE 0B: PANORAMIC HIGHLIGHT CANDIDATE INSPECTOR -->
+          <template v-else-if="selectedNode.kind === 'panoramic_highlight' && selectedNode.highlightData">
+            <div class="ic-ins-banner" :class="`is-${selectedNode.tone}`">
+              <strong>Stage {{ selectedNode.stageIndex }} 代表节点 · {{ selectedNode.highlightData.verdict }}</strong>
+              <span>{{ selectedNode.highlightData.summary || selectedNode.highlightData.hypothesis || '—' }}</span>
+            </div>
+
+            <div class="ic-ins-sec">
+              <div class="ic-dlabel">核心假设</div>
+              <MathText class="ic-dtext" :text="selectedNode.highlightData.hypothesis || '—'" />
+            </div>
+
+            <div class="ic-ins-actions">
+              <button
+                type="button"
+                class="ic-ins-btn ic-ins-btn--ex"
+                @click="enterStageFineCanvas(selectedNode.stageQuestId, selectedNode.highlightData.candidate_id)"
+              >
+                ⬡ 切至 Stage {{ selectedNode.stageIndex }} 完整检视此候选 →
+              </button>
+            </div>
+          </template>
+
           <!-- CASE 1: TARGET LOCK INSPECTOR -->
-          <template v-if="selectedNode.kind === 'target' && quest">
+          <template v-else-if="selectedNode.kind === 'target' && quest">
             <div class="ic-ins-banner is-target">
               <strong>{{ quest.status === 'frozen' ? '契约已冻结 · 不可漂移' : '草稿阶段 · 可修订契约' }}</strong>
               <span>验真引擎：{{ quest.verifier_id }} · v{{ quest.revision }}</span>
@@ -512,6 +590,8 @@ function gateChipSymbol(g) {
 
 const props = defineProps({
   quest: { type: Object, default: null },
+  projectOverview: { type: Object, default: null },
+  initialCanvasScope: { type: String, default: 'stage' },
   candidates: { type: Array, default: () => [] },
   factory: { type: Object, default: null },
   exchangeCheckpoints: { type: Array, default: () => [] },
@@ -522,6 +602,7 @@ const props = defineProps({
 
 const emit = defineEmits([
   'select-candidate',
+  'switch-stage',
   'open-exchange',
   'open-contract',
   'open-classic-lab',
@@ -538,6 +619,7 @@ const panY = ref(36)
 const isPanning = ref(false)
 const panStart = ref({ x: 0, y: 0, ox: 0, oy: 0 })
 
+const canvasScope = ref(props.initialCanvasScope === 'project' ? 'project' : 'stage')
 const statusFilter = ref('all')
 const selectedNodeId = ref('__target__')
 const inspectorOpen = ref(true)
@@ -627,12 +709,126 @@ function chipsForCandidate(cand) {
   return chips.slice(0, 4)
 }
 
-// Build Deterministic DAG Nodes + Edges
+// Build Deterministic DAG Nodes + Edges (Supports BOTH Project Panoramic 5-Stage View & Single-Stage Detail View)
 const graphModel = computed(() => {
   const nodes = []
   const edges = []
   if (!props.quest) return { nodes, edges }
 
+  // ── MODE A: PROJECT PANORAMIC EVOLUTION CANVAS (S1 -> S2 -> S3 -> S4 -> S5 + Key Highlights) ──
+  if (canvasScope.value === 'project' && (props.projectOverview?.stages?.length || 0) > 1) {
+    const stages = props.projectOverview.stages
+    const stageW = 304
+    const stageGapX = 388
+    const baseX = 44
+    const stageY = 48
+
+    const stageNodes = []
+    stages.forEach((st, idx) => {
+      const x = baseX + idx * stageGapX
+      const isCurrent = st.quest_id === props.quest.quest_id
+      const tone = st.go_count > 0 ? (isCurrent ? 'target' : 'go') : (st.falsified_count > 0 ? 'falsified' : 'pending')
+      const chips = [
+        { text: `${st.candidate_count} 候选` },
+        { text: `放行 ${st.go_count}`, tone: st.go_count > 0 ? 'go' : '' },
+        { text: `证伪 ${st.falsified_count}`, tone: st.falsified_count > 0 ? 'bad' : '' },
+      ]
+      if (st.exchange_count > 0) chips.push({ text: `互证 ${st.exchange_count}`, tone: 'ex' })
+
+      const sNode = {
+        id: `stage_${st.quest_id}`,
+        kind: 'stage_milestone',
+        stageData: st,
+        tone: isCurrent ? 'target' : tone,
+        badge: `STAGE ${st.stage_index}${isCurrent ? ' · 当前聚焦' : ''}`,
+        meta: st.verifier_id || '',
+        title: st.title,
+        subtitle: st.stage_milestone || st.objective || '',
+        chips,
+        x,
+        y: stageY,
+        w: stageW,
+        h: 168,
+      }
+      nodes.push(sNode)
+      stageNodes.push(sNode)
+
+      // Connect Stage i-1 -> Stage i evolution backbone
+      if (idx > 0) {
+        const prev = stageNodes[idx - 1]
+        const x1 = prev.x + prev.w
+        const y1 = prev.y + prev.h / 2
+        const x2 = sNode.x
+        const y2 = sNode.y + sNode.h / 2
+        const dx = Math.max(42, (x2 - x1) * 0.45)
+        const evoLabel = st.stage_milestone ? st.stage_milestone.split(/[·：]/)[0].slice(0, 11) : `演进至 S${st.stage_index}`
+        edges.push({
+          id: `evo_${prev.id}_${sNode.id}`,
+          from: prev.id,
+          to: sNode.id,
+          tone: 'go',
+          path: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`,
+          midX: (x1 + x2) / 2,
+          midY: (y1 + y2) / 2,
+          label: evoLabel,
+          labelWidth: Math.max(76, evoLabel.length * 11 + 16),
+        })
+      }
+
+      // Branch representative highlight candidates underneath each Stage Card
+      ;(st.highlights || []).forEach((hl, hIdx) => {
+        const v = String(hl.verdict || 'PENDING').toUpperCase()
+        const hlTone = v === 'GO' ? 'go' : (v === 'NO_EFFECT' || v === 'FAIL_CLOSED' ? 'falsified' : 'pending')
+        const m = hl.metrics || {}
+        const hlChips = []
+        if (m.sharpe !== undefined) hlChips.push({ text: `Sh ${fmtNum(m.sharpe)}`, tone: Number(m.sharpe) >= 0.7 ? 'go' : '' })
+        if (m.cagr_pct !== undefined) hlChips.push({ text: `CAGR ${fmtNum(m.cagr_pct, 1)}%` })
+        if (m.max_drawdown !== undefined) hlChips.push({ text: `DD ${fmtDd(m.max_drawdown)}` })
+        if (m.net_pnl !== undefined && hlChips.length < 3) hlChips.push({ text: `PnL ${fmtPnl(m.net_pnl)}` })
+        if (!hlChips.length) hlChips.push({ text: `Score ${fmtNum(hl.score, 1)}` })
+
+        const hy = stageY + 230 + hIdx * 168
+        const hNode = {
+          id: `hl_${hl.candidate_id}`,
+          kind: 'panoramic_highlight',
+          highlightData: hl,
+          stageIndex: st.stage_index,
+          stageQuestId: st.quest_id,
+          tone: hlTone,
+          badge: v === 'GO' ? `S${st.stage_index} · GO 胜出` : (hlTone === 'falsified' ? `S${st.stage_index} · 证伪教训` : `S${st.stage_index} · ${v}`),
+          meta: `Score ${fmtNum(hl.score, 1)}`,
+          title: hl.name,
+          subtitle: hl.summary || hl.hypothesis || '',
+          chips: hlChips.slice(0, 3),
+          x: x + 12,
+          y: hy,
+          w: stageW - 24,
+          h: 142,
+        }
+        nodes.push(hNode)
+
+        const sx1 = sNode.x + sNode.w / 2
+        const sy1 = sNode.y + sNode.h
+        const sx2 = hNode.x + hNode.w / 2
+        const sy2 = hNode.y
+        const midY = (sy1 + sy2) / 2
+        edges.push({
+          id: `br_${sNode.id}_${hNode.id}`,
+          from: sNode.id,
+          to: hNode.id,
+          tone: hlTone,
+          path: `M ${sx1} ${sy1} C ${sx1} ${midY}, ${sx2} ${midY}, ${sx2} ${sy2}`,
+          midX: (sx1 + sx2) / 2,
+          midY: hIdx === 0 ? sy1 + 26 : sy2 - 14,
+          label: v === 'GO' ? '关键突破' : (hlTone === 'falsified' ? '证伪沉淀' : '试车节点'),
+          labelWidth: 68,
+        })
+      })
+    })
+    return { nodes, edges }
+  }
+
+  // ── MODE B: SINGLE-STAGE FINE CANDIDATE CANVAS ──
   const colX = [36, 412, 796, 1180]
   const nodeW = 282
   const targetW = 288
@@ -800,7 +996,7 @@ const graphModel = computed(() => {
 })
 
 const filterTabs = computed(() => {
-  const all = graphModel.value.nodes.filter((n) => n.kind !== 'target')
+  const all = graphModel.value.nodes.filter((n) => n.kind !== 'target' && n.kind !== 'stage_milestone')
   return [
     { key: 'all', label: '全部节点', count: all.length },
     { key: 'go', label: '🟢 放行', count: all.filter((n) => n.tone === 'go').length },
@@ -811,7 +1007,9 @@ const filterTabs = computed(() => {
 
 const visibleNodes = computed(() => {
   if (statusFilter.value === 'all') return graphModel.value.nodes
-  return graphModel.value.nodes.filter((n) => n.kind === 'target' || n.tone === statusFilter.value)
+  return graphModel.value.nodes.filter(
+    (n) => n.kind === 'target' || n.kind === 'stage_milestone' || n.tone === statusFilter.value,
+  )
 })
 
 const visibleEdges = computed(() => {
@@ -1040,10 +1238,49 @@ function fmtPnl(v) {
   return `${n >= 0 ? '+' : ''}${Math.round(n).toLocaleString()}`
 }
 
+function setCanvasScope(nextScope) {
+  canvasScope.value = nextScope
+  statusFilter.value = 'all'
+  nextTick(() => {
+    if (nextScope === 'project' && props.quest) {
+      selectedNodeId.value = `stage_${props.quest.quest_id}`
+    } else if (props.candidates.length) {
+      const winner = props.candidates.find((c) => c.verdict === 'GO') || props.candidates[0]
+      selectedNodeId.value = winner.candidate_id
+    } else {
+      selectedNodeId.value = '__target__'
+    }
+    fitToView()
+  })
+}
+
+function enterStageFineCanvas(questId, candidateId = '') {
+  canvasScope.value = 'stage'
+  if (questId && questId !== props.quest?.quest_id) {
+    emit('switch-stage', { questId, candidateId, scope: 'stage' })
+  } else {
+    if (candidateId) selectedNodeId.value = candidateId
+    nextTick(() => fitToView())
+  }
+}
+
+watch(
+  () => props.initialCanvasScope,
+  (val) => {
+    if (val === 'project' && (props.projectOverview?.stages?.length || 0) > 1) {
+      setCanvasScope('project')
+    } else if (val === 'stage') {
+      setCanvasScope('stage')
+    }
+  },
+)
+
 watch(
   () => [props.quest?.quest_id, props.initialSelectedCandidateId],
   ([, initId]) => {
-    if (initId && props.candidates.some((c) => c.candidate_id === initId)) {
+    if (canvasScope.value === 'project' && (props.projectOverview?.stages?.length || 0) > 1) {
+      selectedNodeId.value = `stage_${props.quest?.quest_id || ''}`
+    } else if (initId && props.candidates.some((c) => c.candidate_id === initId)) {
       selectedNodeId.value = initId
     } else if (props.candidates.length) {
       const winner = props.candidates.find((c) => c.verdict === 'GO') || props.candidates[0]
@@ -1129,6 +1366,35 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.ic-scope-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--ic-surface-alt);
+  border: 1px solid var(--ic-border-strong);
+  margin-right: 4px;
+}
+
+.ic-scope-btn {
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--ic-muted);
+  font-size: 12px;
+  font-weight: 700;
+  transition: all 0.14s ease;
+}
+
+.ic-scope-btn.is-active {
+  background: var(--ic-accent);
+  color: #ffffff;
+}
+
+.icanvas-root.is-dark .ic-scope-btn.is-active {
+  color: #06101c;
 }
 
 .ic-pill {

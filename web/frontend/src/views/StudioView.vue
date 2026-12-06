@@ -5,6 +5,7 @@
     <!-- ═══════════════════════════════════════════════════════════════ -->
     <StudioProjectHub
       v-if="viewMode === 'hub'"
+      :projects="projects"
       :quests="quests"
       :templates="templates"
       :active-quest-id="activeQuestId"
@@ -22,34 +23,55 @@
         <div class="st-rail-top">
           <button type="button" class="st-hub-back" @click="viewMode = 'hub'">
             <span>← 项目大厅</span>
-            <span class="st-rail-count">{{ quests.length }}</span>
+            <span class="st-rail-count">{{ projects.length || 1 }}</span>
           </button>
           <button type="button" class="st-rail-refresh" :disabled="loading" title="刷新当前项目" @click="refreshAll">
             <span class="refresh-symbol" :class="{ 'is-loading': loading }">↻</span>
           </button>
         </div>
 
-        <!-- Active Project Identity Pulse Card -->
+        <!-- Active Project Identity + Multi-Stage Continuity Card -->
         <div v-if="quest" class="st-proj-card">
           <div class="st-proj-card-head">
             <span class="st-proj-domain" :class="`is-${quest.domain}`">{{ domainBadge(quest.domain) }}</span>
             <span class="st-proj-state" :class="quest.status === 'frozen' ? 'is-frozen' : 'is-draft'">
               <i aria-hidden="true"></i>
-              {{ quest.status === 'frozen' ? '已冻结' : '草稿' }}
+              {{ quest.status === 'frozen' ? '已冻结' : '探索中' }}
             </span>
           </div>
-          <h2 class="st-proj-title" :title="quest.title">{{ quest.title }}</h2>
+          <h2 class="st-proj-title" :title="quest.project_title || quest.title">{{ quest.project_title || quest.title }}</h2>
+
+          <!-- Stage Continuity Strip (S1..S5) -->
+          <div v-if="(projectOverview?.stages?.length || 0) > 1" class="st-stage-strip" aria-label="当前项目演进阶段">
+            <button
+              v-for="st in projectOverview.stages"
+              :key="st.quest_id"
+              type="button"
+              class="st-stage-chip"
+              :class="{ 'is-active': st.quest_id === activeQuestId }"
+              :title="`Stage ${st.stage_index}: ${st.title}${st.stage_milestone ? ' · ' + st.stage_milestone : ''}`"
+              @click="selectQuest(st.quest_id)"
+            >
+              S{{ st.stage_index }}
+            </button>
+          </div>
+          <div v-if="quest.stage_milestone" class="st-stage-note" :title="quest.stage_milestone">
+            S{{ quest.stage_index || 1 }} · {{ quest.stage_milestone }}
+          </div>
+
           <select
-            :value="activeQuestId"
+            v-if="projects.length > 1"
+            :value="quest.project_id"
             class="st-proj-switcher"
-            aria-label="快速切换逆向项目"
+            aria-label="切换研究项目"
             :disabled="loading"
-            @change="selectQuest($event.target.value)"
+            @change="switchProjectById($event.target.value)"
           >
-            <option v-for="q in quests" :key="q.quest_id" :value="q.quest_id">
-              {{ domainBadge(q.domain) }} · {{ q.title }}
+            <option v-for="p in projects" :key="p.project_id" :value="p.project_id">
+              {{ domainBadge(p.domain) }} · {{ p.title }} (S{{ p.stage_count }})
             </option>
           </select>
+
           <div class="st-proj-pulse">
             <div class="st-pp-item is-go"><span>放行</span><strong>{{ goCount }}</strong></div>
             <div class="st-pp-item is-bad"><span>证伪</span><strong>{{ falsifiedCount }}</strong></div>
@@ -269,6 +291,8 @@
         <StudioInverseCanvas
           v-if="quest && activeTab === 'canvas'"
           :quest="quest"
+          :project-overview="projectOverview"
+          :initial-canvas-scope="canvasScope"
           :candidates="candidates"
           :factory="factory"
           :exchange-checkpoints="exchangeCheckpoints"
@@ -276,6 +300,7 @@
           :initial-selected-candidate-id="selectedCandidateId"
           :busy="busy"
           @select-candidate="selectedCandidateId = $event"
+          @switch-stage="handleSwitchStageFromCanvas"
           @open-exchange="handleOpenExchange"
           @open-contract="activeTab = 'contract'"
           @open-classic-lab="activeTab = 'lab'"
@@ -1378,6 +1403,7 @@ const notice = ref('')
 const templates = ref([])
 const routes = ref({ primary_routes: [], alternate_routes: [] })
 const quests = ref([])
+const projects = ref([])
 const activeQuestId = ref('')
 const detail = ref(null)
 const allMemoriesCount = ref(0)
@@ -1385,6 +1411,7 @@ const inverseDbAvailable = ref(false)
 
 const viewMode = ref('workbench')
 const activeTab = ref('canvas')
+const canvasScope = ref('project')
 const infraModalOpen = ref(false)
 const exchangeFocusCandidateId = ref('')
 const labVisualMode = ref('sieve')
@@ -1508,6 +1535,7 @@ const modelGovernance = computed(() => detail.value?.model_governance || null)
 const factory = computed(() => detail.value?.factory || null)
 const exchangeCheckpoints = computed(() => detail.value?.exchange_checkpoints || [])
 const dailyRelay = computed(() => detail.value?.daily_relay || null)
+const projectOverview = computed(() => detail.value?.project_overview || null)
 const goCount = computed(() => candidates.value.filter((c) => c.verdict === 'GO').length)
 const falsifiedCount = computed(() => candidates.value.filter((c) => c.verdict === 'NO_EFFECT' || c.verdict === 'FAIL_CLOSED').length)
 
@@ -1622,10 +1650,29 @@ const jumpToCandidate = (candidateId) => {
   handleSelectCandidateFromCanvas(candidateId)
 }
 
-const handleSelectQuestFromHub = async (questId) => {
+const handleSelectQuestFromHub = async (selection) => {
+  const questId = typeof selection === 'string' ? selection : selection?.questId
+  const scope = typeof selection === 'object' && selection?.scope ? selection.scope : 'stage'
+  if (!questId) return
+  canvasScope.value = scope
   viewMode.value = 'workbench'
   activeTab.value = 'canvas'
   await selectQuest(questId)
+}
+
+const handleSwitchStageFromCanvas = async ({ questId, candidateId = '', scope = 'stage' } = {}) => {
+  if (!questId) return
+  canvasScope.value = scope
+  await selectQuest(questId)
+  if (candidateId) selectedCandidateId.value = candidateId
+}
+
+const switchProjectById = async (projectId) => {
+  const proj = projects.value.find((p) => p.project_id === projectId)
+  if (proj?.latest_quest_id) {
+    canvasScope.value = proj.stage_count > 1 ? 'project' : 'stage'
+    await selectQuest(proj.latest_quest_id)
+  }
 }
 
 const handleCreateQuestFromHub = async (payload) => {
@@ -1857,6 +1904,7 @@ const loadBootstrap = async ({ preserveQuest = true } = {}) => {
     templates.value = boot.templates || []
     routes.value = boot.routes || { primary_routes: [], alternate_routes: [] }
     quests.value = boot.quests || []
+    projects.value = boot.projects || []
     allMemoriesCount.value = boot.memory_count || 0
     inverseDbAvailable.value = !!boot.inverse_db_available
     const autoIds = automaticRoutes.value.map((r) => r.route_id)
@@ -2608,6 +2656,49 @@ onUnmounted(() => {
   font-size: 13.5px;
   font-weight: 750;
   line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.st-stage-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.st-stage-chip {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--sr-border-strong);
+  background: var(--sr-surface);
+  color: var(--sr-muted);
+  transition: all 0.14s ease;
+}
+
+.st-stage-chip:hover {
+  border-color: var(--sr-accent);
+  color: var(--sr-accent);
+}
+
+.st-stage-chip.is-active {
+  background: var(--sr-accent);
+  border-color: var(--sr-accent);
+  color: #ffffff;
+}
+
+.st-shell.is-dark .st-stage-chip.is-active {
+  color: #06101c;
+}
+
+.st-stage-note {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--sr-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

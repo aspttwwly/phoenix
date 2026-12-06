@@ -6,7 +6,7 @@
         <div class="phub-kicker">PHOENIX INVERSE DESIGN PLATFORM · PROJECT HUB</div>
         <h2 class="phub-title">逆向设计项目大厅</h2>
         <p class="phub-sub">
-          先锁定不可妥协的现实硬边界，再驱动多模型发散、确定性验真证伪与跨平台正向推导互证（阿里百慕大 / Gemini / 本地引擎）。
+          按科研项目统筹多阶段演进（阶段 1 → 阶段 N），清晰留痕每次硬边界升级、基线引入与证伪沉淀；随时开启新的跨领域逆向项目或联手百慕大互证。
         </p>
       </div>
       <div class="phub-head-actions">
@@ -14,7 +14,7 @@
           type="button"
           class="phub-btn phub-btn--primary"
           :disabled="!!busy"
-          @click="createOpen = !createOpen"
+          @click="openNewProjectDrawer()"
         >
           {{ createOpen ? '收起新建面板' : '+ 新建逆向设计项目' }}
         </button>
@@ -38,14 +38,42 @@
       </button>
     </div>
 
-    <!-- Collapsible New Project Drawer -->
+    <!-- Collapsible New Project / Next Stage Drawer -->
     <section v-if="createOpen" class="phub-create-drawer">
       <div class="phub-drawer-head">
         <div>
-          <h3 class="phub-h3">选择领域模板快速建项（支持自定义目标与硬约束）</h3>
-          <p class="phub-mini">策略研发自动启用月度滚动寻优协议；物理/工程包络模板天然支持与阿里百慕大正向推导互证。</p>
+          <h3 class="phub-h3">
+            {{ targetProjectForStage ? `为「${targetProjectForStage.title}」推进下一演进阶段（Stage ${targetProjectForStage.latest_stage_index + 1}）` : '新建独立逆向设计项目' }}
+          </h3>
+          <p class="phub-mini">
+            {{ targetProjectForStage
+              ? '新阶段将自动归属同一项目演进时间线，并可在项目全景画布中连续呈现。'
+              : '策略研发默认启用月度滚动寻优协议；物理/工程包络模板已内置分布式射流蒙皮参数，天然适配百慕大正向互证。' }}
+          </p>
         </div>
-        <button type="button" class="phub-link-btn" @click="createOpen = false">关闭 ×</button>
+        <button type="button" class="phub-link-btn" @click="closeCreateDrawer">关闭 ×</button>
+      </div>
+
+      <!-- Mode Toggle when existing projects exist -->
+      <div v-if="normalizedProjects.length" class="phub-mode-row">
+        <button
+          type="button"
+          class="phub-mode-pill"
+          :class="{ 'is-active': !targetProjectId }"
+          @click="targetProjectId = ''"
+        >
+          ✦ 新建独立科研项目
+        </button>
+        <button
+          v-for="p in normalizedProjects"
+          :key="p.project_id"
+          type="button"
+          class="phub-mode-pill"
+          :class="{ 'is-active': targetProjectId === p.project_id }"
+          @click="targetProjectId = p.project_id"
+        >
+          ↳ 续接「{{ p.title }}」Stage {{ p.latest_stage_index + 1 }}
+        </button>
       </div>
 
       <div class="phub-tpl-grid">
@@ -69,12 +97,12 @@
       <div v-if="selectedTemplate" class="phub-custom-form">
         <div class="phub-form-row">
           <label class="phub-field">
-            <span>项目标题</span>
-            <input v-model="draftTitle" type="text" placeholder="输入逆向设计项目标题" />
+            <span>{{ targetProjectForStage ? '本阶段标题' : '项目名称（首阶段标题）' }}</span>
+            <input v-model="draftTitle" type="text" placeholder="输入项目或本阶段标题" />
           </label>
           <label class="phub-field">
-            <span>验真引擎（只读绑定模板）</span>
-            <input :value="`${domainLabel(selectedTemplate.domain)} · ${selectedTemplate.verifier_id}`" type="text" disabled />
+            <span>本阶段演进补充 / 新增机制（可选）</span>
+            <input v-model="draftMilestone" type="text" placeholder="例如：引入在役基线对抗 / 对接百慕大 Day 1 推导" />
           </label>
         </div>
         <label class="phub-field">
@@ -86,7 +114,7 @@
           <textarea v-model="draftConstraints" rows="3" placeholder="每行一条硬约束"></textarea>
         </label>
         <div class="phub-form-actions">
-          <button type="button" class="phub-btn phub-btn--ghost" @click="createOpen = false">取消</button>
+          <button type="button" class="phub-btn phub-btn--ghost" @click="closeCreateDrawer">取消</button>
           <button
             type="button"
             class="phub-btn phub-btn--primary"
@@ -99,62 +127,112 @@
       </div>
     </section>
 
-    <!-- Project Cards Grid -->
-    <div v-if="filteredQuests.length" class="phub-grid">
+    <!-- Project Evolution Cards List -->
+    <div v-if="filteredProjects.length" class="phub-projects">
       <article
-        v-for="q in filteredQuests"
-        :key="q.quest_id"
-        class="phub-card"
-        :class="{ 'is-current': q.quest_id === activeQuestId }"
-        tabindex="0"
-        @click="$emit('select-quest', q.quest_id)"
-        @keydown.enter.prevent="$emit('select-quest', q.quest_id)"
+        v-for="proj in filteredProjects"
+        :key="proj.project_id"
+        class="phub-proj-card"
+        :class="{ 'is-current': isCurrentProject(proj) }"
       >
-        <div class="phub-card-top">
-          <span class="phub-domain-chip" :class="`is-${q.domain}`">{{ domainLabel(q.domain) }}</span>
-          <div class="phub-card-badges">
-            <span
-              class="phub-status-pill"
-              :class="q.status === 'frozen' ? 'is-frozen' : 'is-draft'"
+        <!-- Project Top Summary Row -->
+        <div class="phub-proj-header">
+          <div class="phub-proj-head-left">
+            <div class="phub-proj-badges">
+              <span class="phub-domain-chip" :class="`is-${proj.domain}`">{{ domainLabel(proj.domain) }}</span>
+              <span class="phub-stage-count-chip">共 {{ proj.stage_count }} 个演进阶段</span>
+              <span v-if="isCurrentProject(proj)" class="phub-active-pill">当前项目</span>
+            </div>
+            <h3 class="phub-proj-title">{{ proj.title }}</h3>
+            <p class="phub-proj-obj">{{ proj.objective }}</p>
+          </div>
+
+          <div class="phub-proj-kpis">
+            <div class="phub-kpi"><span>阶段</span><strong>{{ proj.stage_count }}</strong></div>
+            <div class="phub-kpi"><span>总候选</span><strong>{{ proj.total_candidates }}</strong></div>
+            <div class="phub-kpi is-go"><span>放行</span><strong>{{ proj.total_go }}</strong></div>
+            <div class="phub-kpi is-bad"><span>证伪</span><strong>{{ proj.total_falsified }}</strong></div>
+            <div class="phub-kpi is-ex"><span>互证</span><strong>{{ proj.total_exchange }}</strong></div>
+          </div>
+        </div>
+
+        <!-- Aggregated Health Bar -->
+        <div class="phub-pulse-bar" :title="`总放行 ${proj.total_go} / 总证伪 ${proj.total_falsified} / 总候选 ${proj.total_candidates}`">
+          <span class="phub-pulse-go" :style="{ width: pulsePct(proj.total_go, proj.total_candidates) }"></span>
+          <span class="phub-pulse-bad" :style="{ width: pulsePct(proj.total_falsified, proj.total_candidates) }"></span>
+        </div>
+
+        <!-- Multi-Stage Evolution Timeline (S1 -> S2 -> S3 -> S4 -> S5) -->
+        <div class="phub-timeline">
+          <div class="phub-timeline-label">项目演进轨迹（点击任意阶段直达该阶段画布，直观追踪方法论与基线升级）</div>
+          <div class="phub-stage-list">
+            <button
+              v-for="(st, idx) in proj.stages"
+              :key="st.quest_id"
+              type="button"
+              class="phub-stage-row"
+              :class="{ 'is-active-stage': st.quest_id === activeQuestId, 'is-latest': idx === proj.stages.length - 1 }"
+              @click="$emit('select-quest', { questId: st.quest_id, scope: 'stage' })"
             >
-              <i aria-hidden="true"></i>
-              {{ q.status === 'frozen' ? '契约已冻结' : '草稿' }}
-            </span>
-            <span v-if="q.quest_id === activeQuestId" class="phub-active-pill">当前项目</span>
+              <div class="phub-stage-rail">
+                <span class="phub-stage-dot">S{{ st.stage_index }}</span>
+                <span v-if="idx < proj.stages.length - 1" class="phub-stage-line" aria-hidden="true"></span>
+              </div>
+
+              <div class="phub-stage-body">
+                <div class="phub-stage-top">
+                  <strong class="phub-stage-title">{{ st.title }}</strong>
+                  <div class="phub-stage-tags">
+                    <span class="phub-status-pill" :class="st.status === 'frozen' ? 'is-frozen' : 'is-draft'">
+                      <i aria-hidden="true"></i>
+                      {{ st.status === 'frozen' ? '已冻结' : '探索中' }}
+                    </span>
+                    <span class="phub-mono">{{ st.verifier_id }}</span>
+                  </div>
+                </div>
+
+                <div v-if="st.stage_milestone" class="phub-stage-evo">
+                  <span class="phub-evo-badge">✨ 演进新增</span>
+                  <span>{{ st.stage_milestone }}</span>
+                </div>
+
+                <div class="phub-stage-metrics">
+                  <span>候选 <b>{{ st.candidate_count }}</b></span>
+                  <span class="is-go">放行 <b>{{ st.go_count }}</b></span>
+                  <span class="is-bad">证伪 <b>{{ st.falsified_count }}</b></span>
+                  <span v-if="st.exchange_count" class="is-ex">互证 <b>{{ st.exchange_count }}</b></span>
+                  <span class="phub-stage-go">进入 S{{ st.stage_index }} 画布 →</span>
+                </div>
+              </div>
+            </button>
           </div>
         </div>
 
-        <h3 class="phub-card-title">{{ q.title }}</h3>
-        <p class="phub-card-obj">{{ q.objective }}</p>
-
-        <!-- Compact Health Pulse Bar -->
-        <div class="phub-pulse-bar" :title="`放行 ${q.go_count || 0} / 证伪 ${q.falsified_count || 0} / 总候选 ${q.candidate_count || 0}`">
-          <span class="phub-pulse-go" :style="{ width: pulsePct(q.go_count, q.candidate_count) }"></span>
-          <span class="phub-pulse-bad" :style="{ width: pulsePct(q.falsified_count, q.candidate_count) }"></span>
-        </div>
-
-        <div class="phub-stats">
-          <div class="phub-stat">
-            <span>候选</span>
-            <strong>{{ q.candidate_count || 0 }}</strong>
-          </div>
-          <div class="phub-stat is-go">
-            <span>放行</span>
-            <strong>{{ q.go_count || 0 }}</strong>
-          </div>
-          <div class="phub-stat is-bad">
-            <span>证伪</span>
-            <strong>{{ q.falsified_count || 0 }}</strong>
-          </div>
-          <div class="phub-stat is-ex">
-            <span>互证</span>
-            <strong>{{ q.exchange_count || 0 }}</strong>
-          </div>
-        </div>
-
-        <footer class="phub-card-foot">
-          <span class="phub-mono">{{ q.verifier_id }}</span>
-          <span class="phub-enter-link">进入画布 →</span>
+        <!-- Project Card Footer Actions -->
+        <footer class="phub-proj-foot">
+          <button
+            type="button"
+            class="phub-btn phub-btn--primary"
+            @click="$emit('select-quest', { questId: proj.latest_quest_id, scope: proj.stage_count > 1 ? 'project' : 'stage' })"
+          >
+            {{ proj.stage_count > 1 ? `◈ 打开项目全景画布（S1→S${proj.latest_stage_index}）` : '⬡ 进入逆向画布 →' }}
+          </button>
+          <button
+            v-if="proj.stage_count > 1"
+            type="button"
+            class="phub-btn phub-btn--ghost"
+            @click="$emit('select-quest', { questId: proj.latest_quest_id, scope: 'stage' })"
+          >
+            直达最新阶段 (S{{ proj.latest_stage_index }}) →
+          </button>
+          <button
+            type="button"
+            class="phub-btn phub-btn--stage"
+            :disabled="!!busy"
+            @click="openNextStageDrawer(proj)"
+          >
+            + 推进下一阶段 (S{{ proj.latest_stage_index + 1 }})
+          </button>
         </footer>
       </article>
     </div>
@@ -172,6 +250,7 @@ const workspaceTheme = inject('workspaceTheme', ref('light'))
 const isDark = computed(() => workspaceTheme?.value === 'dark')
 
 const props = defineProps({
+  projects: { type: Array, default: () => [] },
   quests: { type: Array, default: () => [] },
   templates: { type: Array, default: () => [] },
   activeQuestId: { type: String, default: '' },
@@ -182,8 +261,10 @@ const emit = defineEmits(['select-quest', 'create-quest'])
 
 const activeDomain = ref('all')
 const createOpen = ref(false)
+const targetProjectId = ref('')
 const selectedTemplateId = ref('')
 const draftTitle = ref('')
+const draftMilestone = ref('')
 const draftObjective = ref('')
 const draftConstraints = ref('')
 
@@ -201,10 +282,43 @@ function domainLabel(domain) {
   return DOMAIN_MAP[domain] || domain || '通用逆向'
 }
 
+// Fallback grouping if `projects` prop is empty while `quests` is present
+const normalizedProjects = computed(() => {
+  if (props.projects && props.projects.length) return props.projects
+  const map = new Map()
+  for (const q of props.quests || []) {
+    const pid = q.project_id || `proj_${q.quest_id}`
+    if (!map.has(pid)) {
+      map.set(pid, {
+        project_id: pid,
+        title: q.project_title || q.title,
+        domain: q.domain || 'general',
+        latest_quest_id: q.quest_id,
+        latest_stage_index: q.stage_index || 1,
+        stage_count: 0,
+        objective: q.objective || '',
+        total_candidates: 0,
+        total_go: 0,
+        total_falsified: 0,
+        total_exchange: 0,
+        stages: [],
+      })
+    }
+    const p = map.get(pid)
+    p.stages.push(q)
+    p.stage_count = p.stages.length
+    p.total_candidates += Number(q.candidate_count || 0)
+    p.total_go += Number(q.go_count || 0)
+    p.total_falsified += Number(q.falsified_count || 0)
+    p.total_exchange += Number(q.exchange_count || 0)
+  }
+  return Array.from(map.values())
+})
+
 const domainTabs = computed(() => {
-  const counts = { all: props.quests.length }
-  for (const q of props.quests) {
-    const d = q.domain || 'general'
+  const counts = { all: normalizedProjects.value.length }
+  for (const p of normalizedProjects.value) {
+    const d = p.domain || 'general'
     counts[d] = (counts[d] || 0) + 1
   }
   const order = ['all', 'strategy', 'physics', 'network', 'math', 'learning', 'custom']
@@ -221,18 +335,53 @@ const domainTabs = computed(() => {
   return tabs
 })
 
-const filteredQuests = computed(() => {
-  if (activeDomain.value === 'all') return props.quests
-  return props.quests.filter((q) => (q.domain || 'general') === activeDomain.value)
+const filteredProjects = computed(() => {
+  if (activeDomain.value === 'all') return normalizedProjects.value
+  return normalizedProjects.value.filter((p) => (p.domain || 'general') === activeDomain.value)
 })
+
+const targetProjectForStage = computed(() =>
+  normalizedProjects.value.find((p) => p.project_id === targetProjectId.value) || null,
+)
 
 const selectedTemplate = computed(() =>
   props.templates.find((t) => t.template_id === selectedTemplateId.value) || null,
 )
 
+function isCurrentProject(proj) {
+  return (proj.stages || []).some((s) => s.quest_id === props.activeQuestId)
+}
+
+function openNewProjectDrawer() {
+  if (createOpen.value) {
+    closeCreateDrawer()
+    return
+  }
+  targetProjectId.value = ''
+  createOpen.value = true
+}
+
+function openNextStageDrawer(proj) {
+  targetProjectId.value = proj.project_id
+  createOpen.value = true
+  const matchingTpl = props.templates.find((t) => t.domain === proj.domain) || props.templates[0]
+  if (matchingTpl) {
+    pickTemplate(matchingTpl)
+    draftTitle.value = `阶段 ${proj.latest_stage_index + 1}：${proj.title}`
+  }
+}
+
+function closeCreateDrawer() {
+  createOpen.value = false
+  targetProjectId.value = ''
+}
+
 function pickTemplate(tpl) {
   selectedTemplateId.value = tpl.template_id
   draftTitle.value = tpl.title || tpl.label || ''
+  draftMilestone.value = targetProjectForStage.value
+    ? `阶段 ${targetProjectForStage.value.latest_stage_index + 1} 演进深化`
+    : '阶段 1 · 首轮硬边界锁定与逆向验证'
   draftObjective.value = tpl.objective || ''
   draftConstraints.value = (tpl.hard_constraints || []).join('\n')
 }
@@ -243,13 +392,21 @@ function submitCreate() {
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean)
-  emit('create-quest', {
+  const payload = {
     template_id: selectedTemplate.value.template_id,
     title: draftTitle.value.trim(),
     objective: draftObjective.value.trim(),
     hard_constraints: constraints.length ? constraints : undefined,
-  })
-  createOpen.value = false
+    stage_milestone: draftMilestone.value.trim() || undefined,
+  }
+  if (targetProjectForStage.value) {
+    payload.project_id = targetProjectForStage.value.project_id
+    payload.project_title = targetProjectForStage.value.title
+  } else {
+    payload.project_title = draftTitle.value.trim()
+  }
+  emit('create-quest', payload)
+  closeCreateDrawer()
 }
 
 function pulsePct(part, total) {
@@ -278,8 +435,8 @@ function pulsePct(part, total) {
   --ph-ex-soft: rgba(124, 58, 237, 0.1);
   --ph-warn: #d97706;
   --ph-warn-soft: rgba(217, 119, 6, 0.12);
-  padding: 28px 32px 48px;
-  max-width: 1380px;
+  padding: 26px 32px 48px;
+  max-width: 1320px;
   margin: 0 auto;
   color: var(--ph-ink);
 }
@@ -310,7 +467,7 @@ function pulsePct(part, total) {
   align-items: flex-end;
   gap: 20px;
   flex-wrap: wrap;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
 }
 
 .phub-kicker {
@@ -324,27 +481,26 @@ function pulsePct(part, total) {
 
 .phub-title {
   margin: 0;
-  font-size: 28px;
+  font-size: 27px;
   font-weight: 750;
   letter-spacing: -0.02em;
-  line-height: 1.25;
 }
 
 .phub-sub {
-  margin: 8px 0 0;
-  font-size: 14px;
+  margin: 7px 0 0;
+  font-size: 13.5px;
   color: var(--ph-muted);
-  max-width: 720px;
+  max-width: 760px;
 }
 
 .phub-btn {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 18px;
+  padding: 9px 16px;
   border-radius: 10px;
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 650;
   border: 1px solid var(--ph-border-strong);
   transition: all 0.15s ease;
 }
@@ -365,15 +521,21 @@ function pulsePct(part, total) {
 }
 
 .phub-btn--ghost {
-  background: transparent;
+  background: var(--ph-surface-alt);
   color: var(--ph-ink);
+}
+
+.phub-btn--stage {
+  background: var(--ph-ex-soft);
+  border-color: var(--ph-ex);
+  color: var(--ph-ex);
 }
 
 .phub-filters {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 22px;
+  margin-bottom: 20px;
 }
 
 .phub-filter-pill {
@@ -387,12 +549,6 @@ function pulsePct(part, total) {
   color: var(--ph-muted);
   font-size: 13px;
   font-weight: 600;
-  transition: all 0.15s ease;
-}
-
-.phub-filter-pill:hover {
-  border-color: var(--ph-accent);
-  color: var(--ph-ink);
 }
 
 .phub-filter-pill.is-active {
@@ -404,15 +560,15 @@ function pulsePct(part, total) {
 .phub-filter-count {
   font-family: var(--mono);
   font-size: 12px;
-  opacity: 0.85;
 }
 
+/* Creation Drawer */
 .phub-create-drawer {
   background: var(--ph-surface);
   border: 1px solid var(--ph-accent);
   border-radius: 14px;
   padding: 20px;
-  margin-bottom: 24px;
+  margin-bottom: 22px;
 }
 
 .phub-drawer-head {
@@ -420,7 +576,7 @@ function pulsePct(part, total) {
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .phub-h3 {
@@ -440,34 +596,47 @@ function pulsePct(part, total) {
   border: none;
   color: var(--ph-muted);
   font-size: 13px;
-  padding: 4px 8px;
 }
 
-.phub-link-btn:hover {
-  color: var(--ph-ink);
+.phub-mode-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.phub-mode-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ph-border-strong);
+  background: var(--ph-surface-alt);
+  color: var(--ph-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.phub-mode-pill.is-active {
+  background: var(--ph-accent-soft);
+  border-color: var(--ph-accent);
+  color: var(--ph-accent);
 }
 
 .phub-tpl-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 11px;
 }
 
 .phub-tpl-card {
   text-align: left;
-  padding: 14px;
+  padding: 13px;
   border-radius: 12px;
   border: 1px solid var(--ph-border);
   background: var(--ph-surface-alt);
   color: var(--ph-ink);
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  transition: all 0.15s ease;
-}
-
-.phub-tpl-card:hover {
-  border-color: var(--ph-accent);
+  gap: 6px;
 }
 
 .phub-tpl-card.is-selected {
@@ -483,13 +652,12 @@ function pulsePct(part, total) {
 }
 
 .phub-tpl-title {
-  font-size: 14px;
-  line-height: 1.4;
+  font-size: 13.5px;
 }
 
 .phub-tpl-desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--ph-muted);
 }
@@ -500,12 +668,12 @@ function pulsePct(part, total) {
   border-top: 1px solid var(--ph-border);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
 }
 
 .phub-form-row {
   display: grid;
-  grid-template-columns: 1.5fr 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
 
@@ -513,7 +681,7 @@ function pulsePct(part, total) {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--ph-muted);
 }
@@ -525,7 +693,7 @@ function pulsePct(part, total) {
   background: var(--ph-surface-alt) !important;
   color: var(--ph-ink) !important;
   padding: 8px 11px !important;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 .phub-form-actions {
@@ -534,56 +702,53 @@ function pulsePct(part, total) {
   gap: 10px;
 }
 
-.phub-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: 16px;
-}
-
-.phub-card {
-  background: var(--ph-surface);
-  border: 1px solid var(--ph-border);
-  border-radius: 14px;
-  padding: 18px 20px;
+/* Master Project Evolution Cards */
+.phub-projects {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  cursor: pointer;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  gap: 18px;
 }
 
-.phub-card:hover {
-  transform: translateY(-2px);
+.phub-proj-card {
+  background: var(--ph-surface);
+  border: 1px solid var(--ph-border);
+  border-radius: 16px;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.phub-proj-card.is-current {
   border-color: var(--ph-accent);
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 0 0 1px var(--ph-accent-soft);
 }
 
-.phub.is-dark .phub-card:hover {
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36);
-}
-
-.phub-card.is-current {
-  border-color: var(--ph-accent);
-  box-shadow: 0 0 0 1px var(--ph-accent);
-}
-
-.phub-card-top {
+.phub-proj-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 20px;
+  flex-wrap: wrap;
 }
 
-.phub-card-badges {
+.phub-proj-head-left {
+  flex: 1 1 460px;
+  min-width: 0;
+}
+
+.phub-proj-badges {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 
 .phub-domain-chip {
   font-size: 12px;
   font-weight: 700;
-  padding: 3px 9px;
+  padding: 2px 9px;
   border-radius: 999px;
   background: var(--ph-accent-soft);
   color: var(--ph-accent);
@@ -594,49 +759,15 @@ function pulsePct(part, total) {
   color: var(--ph-ex);
 }
 
-.phub-domain-chip.is-network {
-  background: var(--ph-go-soft);
-  color: var(--ph-go);
-}
-
-.phub-domain-chip.is-math,
-.phub-domain-chip.is-learning {
-  background: var(--ph-warn-soft);
-  color: var(--ph-warn);
-}
-
-.phub-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.phub-stage-count-chip {
+  font-family: var(--mono);
   font-size: 12px;
-  font-weight: 600;
-  padding: 2px 8px;
+  font-weight: 700;
+  padding: 2px 9px;
   border-radius: 999px;
-}
-
-.phub-status-pill i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-
-.phub-status-pill.is-frozen {
-  background: var(--ph-go-soft);
-  color: var(--ph-go);
-}
-
-.phub-status-pill.is-frozen i {
-  background: var(--ph-go);
-}
-
-.phub-status-pill.is-draft {
-  background: var(--ph-warn-soft);
-  color: var(--ph-warn);
-}
-
-.phub-status-pill.is-draft i {
-  background: var(--ph-warn);
+  background: var(--ph-surface-alt);
+  border: 1px solid var(--ph-border-strong);
+  color: var(--ph-muted);
 }
 
 .phub-active-pill {
@@ -652,24 +783,52 @@ function pulsePct(part, total) {
   color: #06101c;
 }
 
-.phub-card-title {
+.phub-proj-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.4;
+  font-size: 20px;
+  font-weight: 750;
+  line-height: 1.35;
 }
 
-.phub-card-obj {
-  margin: 0;
+.phub-proj-obj {
+  margin: 6px 0 0;
   font-size: 13px;
   line-height: 1.55;
   color: var(--ph-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  min-height: 40px;
 }
+
+.phub-proj-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(64px, 1fr));
+  gap: 8px;
+  flex: none;
+}
+
+.phub-kpi {
+  background: var(--ph-surface-alt);
+  border: 1px solid var(--ph-border);
+  border-radius: 10px;
+  padding: 8px 11px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.phub-kpi span {
+  font-size: 11.5px;
+  color: var(--ph-subtle);
+}
+
+.phub-kpi strong {
+  font-family: var(--mono);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.phub-kpi.is-go strong { color: var(--ph-go); }
+.phub-kpi.is-bad strong { color: var(--ph-bad); }
+.phub-kpi.is-ex strong { color: var(--ph-ex); }
 
 .phub-pulse-bar {
   height: 5px;
@@ -679,73 +838,193 @@ function pulsePct(part, total) {
   display: flex;
 }
 
-.phub-pulse-go {
-  background: var(--ph-go);
-  height: 100%;
+.phub-pulse-go { background: var(--ph-go); height: 100%; }
+.phub-pulse-bad { background: var(--ph-bad); height: 100%; }
+
+/* Multi-Stage Evolution Timeline */
+.phub-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.phub-pulse-bad {
-  background: var(--ph-bad);
-  height: 100%;
+.phub-timeline-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ph-subtle);
+  letter-spacing: 0.03em;
 }
 
-.phub-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+.phub-stage-list {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
 
-.phub-stat {
-  background: var(--ph-surface-alt);
-  border: 1px solid var(--ph-border);
-  border-radius: 10px;
-  padding: 7px 10px;
+.phub-stage-row {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: stretch;
+  gap: 13px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-surface-alt);
+  color: var(--ph-ink);
+  transition: all 0.14s ease;
 }
 
-.phub-stat span {
+.phub-stage-row:hover {
+  border-color: var(--ph-accent);
+  transform: translateX(2px);
+}
+
+.phub-stage-row.is-active-stage {
+  border-color: var(--ph-accent);
+  background: var(--ph-accent-soft);
+}
+
+.phub-stage-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  width: 34px;
+}
+
+.phub-stage-dot {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 750;
+  background: var(--ph-surface);
+  border: 1.5px solid var(--ph-border-strong);
+  color: var(--ph-muted);
+}
+
+.phub-stage-row.is-latest .phub-stage-dot,
+.phub-stage-row.is-active-stage .phub-stage-dot {
+  background: var(--ph-accent);
+  border-color: var(--ph-accent);
+  color: #ffffff;
+}
+
+.phub.is-dark .phub-stage-row.is-latest .phub-stage-dot,
+.phub.is-dark .phub-stage-row.is-active-stage .phub-stage-dot {
+  color: #06101c;
+}
+
+.phub-stage-line {
+  width: 2px;
+  flex: 1;
+  min-height: 12px;
+  margin-top: 4px;
+  background: var(--ph-border-strong);
+}
+
+.phub-stage-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.phub-stage-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.phub-stage-title {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.phub-stage-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.phub-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.phub-status-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.phub-status-pill.is-frozen { background: var(--ph-go-soft); color: var(--ph-go); }
+.phub-status-pill.is-frozen i { background: var(--ph-go); }
+.phub-status-pill.is-draft { background: var(--ph-warn-soft); color: var(--ph-warn); }
+.phub-status-pill.is-draft i { background: var(--ph-warn); }
+
+.phub-stage-evo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--ph-muted);
+}
+
+.phub-evo-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--ph-ex-soft);
+  color: var(--ph-ex);
+}
+
+.phub-stage-metrics {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
   font-size: 12px;
   color: var(--ph-subtle);
 }
 
-.phub-stat strong {
-  font-family: var(--mono);
-  font-size: 15px;
+.phub-stage-metrics b { font-family: var(--mono); color: var(--ph-ink); }
+.phub-stage-metrics .is-go b { color: var(--ph-go); }
+.phub-stage-metrics .is-bad b { color: var(--ph-bad); }
+.phub-stage-metrics .is-ex b { color: var(--ph-ex); }
+
+.phub-stage-go {
+  margin-left: auto;
   font-weight: 700;
+  color: var(--ph-accent);
 }
 
-.phub-stat.is-go strong {
-  color: var(--ph-go);
-}
-
-.phub-stat.is-bad strong {
-  color: var(--ph-bad);
-}
-
-.phub-stat.is-ex strong {
-  color: var(--ph-ex);
-}
-
-.phub-card-foot {
+.phub-proj-foot {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding-top: 8px;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 10px;
   border-top: 1px solid var(--ph-border);
-  font-size: 12.5px;
 }
 
 .phub-mono {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--ph-subtle);
-}
-
-.phub-enter-link {
-  font-weight: 700;
-  color: var(--ph-accent);
 }
 
 .phub-empty {
@@ -756,12 +1035,9 @@ function pulsePct(part, total) {
   color: var(--ph-muted);
 }
 
-@media (max-width: 780px) {
-  .phub {
-    padding: 18px 16px 36px;
-  }
-  .phub-form-row {
-    grid-template-columns: 1fr;
-  }
+@media (max-width: 820px) {
+  .phub { padding: 18px 14px 36px; }
+  .phub-form-row { grid-template-columns: 1fr; }
+  .phub-proj-kpis { grid-template-columns: repeat(3, 1fr); width: 100%; }
 }
 </style>

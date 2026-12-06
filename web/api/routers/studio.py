@@ -40,6 +40,10 @@ class StudioCreateQuestRequest(CollaborationRequest):
     verifier_config: dict[str, Any] | None = None
     gates: dict[str, Any] | None = None
     budget: dict[str, Any] | None = None
+    project_id: str | None = Field(default=None, max_length=80)
+    project_title: str | None = Field(default=None, max_length=200)
+    stage_index: int | None = Field(default=None, ge=1, le=99)
+    stage_milestone: str | None = Field(default=None, max_length=240)
 
 
 class StudioUpdateQuestRequest(CollaborationRequest):
@@ -54,6 +58,10 @@ class StudioUpdateQuestRequest(CollaborationRequest):
     verifier_config: dict[str, Any] | None = None
     gates: dict[str, Any] | None = None
     budget: dict[str, Any] | None = None
+    project_id: str | None = Field(default=None, max_length=80)
+    project_title: str | None = Field(default=None, max_length=200)
+    stage_index: int | None = Field(default=None, ge=1, le=99)
+    stage_milestone: str | None = Field(default=None, max_length=240)
     unfreeze: bool = False
     revision_reason: str | None = Field(default=None, max_length=500)
     actor: str | None = Field(default=None, max_length=80)
@@ -316,7 +324,9 @@ async def list_studio_quests(
     _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
     service: Any = Depends(get_studio_service),
 ) -> dict[str, Any]:
-    return {"quests": collaboration_call(service.list_quests)}
+    quests = collaboration_call(service.list_quests)
+    projects = collaboration_call(service.list_projects, quests=quests)
+    return {"quests": quests, "projects": projects}
 
 
 @router.post("/quests")
