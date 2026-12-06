@@ -1,5 +1,5 @@
 <template>
-  <section class="xch">
+  <section class="xch" :class="{ 'is-dark': isDark }">
     <header class="xch-head">
       <div>
         <div class="xch-kicker">PHOENIX-RESEARCH-EXCHANGE/V1 · BIDIRECTIONAL NODE VERIFICATION</div>
@@ -258,8 +258,11 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import studioApi from '../studioApi.js'
+
+const workspaceTheme = inject('workspaceTheme', ref('light'))
+const isDark = computed(() => workspaceTheme?.value === 'dark')
 
 const props = defineProps({
   quest: { type: Object, default: null },
@@ -497,7 +500,7 @@ function promoteToMemory(cp) {
   gap: 18px;
 }
 
-:global(html[data-theme="dark"]) .xch {
+.xch.is-dark {
   --x-surface: #0f1726;
   --x-surface-alt: #131d31;
   --x-border: rgba(148, 163, 184, 0.18);
@@ -691,7 +694,7 @@ function promoteToMemory(cp) {
   color: #ffffff;
 }
 
-:global(html[data-theme="dark"]) .xch-btn--primary {
+.xch.is-dark .xch-btn--primary {
   color: #06101c;
 }
 

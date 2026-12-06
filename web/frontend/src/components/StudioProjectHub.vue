@@ -1,5 +1,5 @@
 <template>
-  <section class="phub">
+  <section class="phub" :class="{ 'is-dark': isDark }">
     <!-- Hero Bar -->
     <header class="phub-head">
       <div>
@@ -166,7 +166,10 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
+
+const workspaceTheme = inject('workspaceTheme', ref('light'))
+const isDark = computed(() => workspaceTheme?.value === 'dark')
 
 const props = defineProps({
   quests: { type: Array, default: () => [] },
@@ -281,7 +284,7 @@ function pulsePct(part, total) {
   color: var(--ph-ink);
 }
 
-:global(html[data-theme="dark"]) .phub {
+.phub.is-dark {
   --ph-surface: #0f1726;
   --ph-surface-alt: #131d31;
   --ph-border: rgba(148, 163, 184, 0.18);
@@ -352,7 +355,7 @@ function pulsePct(part, total) {
   border-color: var(--ph-accent);
 }
 
-:global(html[data-theme="dark"]) .phub-btn--primary {
+.phub.is-dark .phub-btn--primary {
   color: #06101c;
 }
 
@@ -555,7 +558,7 @@ function pulsePct(part, total) {
   box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
 }
 
-:global(html[data-theme="dark"]) .phub-card:hover {
+.phub.is-dark .phub-card:hover {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36);
 }
 
@@ -645,7 +648,7 @@ function pulsePct(part, total) {
   color: #ffffff;
 }
 
-:global(html[data-theme="dark"]) .phub-active-pill {
+.phub.is-dark .phub-active-pill {
   color: #06101c;
 }
 

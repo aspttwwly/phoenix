@@ -16,7 +16,7 @@
     <!-- ═══════════════════════════════════════════════════════════════ -->
     <!-- MODE 1: CALM SLIM PROJECT-RAIL WORKBENCH SHELL                  -->
     <!-- ═══════════════════════════════════════════════════════════════ -->
-    <div v-else class="st-shell">
+    <div v-else class="st-shell" :class="{ 'is-dark': isDark }">
       <!-- Slim Left Project Rail (232px) -->
       <aside class="st-proj-rail" aria-label="项目与工作区导航">
         <div class="st-rail-top">
@@ -1342,8 +1342,11 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import studioApi from '../studioApi.js'
+
+const workspaceTheme = inject('workspaceTheme', ref('light'))
+const isDark = computed(() => workspaceTheme?.value === 'dark')
 import { taskErrorText } from '../taskBoardState.js'
 import StudioSieveCanvas from '../components/StudioSieveCanvas.vue'
 import StudioLineage3DCanvas from '../components/StudioLineage3DCanvas.vue'
@@ -2456,7 +2459,7 @@ onUnmounted(() => {
   color: var(--sr-ink);
 }
 
-:global(html[data-theme="dark"]) .st-shell {
+.st-shell.is-dark {
   --sr-bg: #070b12;
   --sr-surface: #0b111d;
   --sr-surface-alt: #121c2e;

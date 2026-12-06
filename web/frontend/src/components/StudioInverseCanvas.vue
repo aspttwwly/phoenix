@@ -1,5 +1,5 @@
 <template>
-  <section class="icanvas-root">
+  <section class="icanvas-root" :class="{ 'is-dark': isDark }">
     <!-- Calm Top Filter & Quick Exchange Strip -->
     <header class="ic-toolbar">
       <div class="ic-filters" role="group" aria-label="画布节点筛选">
@@ -381,10 +381,10 @@
                   v-for="(g, idx) in (selectedPipeItem.graduation?.gates || [])"
                   :key="idx"
                   class="ic-gchip"
-                  :class="g.passed ? 'is-ok' : 'is-bad'"
+                  :class="gateChipClass(g)"
                   :title="`${g.label || g.id}: ${g.detail || ''}`"
                 >
-                  {{ g.passed ? '✓' : '✕' }} {{ g.id || g.label }}
+                  {{ gateChipSymbol(g) }} {{ g.id || g.label }}
                 </span>
               </div>
               <div v-if="selectedPipeItem.stage3_blind" class="ic-blind-box" :class="selectedPipeItem.stage3_blind.decay_passed ? 'is-ok' : 'is-bad'">
@@ -490,7 +490,24 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+
+const workspaceTheme = inject('workspaceTheme', ref('light'))
+const isDark = computed(() => workspaceTheme?.value === 'dark')
+
+function gateChipClass(g) {
+  const st = String(g?.status || '').toLowerCase()
+  if (st === 'pass' || g?.passed === true) return 'is-ok'
+  if (st === 'conditional' || st === 'warn') return 'is-warn'
+  return 'is-bad'
+}
+
+function gateChipSymbol(g) {
+  const st = String(g?.status || '').toLowerCase()
+  if (st === 'pass' || g?.passed === true) return '✓'
+  if (st === 'conditional' || st === 'warn') return '!'
+  return '✕'
+}
 
 const props = defineProps({
   quest: { type: Object, default: null },
@@ -615,9 +632,9 @@ const graphModel = computed(() => {
   const edges = []
   if (!props.quest) return { nodes, edges }
 
-  const colX = [36, 376, 728, 1080]
-  const nodeW = 278
-  const targetW = 286
+  const colX = [36, 412, 796, 1180]
+  const nodeW = 282
+  const targetW = 288
 
   // Column 0: TARGET LOCK
   const targetChips = [
@@ -1072,7 +1089,7 @@ onMounted(() => {
   background: var(--ic-bg);
 }
 
-:global(html[data-theme="dark"]) .icanvas-root {
+.icanvas-root.is-dark {
   --ic-bg: #070b12;
   --ic-dot: rgba(148, 163, 184, 0.16);
   --ic-surface: #0f1726;
@@ -1267,7 +1284,7 @@ onMounted(() => {
   transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
-:global(html[data-theme="dark"]) .ic-node {
+.icanvas-root.is-dark .ic-node {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
 }
 
@@ -1659,7 +1676,7 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-:global(html[data-theme="dark"]) .ic-send-btn {
+.icanvas-root.is-dark .ic-send-btn {
   color: #06101c;
 }
 
@@ -1849,6 +1866,11 @@ onMounted(() => {
 .ic-gchip.is-ok {
   background: var(--ic-go-soft);
   color: var(--ic-go);
+}
+
+.ic-gchip.is-warn {
+  background: var(--ic-warn-soft);
+  color: var(--ic-warn);
 }
 
 .ic-gchip.is-bad {
