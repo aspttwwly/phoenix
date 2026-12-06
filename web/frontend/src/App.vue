@@ -5,7 +5,7 @@
     <header class="masthead">
       <RouterLink to="/studio" class="brand" :aria-label="$t('Phoenix 工作台首页')"><span class="brand-mark" aria-hidden="true"><img :src="brandMark" alt=""></span><span class="brand-name">Phoenix<span class="brand-period">.</span></span></RouterLink>
       <div class="masthead-context"><span class="mono-label">RESEARCH STUDIO</span></div>
-      <div class="masthead-controls"><span class="connection-status" :class="{ online: connected }"><i aria-hidden="true"></i>{{ $t(connected ? '服务已连接' : '连接待确认') }}</span><button type="button" class="ticker-toggle" data-testid="ticker-toggle" :aria-pressed="tickerEnabled" :aria-label="$t('切换顶部滚动字幕')" :title="$t('切换顶部滚动字幕')" @click="toggleTicker">{{ $t(tickerEnabled ? '字幕：开' : '字幕：关') }}</button><button type="button" class="motion-toggle" :aria-label="$t('减少视觉动效')" :aria-pressed="reduceMotion" :disabled="systemReduceMotion" :title="$t(systemReduceMotion ? '已遵循系统的减少动画设置' : '切换工作台视觉动效')" @click="toggleMotion">{{ $t(systemReduceMotion ? '系统静态' : reduceMotion ? '动态：关' : '动态：开') }}</button><button type="button" class="language-toggle" data-testid="locale-toggle" :aria-label="$t(locale === 'en' ? '切换到中文' : '切换到英文')" :title="$t(locale === 'en' ? '切换到中文' : '切换到英文')" :aria-pressed="locale === 'en'" @click="toggleLocale">{{ locale === 'en' ? '中文' : 'EN' }}</button><button type="button" ref="menuButton" class="menu-toggle" aria-controls="workspace-navigation" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">{{ $t(menuOpen ? '关闭 −' : '导航 +') }}</button></div>
+      <div class="masthead-controls"><span class="connection-status" :class="{ online: connected }"><i aria-hidden="true"></i>{{ $t(connected ? '服务已连接' : '连接待确认') }}</span><button type="button" class="theme-toggle" data-testid="theme-toggle" :aria-pressed="workspaceTheme === 'dark'" :aria-label="$t(workspaceTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题')" :title="$t(workspaceTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题')" @click="toggleTheme">{{ $t(workspaceTheme === 'dark' ? '🌙 深色' : '☀ 浅色') }}</button><button type="button" class="ticker-toggle" data-testid="ticker-toggle" :aria-pressed="tickerEnabled" :aria-label="$t('切换顶部滚动字幕')" :title="$t('切换顶部滚动字幕')" @click="toggleTicker">{{ $t(tickerEnabled ? '字幕：开' : '字幕：关') }}</button><button type="button" class="motion-toggle" :aria-label="$t('减少视觉动效')" :aria-pressed="reduceMotion" :disabled="systemReduceMotion" :title="$t(systemReduceMotion ? '已遵循系统的减少动画设置' : '切换工作台视觉动效')" @click="toggleMotion">{{ $t(systemReduceMotion ? '系统静态' : reduceMotion ? '动态：关' : '动态：开') }}</button><button type="button" class="language-toggle" data-testid="locale-toggle" :aria-label="$t(locale === 'en' ? '切换到中文' : '切换到英文')" :title="$t(locale === 'en' ? '切换到中文' : '切换到英文')" :aria-pressed="locale === 'en'" @click="toggleLocale">{{ locale === 'en' ? '中文' : 'EN' }}</button><button type="button" ref="menuButton" class="menu-toggle" aria-controls="workspace-navigation" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">{{ $t(menuOpen ? '关闭 −' : '导航 +') }}</button></div>
     </header>
     <nav id="workspace-navigation" class="workspace-navigation workspace-navigation--studio" :class="{ 'is-open': menuOpen }" :aria-label="$t('工作台导航')" @keydown.esc="closeMenu(true)">
       <RouterLink v-for="(item, index) in primaryNavigation" :key="item.path" :to="item.path" :class="{ 'is-current': route.path === item.path }" :aria-current="route.path === item.path ? 'page' : undefined" @click="closeMenu()"><span class="nav-index">{{ String(index + 1).padStart(2, '0') }}</span><span class="nav-label">{{ $t(item.meta.label) }}</span><span class="nav-arrow" aria-hidden="true">↗</span></RouterLink>
@@ -47,7 +47,9 @@ const isLegacyRoute = computed(() => legacyNavigation.value.some(item => item.pa
 const connected = ref(false), menuOpen = ref(false), legacyMenuOpen = ref(false), menuButton = ref(null), reduceMotion = ref(true)
 const systemReduceMotion = ref(false)
 const tickerEnabled = ref(false)
+const workspaceTheme = ref('light')
 provide('workspaceReduceMotion', readonly(reduceMotion))
+provide('workspaceTheme', readonly(workspaceTheme))
 const mainContent = ref(null)
 const geometryOptionKey = ref('')
 const geometryPresentation = computed(() => routeGeometryPresentation(route.path, geometryOptionKey.value))
@@ -65,6 +67,18 @@ const toggleMotion = () => {
   motionOverride = !reduceMotion.value; reduceMotion.value = motionOverride
   try { localStorage.setItem('phoenix_reduce_motion', String(motionOverride)) } catch { /* Preference is optional. */ }
 }
+const applyWorkspaceTheme = (mode, broadcast = false) => {
+  const next = mode === 'dark' ? 'dark' : 'light'
+  workspaceTheme.value = next
+  try { document?.documentElement?.setAttribute?.('data-theme', next) } catch { /* Optional in non-DOM test harness. */ }
+  try { globalThis.localStorage?.setItem('phoenix_workspace_theme', next) } catch { /* Preference is optional. */ }
+  if (broadcast) {
+    try { globalThis.window?.dispatchEvent?.(new CustomEvent('phoenix-theme-change', { detail: { theme: next } })) } catch { /* ignore */ }
+  }
+}
+const toggleTheme = () => {
+  applyWorkspaceTheme(workspaceTheme.value === 'dark' ? 'light' : 'dark', true)
+}
 const toggleTicker = () => {
   tickerEnabled.value = !tickerEnabled.value
   try { localStorage.setItem('phoenix_ticker_enabled', String(tickerEnabled.value)) } catch { /* Preference is optional. */ }
@@ -80,6 +94,11 @@ onMounted(() => {
   motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
   try { const stored = localStorage.getItem('phoenix_reduce_motion'); if (stored === 'true' || stored === 'false') motionOverride = stored === 'true' } catch { /* Use system preference. */ }
   try { tickerEnabled.value = localStorage.getItem('phoenix_ticker_enabled') === 'true' } catch { /* Default ticker off. */ }
+  try {
+    const savedTheme = localStorage.getItem('phoenix_workspace_theme')
+    if (savedTheme === 'dark' || savedTheme === 'light') applyWorkspaceTheme(savedTheme, false)
+    else applyWorkspaceTheme('light', false)
+  } catch { /* Default light theme. */ }
   syncMotion(); motionQuery.addEventListener('change', syncMotion); checkConnection()
   window.addEventListener?.('offline', markOffline)
   window.addEventListener?.('online', checkConnection)

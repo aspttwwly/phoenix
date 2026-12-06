@@ -838,7 +838,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import studioApi from '../studioApi.js'
 import { taskErrorText } from '../taskBoardState.js'
 import BaselineTrackChart from './BaselineTrackChart.vue'
@@ -869,11 +869,24 @@ const trackImporter = ref(null)
 const m600Discovery = ref(null)
 const handoffPreview = ref(null)
 
+const onGlobalThemeChange = (evt) => {
+  const next = evt?.detail?.theme === 'dark' ? 'obsidian' : 'linear'
+  theme.value = next
+  try { globalThis.localStorage?.setItem(THEME_KEY, next) } catch { /* ignore */ }
+}
+
 onMounted(() => {
   try {
+    const globalMode = globalThis.document?.documentElement?.getAttribute('data-theme')
     const saved = globalThis.localStorage?.getItem(THEME_KEY)
     if (saved === 'obsidian' || saved === 'linear') theme.value = saved
+    else if (globalMode === 'dark' || globalMode === 'light') theme.value = globalMode === 'dark' ? 'obsidian' : 'linear'
   } catch { /* ignore storage restrictions */ }
+  globalThis.window?.addEventListener('phoenix-theme-change', onGlobalThemeChange)
+})
+
+onUnmounted(() => {
+  globalThis.window?.removeEventListener('phoenix-theme-change', onGlobalThemeChange)
 })
 
 const setTheme = (mode) => {

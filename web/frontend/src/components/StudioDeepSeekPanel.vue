@@ -265,7 +265,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import studioApi from '../studioApi.js'
 import { taskErrorText } from '../taskBoardState.js'
 
@@ -281,13 +281,20 @@ const THEME_KEY = 'phoenix_deepinfer_theme'
 const theme = ref('obsidian')
 try {
   const saved = globalThis.localStorage?.getItem(THEME_KEY)
+  const globalMode = globalThis.document?.documentElement?.getAttribute('data-theme')
   if (saved === 'obsidian' || saved === 'linear') theme.value = saved
+  else if (globalMode === 'dark' || globalMode === 'light') theme.value = globalMode === 'dark' ? 'obsidian' : 'linear'
 } catch { /* ignore */ }
 const setTheme = (mode) => {
   if (mode !== 'obsidian' && mode !== 'linear') return
   theme.value = mode
   try { globalThis.localStorage?.setItem(THEME_KEY, mode) } catch { /* ignore */ }
 }
+const onGlobalThemeChange = (evt) => {
+  setTheme(evt?.detail?.theme === 'dark' ? 'obsidian' : 'linear')
+}
+onMounted(() => { globalThis.window?.addEventListener('phoenix-theme-change', onGlobalThemeChange) })
+onUnmounted(() => { globalThis.window?.removeEventListener('phoenix-theme-change', onGlobalThemeChange) })
 
 const loading = ref(false)
 const probing = ref(false)
