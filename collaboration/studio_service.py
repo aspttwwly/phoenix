@@ -40,6 +40,16 @@ from .studio_templates import (
     load_inverse_platform_memories,
 )
 from .studio_verifiers import VERIFIER_CATALOG, run_verifier
+from .research_exchange import (
+    VALID_VERDICT_STATES as EXCHANGE_VERDICT_STATES,
+    VERDICT_LABELS as EXCHANGE_VERDICT_LABELS,
+    build_exchange_export_packet,
+    ensure_exchange_schema,
+    import_exchange_derivation,
+    list_exchange_checkpoints,
+    parse_external_derivation,
+    update_exchange_verdict,
+)
 
 _STUDIO_SCHEMA = """
 CREATE TABLE IF NOT EXISTS studio_quests(
@@ -144,6 +154,7 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
         if sqlite3.complete_statement(statement):
             connection.execute(statement)
             statement = ""
+    ensure_exchange_schema(connection)
 
 
 def _digest(value: Any) -> str:
@@ -285,7 +296,13 @@ class StudioService:
                 counts = {row[0]: row[1] for row in c_rows}
                 q["candidate_count"] = sum(counts.values())
                 q["go_count"] = counts.get("GO", 0)
+                q["falsified_count"] = counts.get("NO_EFFECT", 0) + counts.get("FAIL_CLOSED", 0)
                 q["shortlist_count"] = counts.get("GO", 0) + counts.get("RE_ESTIMATE", 0)
+                ex_row = conn.execute(
+                    "SELECT COUNT(*) FROM studio_exchange_checkpoints WHERE quest_id=?",
+                    (qid,),
+                ).fetchone()
+                q["exchange_count"] = int(ex_row[0]) if ex_row else 0
                 active_run = conn.execute(
                     "SELECT run_id, status FROM studio_runs WHERE quest_id=? AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 1",
                     (qid,),
@@ -477,6 +494,7 @@ class StudioService:
                 (quest_id,),
             ).fetchall()
             exams = [json.loads(r[0]) for r in exam_rows]
+            exchange_checkpoints = list_exchange_checkpoints(conn, quest_id, limit=60)
 
         shortlist = [c for c in candidates if c.get("verdict") in {"GO", "RE_ESTIMATE"} or c.get("selected_for_delivery")]
         return {
@@ -486,6 +504,7 @@ class StudioService:
             "runs": runs,
             "memories": memories,
             "exams": exams,
+            "exchange_checkpoints": exchange_checkpoints,
             "shadow_tracks": self.shadow_tracks(quest_id),
             "model_governance": self.get_model_governance(quest_id=quest_id),
             "factory": self.get_factory_overview(quest_id),
@@ -3003,3 +3022,164 @@ class StudioService:
             "rounds": results,
             "probed_at": _now(),
         }
+
+    # ── Bidirectional Research Exchange (`phoenix-research-exchange/v1`) ───
+
+    def list_research_exchange(self, quest_id: str) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            self._read_quest(conn, quest_id)
+            checkpoints = list_exchange_checkpoints(conn, quest_id, limit=80)
+        return {
+            "schema": "phoenix-research-exchange/v1",
+            "quest_id": quest_id,
+            "verdict_labels": dict(EXCHANGE_VERDICT_LABELS),
+            "checkpoints": checkpoints,
+        }
+
+    def export_research_exchange(
+        self,
+        quest_id: str,
+        *,
+        candidate_id: str | None = None,
+        target_platform: str = "alibaba_bermuda_shared",
+        include_pitfalls: bool = True,
+        include_consensus: bool = True,
+        custom_question: str = "",
+        persist: bool = True,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        candidates = detail["candidates"]
+        memories = detail["memories"]
+        factory = detail.get("factory")
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            result = build_exchange_export_packet(
+                conn,
+                quest=quest,
+                candidates=candidates,
+                memories=memories,
+                factory_overview=factory,
+                candidate_id=candidate_id,
+                target_platform=target_platform,
+                include_pitfalls=include_pitfalls,
+                include_consensus=include_consensus,
+                custom_question=custom_question,
+                persist=persist,
+                actor=actor,
+            )
+            if persist:
+                conn.commit()
+        return result
+
+    def preview_research_exchange_import(
+        self,
+        quest_id: str,
+        *,
+        raw_text: str,
+        source_platform: str = "alibaba_bermuda",
+        filename: str = "",
+    ) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            self._read_quest(conn, quest_id)
+        parsed = parse_external_derivation(
+            raw_text,
+            source_platform=source_platform,
+            filename=filename,
+        )
+        return {"quest_id": quest_id, "parsed": parsed}
+
+    def import_research_exchange(
+        self,
+        quest_id: str,
+        *,
+        raw_text: str,
+        source_platform: str = "alibaba_bermuda",
+        filename: str = "",
+        parent_candidate_id: str = "",
+        parent_checkpoint_id: str = "",
+        verdict_state: str = "",
+        note: str = "",
+        auto_create_candidate: bool = True,
+        auto_verify: bool = True,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+
+        def _materialize_proposals(proposals: list[dict[str, Any]], source_label: str) -> list[dict[str, Any]]:
+            created: list[dict[str, Any]] = []
+            for idx, prop in enumerate(proposals[:6], 1):
+                item = {
+                    "name": prop.get("name") or f"{source_platform} 导入方案 #{idx}",
+                    "hypothesis": prop.get("hypothesis") or prop.get("description") or "",
+                    "mechanism": prop.get("mechanism") or prop.get("hypothesis") or "",
+                    "failure_conditions": prop.get("failure_conditions") or "",
+                    "cross_domain_lens": prop.get("cross_domain_lens") or f"外部正向推导 ({source_platform})",
+                    "spec": prop.get("spec") if isinstance(prop.get("spec"), dict) else {},
+                }
+                cand = self._save_candidate(
+                    quest,
+                    item,
+                    provenance={
+                        "mode": "research_exchange_import",
+                        "source_platform": source_platform,
+                        "source_label": source_label,
+                        "parent_candidate_id": parent_candidate_id or None,
+                        "parent_checkpoint_id": parent_checkpoint_id or None,
+                        "actor": actor,
+                    },
+                    auto_verify=auto_verify,
+                )
+                created.append(cand)
+            return created
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            result = import_exchange_derivation(
+                conn,
+                quest=quest,
+                raw_text=raw_text,
+                source_platform=source_platform,
+                filename=filename,
+                parent_candidate_id=parent_candidate_id,
+                parent_checkpoint_id=parent_checkpoint_id,
+                verdict_state=verdict_state,
+                note=note,
+                create_candidates_fn=_materialize_proposals if auto_create_candidate else None,
+                auto_create_candidate=auto_create_candidate,
+                actor=actor,
+            )
+            conn.commit()
+        return result
+
+    def update_research_exchange_verdict(
+        self,
+        quest_id: str,
+        checkpoint_id: str,
+        *,
+        verdict_state: str,
+        note: str = "",
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            self._read_quest(conn, quest_id)
+            try:
+                updated = update_exchange_verdict(
+                    conn,
+                    checkpoint_id,
+                    verdict_state=verdict_state,
+                    note=note,
+                    actor=actor,
+                )
+            except ValueError as exc:
+                raise _err("invalid_exchange_verdict", str(exc), 422) from exc
+            if not updated or updated.get("quest_id") != quest_id:
+                raise _err("exchange_checkpoint_not_found", f"未找到互证记录：{checkpoint_id}", 404)
+            conn.commit()
+        return {"checkpoint": updated}

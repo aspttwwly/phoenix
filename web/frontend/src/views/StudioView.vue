@@ -1,13 +1,48 @@
 <template>
-  <div class="workspace-page studio-page">
-    <!-- Top Slim Command Strip -->
-    <header class="st-topbar">
-      <div class="st-top-left">
-        <label class="st-picker" aria-label="当前研究课题">
-          <span class="st-picker-label">课题</span>
+  <div class="workspace-page studio-page" :class="{ 'is-workbench': viewMode === 'workbench' }">
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <!-- MODE 0: DOMAIN-AGNOSTIC PROJECT HUB (← 项目大厅)                -->
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <StudioProjectHub
+      v-if="viewMode === 'hub'"
+      :quests="quests"
+      :templates="templates"
+      :active-quest-id="activeQuestId"
+      :busy="busy"
+      @select-quest="handleSelectQuestFromHub"
+      @create-quest="handleCreateQuestFromHub"
+    />
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <!-- MODE 1: CALM SLIM PROJECT-RAIL WORKBENCH SHELL                  -->
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <div v-else class="st-shell">
+      <!-- Slim Left Project Rail (232px) -->
+      <aside class="st-proj-rail" aria-label="项目与工作区导航">
+        <div class="st-rail-top">
+          <button type="button" class="st-hub-back" @click="viewMode = 'hub'">
+            <span>← 项目大厅</span>
+            <span class="st-rail-count">{{ quests.length }}</span>
+          </button>
+          <button type="button" class="st-rail-refresh" :disabled="loading" title="刷新当前项目" @click="refreshAll">
+            <span class="refresh-symbol" :class="{ 'is-loading': loading }">↻</span>
+          </button>
+        </div>
+
+        <!-- Active Project Identity Pulse Card -->
+        <div v-if="quest" class="st-proj-card">
+          <div class="st-proj-card-head">
+            <span class="st-proj-domain" :class="`is-${quest.domain}`">{{ domainBadge(quest.domain) }}</span>
+            <span class="st-proj-state" :class="quest.status === 'frozen' ? 'is-frozen' : 'is-draft'">
+              <i aria-hidden="true"></i>
+              {{ quest.status === 'frozen' ? '已冻结' : '草稿' }}
+            </span>
+          </div>
+          <h2 class="st-proj-title" :title="quest.title">{{ quest.title }}</h2>
           <select
             :value="activeQuestId"
-            class="st-quest-select"
+            class="st-proj-switcher"
+            aria-label="快速切换逆向项目"
             :disabled="loading"
             @change="selectQuest($event.target.value)"
           >
@@ -15,149 +50,257 @@
               {{ domainBadge(q.domain) }} · {{ q.title }}
             </option>
           </select>
-        </label>
-
-        <button type="button" class="st-pill" :aria-expanded="templatePickerOpen" @click="templatePickerOpen = !templatePickerOpen">
-          + 新课题
-        </button>
-
-        <span
-          v-if="quest"
-          class="st-badge st-status-pill"
-          :class="quest.status === 'frozen' ? 'st-badge--ok' : 'st-badge--warn'"
-        >
-          <i class="st-live-dot" :class="{ 'is-frozen': quest.status === 'frozen' }" aria-hidden="true"></i>
-          {{ quest.status === 'frozen' ? '契约已冻结' : '草稿' }}
-        </span>
-      </div>
-
-      <div class="st-top-right">
-        <button type="button" class="st-pill st-gov-btn" :aria-expanded="govPanelOpen" @click="govPanelOpen = !govPanelOpen">
-          <i class="st-gov-dot" :class="{ 'is-alert': (modelGovernance?.counts?.alerts || 0) > 0 }" aria-hidden="true"></i>
-          模型治理 <span v-if="modelGovernance?.counts?.active" class="st-mono-num">{{ modelGovernance.counts.active }}</span>
-        </button>
-        <button type="button" class="st-pill st-di-btn" :aria-expanded="deepInferPanelOpen" @click="openDeepInferPanel">
-          <i class="st-di-dot" :class="{ 'is-ready': deepInferTelemetry?.deepseek_route?.available }" aria-hidden="true"></i>
-          DeepInfer 引擎
-          <span v-if="(deepInferTelemetry?.summary?.total_calls || 0) > 0" class="st-mono-num">
-            {{ Math.round((deepInferTelemetry.summary.overall_cache_hit_rate || 0) * 100) }}%
-          </span>
-        </button>
-        <button type="button" class="st-pill st-jev-btn" @click="openJevPanel">
-          <i class="st-jev-dot" :class="{ 'is-ready': jevStatus.configured }" aria-hidden="true"></i>
-          JEV API
-        </button>
-        <button type="button" class="st-pill" @click="activeTab = 'memory'">
-          记忆库 <span class="st-mono-num">{{ allMemoriesCount }}</span>
-        </button>
-        <button v-if="quest" type="button" class="st-pill" :disabled="!!busy" @click="openBlueprint">
-          交付蓝图 ↓
-        </button>
-        <button type="button" class="st-icon-btn" :disabled="loading" title="刷新工作室" @click="refreshAll">
-          <span class="refresh-symbol" :class="{ 'is-loading': loading }">↻</span>
-        </button>
-      </div>
-    </header>
-
-    <StudioJevPanel
-      v-if="jevPanelOpen"
-      :status="jevStatus"
-      :quest="quest"
-      :selected-candidate="selectedCandidate"
-      @close="jevPanelOpen = false"
-      @status-updated="jevStatus = $event"
-    />
-
-    <StudioModelGovPanel
-      v-if="govPanelOpen"
-      :quest="quest"
-      :governance="modelGovernance"
-      @close="govPanelOpen = false"
-      @updated="refreshAll"
-    />
-
-    <StudioDeepSeekPanel
-      v-if="deepInferPanelOpen"
-      :quest="quest"
-      :deterministic="deterministicMode"
-      :seed="deterministicSeed"
-      @close="deepInferPanelOpen = false"
-      @update:deterministic="setDeterministicMode"
-      @update:seed="setDeterministicSeed"
-      @telemetry-updated="deepInferTelemetry = $event"
-    />
-
-    <p v-if="error" class="st-alert st-alert--error" role="alert">{{ error }}</p>
-    <p v-if="notice" class="st-alert st-alert--ok" role="status" aria-live="polite">{{ notice }}</p>
-
-    <!-- Template New Quest Picker Drawer -->
-    <section v-if="templatePickerOpen" class="panel st-drawer">
-      <div class="st-drawer-head">
-        <h3 class="st-h3">选择课题模板（{{ templates.length }} 类研究模式 · 策略研发默认月度滚动寻优）</h3>
-        <button type="button" class="st-link-btn" @click="templatePickerOpen = false">收起 ×</button>
-      </div>
-      <div class="st-template-grid">
-        <button
-          v-for="tpl in templates"
-          :key="tpl.template_id"
-          type="button"
-          class="st-template-card"
-          :class="{ 'is-default-protocol': tpl.is_default_strategy_protocol }"
-          :disabled="!!busy"
-          @click="createFromTemplate(tpl.template_id)"
-        >
-          <div class="st-tpl-top">
-            <span class="st-tpl-badges">
-              <span class="st-badge st-badge--info">{{ domainBadge(tpl.domain) }}</span>
-              <span v-if="tpl.is_default_strategy_protocol" class="st-badge st-badge--ok">默认协议</span>
-            </span>
-            <span class="st-sub">{{ tpl.verifier_id }}</span>
+          <div class="st-proj-pulse">
+            <div class="st-pp-item is-go"><span>放行</span><strong>{{ goCount }}</strong></div>
+            <div class="st-pp-item is-bad"><span>证伪</span><strong>{{ falsifiedCount }}</strong></div>
+            <div class="st-pp-item is-ex"><span>互证</span><strong>{{ exchangeCheckpoints.length }}</strong></div>
           </div>
-          <strong class="st-tpl-title">{{ tpl.label }}</strong>
-          <p class="st-sub">{{ tpl.short_desc }}</p>
-        </button>
-      </div>
-    </section>
-
-    <!-- Blueprint Export Drawer -->
-    <section v-if="blueprintData" class="panel-accent st-drawer">
-      <div class="st-drawer-head">
-        <h3 class="st-h3">可落地交付蓝图（{{ blueprintData.winners_count }} 项精选候选）</h3>
-        <div class="st-row-gap">
-          <button type="button" class="btn-ignition st-btn-sm" @click="copyText(blueprintData.markdown, '交付蓝图已复制。')">复制 Markdown</button>
-          <button type="button" class="btn-tech st-btn-sm" @click="downloadBlueprint">下载 .md</button>
-          <button type="button" class="st-link-btn" @click="blueprintData = null">关闭 ×</button>
         </div>
-      </div>
-      <pre class="st-output">{{ blueprintData.markdown }}</pre>
-    </section>
 
-    <!-- Main 4-Tab Studio Navigation -->
-    <nav v-if="quest" class="st-tabs" role="tablist" aria-label="研究工作室主视图">
-      <button type="button" role="tab" class="st-tab" :class="{ 'is-active': activeTab === 'lab' }" :aria-selected="activeTab === 'lab'" @click="activeTab = 'lab'">
-        自动推演实验室
-        <span class="st-tab-badge">{{ shortlist.length }}/{{ candidates.length }}</span>
-      </button>
-      <button type="button" role="tab" class="st-tab" :class="{ 'is-active': activeTab === 'factory' }" :aria-selected="activeTab === 'factory'" @click="activeTab = 'factory'">
-        策略工厂闭环
-        <span class="st-tab-badge" :class="factory?.trial_budget?.budget_status === 'exhausted' ? 'st-badge--error' : ''">
-          {{ factory?.pipeline?.paper_live_pool_count || 0 }}/{{ factory?.pipeline?.total_prototypes || 0 }}
-        </span>
-      </button>
-      <button type="button" role="tab" class="st-tab" :class="{ 'is-active': activeTab === 'contract' }" :aria-selected="activeTab === 'contract'" @click="activeTab = 'contract'">
-        课题与契约
-        <span class="st-tab-badge">v{{ quest.revision }}</span>
-      </button>
-      <button type="button" role="tab" class="st-tab" :class="{ 'is-active': activeTab === 'memory' }" :aria-selected="activeTab === 'memory'" @click="activeTab = 'memory'">
-        跨界学习与记忆库
-        <span class="st-tab-badge">{{ memories.length }}</span>
-      </button>
-    </nav>
+        <!-- 4 Clean Primary Workspaces -->
+        <nav v-if="quest" class="st-rail-nav" role="tablist" aria-label="主工作区切换">
+          <button
+            type="button"
+            role="tab"
+            class="st-nav-item"
+            :class="{ 'is-active': activeTab === 'canvas' }"
+            :aria-selected="activeTab === 'canvas'"
+            @click="activeTab = 'canvas'"
+          >
+            <span class="st-nav-ico" aria-hidden="true">⬡</span>
+            <span class="st-nav-txt">逆向画布</span>
+            <span class="st-nav-cnt">{{ candidates.length }}</span>
+          </button>
 
-    <!-- ═══════════════════════════════════════════════════════════════ -->
-    <!-- TAB 1: MULTI-MODEL DIVERGE / FALSIFY AUTO-LOOP LAB              -->
-    <!-- ═══════════════════════════════════════════════════════════════ -->
-    <div v-if="quest && activeTab === 'lab'" class="st-stack">
+          <button
+            type="button"
+            role="tab"
+            class="st-nav-item"
+            :class="{ 'is-active': activeTab === 'exchange' }"
+            :aria-selected="activeTab === 'exchange'"
+            @click="activeTab = 'exchange'"
+          >
+            <span class="st-nav-ico" aria-hidden="true">⇄</span>
+            <span class="st-nav-txt">跨平台互证</span>
+            <span class="st-nav-cnt">{{ exchangeCheckpoints.length }}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            class="st-nav-item"
+            :class="{ 'is-active': activeTab === 'factory' || activeTab === 'lab' }"
+            :aria-selected="activeTab === 'factory' || activeTab === 'lab'"
+            @click="activeTab = 'factory'"
+          >
+            <span class="st-nav-ico" aria-hidden="true">◈</span>
+            <span class="st-nav-txt">方案对抗</span>
+            <span class="st-nav-cnt">{{ factory?.pipeline?.total_prototypes || candidates.length }}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            class="st-nav-item"
+            :class="{ 'is-active': activeTab === 'memory' }"
+            :aria-selected="activeTab === 'memory'"
+            @click="activeTab = 'memory'"
+          >
+            <span class="st-nav-ico" aria-hidden="true">❖</span>
+            <span class="st-nav-txt">共识与禁区</span>
+            <span class="st-nav-cnt">{{ memories.length }}</span>
+          </button>
+        </nav>
+
+        <!-- Quiet Secondary Shortcuts (active when inside Contract or Classic Lab) -->
+        <div v-if="quest && (activeTab === 'contract' || activeTab === 'lab')" class="st-rail-subnote">
+          <span>当前视图：{{ activeTab === 'contract' ? '课题契约编辑' : '经典推演舱' }}</span>
+          <button type="button" @click="activeTab = 'canvas'">返回逆向画布</button>
+        </div>
+
+        <!-- Bottom Pinned Infrastructure Trigger (Tucked Ops) -->
+        <div class="st-rail-foot">
+          <button
+            type="button"
+            class="st-infra-trigger"
+            :aria-expanded="infraModalOpen"
+            @click="infraModalOpen = !infraModalOpen"
+          >
+            <span>⚙ 引擎与模型槽</span>
+            <span class="st-infra-dots" aria-hidden="true">
+              <i class="is-di" :class="{ 'is-on': deepInferTelemetry?.deepseek_route?.available }" title="DeepInfer"></i>
+              <i class="is-jev" :class="{ 'is-on': jevStatus.configured }" title="JEV"></i>
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Clean Research Stage -->
+      <main class="st-stage">
+        <!-- Global Status Alerts -->
+        <div v-if="error || notice" class="st-stage-alerts">
+          <p v-if="error" class="st-alert st-alert--error" role="alert">{{ error }}</p>
+          <p v-if="notice" class="st-alert st-alert--ok" role="status" aria-live="polite">{{ notice }}</p>
+        </div>
+
+        <!-- Tucked Infrastructure Slide-Over Modal (⚙ 引擎与模型槽) -->
+        <div v-if="infraModalOpen" class="st-infra-backdrop" @click="infraModalOpen = false">
+          <section class="st-infra-drawer" role="dialog" aria-label="引擎与模型槽" @click.stop>
+            <header class="st-infra-head">
+              <div>
+                <div class="st-infra-kicker">PHOENIX INFRASTRUCTURE &amp; GOVERNANCE</div>
+                <h3>引擎、模型槽与课题契约</h3>
+              </div>
+              <button type="button" class="st-infra-close" @click="infraModalOpen = false">✕</button>
+            </header>
+
+            <div class="st-infra-grid">
+              <button type="button" class="st-infra-tile" @click="infraModalOpen = false; openDeepInferPanel()">
+                <div class="st-it-top">
+                  <strong>DeepInfer 引擎与 KV 缓存</strong>
+                  <span class="st-it-tag" :class="deepInferTelemetry?.deepseek_route?.available ? 'is-ok' : ''">
+                    {{ (deepInferTelemetry?.summary?.total_calls || 0) > 0
+                      ? `缓存 ${Math.round((deepInferTelemetry.summary.overall_cache_hit_rate || 0) * 100)}%`
+                      : '探针就绪' }}
+                  </span>
+                </div>
+                <p>查看前缀缓存命中率、确定性 Seed 控制、成本节省与两轮缓存实测探针。</p>
+              </button>
+
+              <button type="button" class="st-infra-tile" @click="infraModalOpen = false; govPanelOpen = true">
+                <div class="st-it-top">
+                  <strong>模型治理与生命周期</strong>
+                  <span class="st-it-tag">{{ modelGovernance?.counts?.active || 0 }} 活跃</span>
+                </div>
+                <p>管理接入路由（Qwen / DeepSeek / GPT / Gemini）、金丝雀检验与模型退场标记。</p>
+              </button>
+
+              <button type="button" class="st-infra-tile" @click="infraModalOpen = false; openJevPanel()">
+                <div class="st-it-top">
+                  <strong>JEV System One 哨兵</strong>
+                  <span class="st-it-tag" :class="jevStatus.configured ? 'is-ok' : ''">
+                    {{ jevStatus.configured ? '已配置' : '未配置' }}
+                  </span>
+                </div>
+                <p>配置外部规则与定义一致性审查 API 密钥，对候选假设进行预检拦截。</p>
+              </button>
+
+              <button type="button" class="st-infra-tile" @click="infraModalOpen = false; activeTab = 'contract'">
+                <div class="st-it-top">
+                  <strong>课题契约与硬边界</strong>
+                  <span class="st-it-tag">v{{ quest?.revision || 1 }}</span>
+                </div>
+                <p>查看、解锁修订或冻结研究目标、不可妥协硬约束、验真门禁与探索预算。</p>
+              </button>
+
+              <button type="button" class="st-infra-tile" @click="infraModalOpen = false; activeTab = 'lab'">
+                <div class="st-it-top">
+                  <strong>经典自动推演与多轮循环舱</strong>
+                  <span class="st-it-tag">3D / 流道</span>
+                </div>
+                <p>打开经典粒子筛选流道、3D 谱系舱、多轮自动发散循环与影子账本视图。</p>
+              </button>
+
+              <button type="button" class="st-infra-tile" :disabled="!!busy || !quest" @click="infraModalOpen = false; openBlueprint()">
+                <div class="st-it-top">
+                  <strong>导出可落地交付蓝图 (.md)</strong>
+                  <span class="st-it-tag">交付包</span>
+                </div>
+                <p>将精选放行候选汇总为标准化 Markdown 交付蓝图并支持一键下载。</p>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <!-- Existing Tucked Tool Modals (100% Preserved) -->
+        <StudioJevPanel
+          v-if="jevPanelOpen"
+          :status="jevStatus"
+          :quest="quest"
+          :selected-candidate="selectedCandidate"
+          @close="jevPanelOpen = false"
+          @status-updated="jevStatus = $event"
+        />
+
+        <StudioModelGovPanel
+          v-if="govPanelOpen"
+          :quest="quest"
+          :governance="modelGovernance"
+          @close="govPanelOpen = false"
+          @updated="refreshAll"
+        />
+
+        <StudioDeepSeekPanel
+          v-if="deepInferPanelOpen"
+          :quest="quest"
+          :deterministic="deterministicMode"
+          :seed="deterministicSeed"
+          @close="deepInferPanelOpen = false"
+          @update:deterministic="setDeterministicMode"
+          @update:seed="setDeterministicSeed"
+          @telemetry-updated="deepInferTelemetry = $event"
+        />
+
+        <!-- Blueprint Export Drawer -->
+        <section v-if="blueprintData" class="panel-accent st-drawer st-stage-padded">
+          <div class="st-drawer-head">
+            <h3 class="st-h3">可落地交付蓝图（{{ blueprintData.winners_count }} 项精选候选）</h3>
+            <div class="st-row-gap">
+              <button type="button" class="btn-ignition st-btn-sm" @click="copyText(blueprintData.markdown, '交付蓝图已复制。')">复制 Markdown</button>
+              <button type="button" class="btn-tech st-btn-sm" @click="downloadBlueprint">下载 .md</button>
+              <button type="button" class="st-link-btn" @click="blueprintData = null">关闭 ×</button>
+            </div>
+          </div>
+          <pre class="st-output">{{ blueprintData.markdown }}</pre>
+        </section>
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <!-- WORKSPACE 1 (DEFAULT): INFINITE 2D INVERSE FALSIFICATION CANVAS -->
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <StudioInverseCanvas
+          v-if="quest && activeTab === 'canvas'"
+          :quest="quest"
+          :candidates="candidates"
+          :factory="factory"
+          :exchange-checkpoints="exchangeCheckpoints"
+          :routes="routes"
+          :initial-selected-candidate-id="selectedCandidateId"
+          :busy="busy"
+          @select-candidate="selectedCandidateId = $event"
+          @open-exchange="handleOpenExchange"
+          @open-contract="activeTab = 'contract'"
+          @open-classic-lab="activeTab = 'lab'"
+          @verify-candidate="reverifyCandidateById"
+          @run-jev="runCandidateJevById"
+          @select-delivery="toggleSelectForDelivery"
+          @run-node-guide="handleRunNodeGuide"
+        />
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <!-- WORKSPACE 2: BIDIRECTIONAL CROSS-PLATFORM RESEARCH EXCHANGE     -->
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <StudioExchangePanel
+          v-else-if="quest && activeTab === 'exchange'"
+          :quest="quest"
+          :candidates="candidates"
+          :checkpoints="exchangeCheckpoints"
+          :focus-candidate-id="exchangeFocusCandidateId"
+          @updated="refreshAll"
+          @locate-candidate="jumpToCandidate"
+          @promote-memory="handlePromoteExchangeMemory"
+        />
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <!-- WORKSPACE 3 (CLASSIC LAB): MULTI-MODEL DIVERGE / AUTO-LOOP      -->
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <div v-if="quest && activeTab === 'lab'" class="st-stack st-stage-padded">
+          <div class="st-subbar">
+            <div class="st-subbar-tabs">
+              <button type="button" class="st-subpill" @click="activeTab = 'factory'">◈ 策略工厂对抗舱 (F1/Pareto/ICU/M600)</button>
+              <button type="button" class="st-subpill is-active" @click="activeTab = 'lab'">◎ 经典推演与多轮自动循环舱</button>
+            </div>
+            <button type="button" class="st-link-btn" @click="activeTab = 'canvas'">← 返回 2D 逆向画布</button>
+          </div>
       <!-- Visual Instrument Deck (Concept A Sieve <-> Concept B Blueprint) -->
       <div v-if="visualFullscreen" class="st-canvas-backdrop" @click="visualFullscreen = false"></div>
       <div class="st-instrument-deck" :class="{ 'is-fullscreen': visualFullscreen }">
@@ -920,7 +1063,12 @@
     <!-- ═══════════════════════════════════════════════════════════════ -->
     <!-- TAB 2: QUEST TARGET, HARD CONSTRAINTS & FREEDOM SPACE           -->
     <!-- ═══════════════════════════════════════════════════════════════ -->
-    <div v-if="quest && activeTab === 'contract'" class="st-two-col">
+    <div v-if="quest && activeTab === 'contract'" class="st-stage-padded st-stack">
+      <div class="st-subbar">
+        <span class="st-strong">课题契约与不可妥协硬边界（v{{ quest.revision }}）</span>
+        <button type="button" class="st-link-btn" @click="activeTab = 'canvas'">← 返回 2D 逆向画布</button>
+      </div>
+      <div class="st-two-col">
       <section class="panel p-4 st-stack-sm">
         <div class="st-drawer-head">
           <h3 class="st-h3">锁死两端：目标与硬约束</h3>
@@ -997,12 +1145,13 @@
           <pre class="st-output st-output--short mt-2">{{ JSON.stringify(quest.spec_schema_hint || {}, null, 2) }}</pre>
         </details>
       </section>
+      </div>
     </div>
 
     <!-- ═══════════════════════════════════════════════════════════════ -->
     <!-- TAB 3: CROSS-DOMAIN LEARNING EXAMINER & MEMORY LIBRARY          -->
     <!-- ═══════════════════════════════════════════════════════════════ -->
-    <div v-if="quest && activeTab === 'memory'" class="st-stack">
+    <div v-if="quest && activeTab === 'memory'" class="st-stack st-stage-padded">
       <!-- Concept C: Cross-Domain Isomorphic Loom -->
       <StudioLoomCanvas
         :quest="quest"
@@ -1170,15 +1319,25 @@
     </div>
 
     <!-- ═══════════════════════════════════════════════════════════════ -->
-    <!-- TAB 4: STRATEGY FACTORY CLOSED-LOOP & GUARDRAIL BOARD           -->
+    <!-- TAB 4: STRATEGY FACTORY CLOSED-LOOP & ARENA                     -->
     <!-- ═══════════════════════════════════════════════════════════════ -->
-    <StudioFactoryPanel
-      v-if="quest && activeTab === 'factory'"
-      :quest="quest"
-      :factory="factory"
-      @updated="refreshAll"
-      @jump-candidate="jumpToCandidate"
-    />
+    <div v-if="quest && activeTab === 'factory'" class="st-stack st-stage-padded">
+      <div class="st-subbar">
+        <div class="st-subbar-tabs">
+          <button type="button" class="st-subpill is-active" @click="activeTab = 'factory'">◈ 策略工厂对抗舱 (F1/Pareto/ICU/M600)</button>
+          <button type="button" class="st-subpill" @click="activeTab = 'lab'">◎ 经典推演与多轮自动循环舱</button>
+        </div>
+        <button type="button" class="st-link-btn" @click="activeTab = 'canvas'">← 返回 2D 逆向画布</button>
+      </div>
+      <StudioFactoryPanel
+        :quest="quest"
+        :factory="factory"
+        @updated="refreshAll"
+        @jump-candidate="jumpToCandidate"
+      />
+    </div>
+      </main>
+    </div>
   </div>
 </template>
 
@@ -1194,6 +1353,9 @@ import StudioJevPanel from '../components/StudioJevPanel.vue'
 import StudioModelGovPanel from '../components/StudioModelGovPanel.vue'
 import StudioFactoryPanel from '../components/StudioFactoryPanel.vue'
 import StudioDeepSeekPanel from '../components/StudioDeepSeekPanel.vue'
+import StudioProjectHub from '../components/StudioProjectHub.vue'
+import StudioInverseCanvas from '../components/StudioInverseCanvas.vue'
+import StudioExchangePanel from '../components/StudioExchangePanel.vue'
 
 const loading = ref(false)
 const busy = ref('')
@@ -1208,7 +1370,10 @@ const detail = ref(null)
 const allMemoriesCount = ref(0)
 const inverseDbAvailable = ref(false)
 
-const activeTab = ref('lab')
+const viewMode = ref('workbench')
+const activeTab = ref('canvas')
+const infraModalOpen = ref(false)
+const exchangeFocusCandidateId = ref('')
 const labVisualMode = ref('sieve')
 const lineageScope = ref('all')
 const lineageGraph = ref(null)
@@ -1328,6 +1493,9 @@ const shadowTracks = computed(() => detail.value?.shadow_tracks || [])
 const selectedShadowTrackId = ref('')
 const modelGovernance = computed(() => detail.value?.model_governance || null)
 const factory = computed(() => detail.value?.factory || null)
+const exchangeCheckpoints = computed(() => detail.value?.exchange_checkpoints || [])
+const goCount = computed(() => candidates.value.filter((c) => c.verdict === 'GO').length)
+const falsifiedCount = computed(() => candidates.value.filter((c) => c.verdict === 'NO_EFFECT' || c.verdict === 'FAIL_CLOSED').length)
 
 const factoryOrthoTag = (cand) => {
   const ortho = cand?.evaluation?.factory_gates?.orthogonality
@@ -1435,8 +1603,79 @@ const handleSelectRouteFromCanvas = (routeId) => {
 
 const jumpToCandidate = (candidateId) => {
   if (!candidateId) return
-  activeTab.value = 'lab'
+  viewMode.value = 'workbench'
+  activeTab.value = 'canvas'
   handleSelectCandidateFromCanvas(candidateId)
+}
+
+const handleSelectQuestFromHub = async (questId) => {
+  viewMode.value = 'workbench'
+  activeTab.value = 'canvas'
+  await selectQuest(questId)
+}
+
+const handleCreateQuestFromHub = async (payload) => {
+  busy.value = 'create'
+  error.value = ''
+  notice.value = ''
+  try {
+    const res = await studioApi.createQuest(payload)
+    const created = res.quest
+    activeQuestId.value = created.quest_id
+    viewMode.value = 'workbench'
+    activeTab.value = 'canvas'
+    notice.value = `已创建逆向设计项目「${created.title}」。`
+    await loadBootstrap({ preserveQuest: true })
+  } catch (failure) {
+    error.value = taskErrorText(failure)
+  } finally {
+    busy.value = ''
+  }
+}
+
+const handleOpenExchange = ({ candidateId = '' } = {}) => {
+  exchangeFocusCandidateId.value = candidateId || ''
+  activeTab.value = 'exchange'
+}
+
+const reverifyCandidateById = async (candidateId) => {
+  const cand = candidates.value.find((c) => c.candidate_id === candidateId)
+  if (cand) await reverifyCandidate(cand)
+}
+
+const runCandidateJevById = async (candidateId) => {
+  const cand = candidates.value.find((c) => c.candidate_id === candidateId)
+  if (cand) await runCandidateJevSentinel(cand)
+}
+
+const handleRunNodeGuide = async ({ candidateId = '', candidateName = '', routeId = '', userPrompt = '' } = {}) => {
+  if (!quest.value) return
+  if (routeId) guideRouteId.value = routeId
+  const prefix = candidateName ? `[围绕节点 ${candidateName} (${candidateId}) 定向演进] ` : ''
+  focusNote.value = `${prefix}${userPrompt}`.trim()
+  await triggerSingleGuidance()
+}
+
+const handlePromoteExchangeMemory = async (payload) => {
+  if (!quest.value) return
+  busy.value = 'mem'
+  error.value = ''
+  try {
+    await studioApi.createMemory({
+      kind: payload.kind === 'pitfall' ? 'failure' : 'finding',
+      domain: quest.value.domain || 'general',
+      quest_id: quest.value.quest_id,
+      title: payload.title,
+      summary: payload.summary,
+      failure_boundary: payload.conclusion || '',
+    })
+    notice.value = '已将互证结论沉淀至共识与禁区库。'
+    await loadBootstrap({ preserveQuest: true })
+  } catch (failure) {
+    error.value = taskErrorText(failure)
+  } finally {
+    busy.value = ''
+  }
 }
 
 const focusMemory = async (memoryId) => {
@@ -1586,7 +1825,7 @@ const metricRows = computed(() => {
     })
 })
 
-const domainBadge = (domain) => ({ strategy: '策略逆向', network: '网络布局', math: '数学论证', learning: '跨界学习' })[domain] || '通用研究'
+const domainBadge = (domain) => ({ strategy: '量化策略', physics: '物理工程', network: '网络拓扑', math: '数学反例', learning: '跨界学习', custom: '自定义域' })[domain] || '通用逆向'
 const shortCap = (status) => ({ 实际完成自动派发并收回结果: '自动可用', 人工接手: '人工接手', 未验证: '未验证' })[status] || status || '未验证'
 const verdictLabel = (v) => ({ GO: 'GO 通过', RE_ESTIMATE: '复估候选', NO_EFFECT: '无增量', FAIL_CLOSED: '红线淘汰', PENDING: '待验证' })[v] || v
 const verdictBadgeClass = (v) => ({ GO: 'st-badge--ok', RE_ESTIMATE: 'st-badge--info', NO_EFFECT: 'st-badge--neutral', FAIL_CLOSED: 'st-badge--error', PENDING: 'st-badge--warn' })[v] || 'st-badge--neutral'
@@ -2146,8 +2385,9 @@ const copyText = async (content, successMessage = '已复制。') => {
 }
 
 const onWindowKeydown = (event) => {
-  if (event.key === 'Escape' && visualFullscreen.value) {
-    visualFullscreen.value = false
+  if (event.key === 'Escape') {
+    if (infraModalOpen.value) infraModalOpen.value = false
+    if (visualFullscreen.value) visualFullscreen.value = false
   }
 }
 
@@ -2175,7 +2415,533 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.studio-page { max-width: 1460px; padding-top: 18px; padding-bottom: 44px; display: flex; flex-direction: column; gap: 13px; }
+.studio-page {
+  max-width: 1460px;
+  padding-top: 18px;
+  padding-bottom: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.studio-page.is-workbench {
+  max-width: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+/* ── Slim Project-Rail Workbench Shell (Calm Light & Obsidian Dark) ── */
+.st-shell {
+  --sr-bg: #f8fafc;
+  --sr-surface: #ffffff;
+  --sr-surface-alt: #f1f5f9;
+  --sr-border: #e2e8f0;
+  --sr-border-strong: #cbd5e1;
+  --sr-ink: #0f172a;
+  --sr-muted: #475569;
+  --sr-subtle: #64748b;
+  --sr-accent: #0284c7;
+  --sr-accent-soft: rgba(2, 132, 199, 0.1);
+  --sr-go: #059669;
+  --sr-go-soft: rgba(5, 150, 105, 0.12);
+  --sr-bad: #e11d48;
+  --sr-bad-soft: rgba(225, 29, 72, 0.1);
+  --sr-ex: #7c3aed;
+  --sr-ex-soft: rgba(124, 58, 237, 0.1);
+  --sr-warn: #d97706;
+  --sr-warn-soft: rgba(217, 119, 6, 0.12);
+  display: flex;
+  min-height: calc(100vh - 110px);
+  background: var(--sr-bg);
+  color: var(--sr-ink);
+}
+
+:global(html[data-theme="dark"]) .st-shell {
+  --sr-bg: #070b12;
+  --sr-surface: #0b111d;
+  --sr-surface-alt: #121c2e;
+  --sr-border: rgba(148, 163, 184, 0.18);
+  --sr-border-strong: rgba(148, 163, 184, 0.34);
+  --sr-ink: #e8eef8;
+  --sr-muted: #9fb0c8;
+  --sr-subtle: #788ba6;
+  --sr-accent: #38bdf8;
+  --sr-accent-soft: rgba(56, 189, 248, 0.16);
+  --sr-go: #10b981;
+  --sr-go-soft: rgba(16, 185, 129, 0.16);
+  --sr-bad: #f43f5e;
+  --sr-bad-soft: rgba(244, 63, 94, 0.16);
+  --sr-ex: #a78bfa;
+  --sr-ex-soft: rgba(167, 139, 250, 0.16);
+  --sr-warn: #f59e0b;
+  --sr-warn-soft: rgba(245, 158, 11, 0.16);
+}
+
+.st-proj-rail {
+  width: 234px;
+  flex: none;
+  background: var(--sr-surface);
+  border-right: 1px solid var(--sr-border);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 11px;
+  gap: 12px;
+}
+
+.st-rail-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.st-hub-back {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--sr-border);
+  background: var(--sr-surface-alt);
+  color: var(--sr-ink);
+  font-size: 13px;
+  font-weight: 700;
+  transition: all 0.14s ease;
+}
+
+.st-hub-back:hover {
+  border-color: var(--sr-accent);
+  color: var(--sr-accent);
+}
+
+.st-rail-count {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sr-surface);
+  color: var(--sr-subtle);
+}
+
+.st-rail-refresh {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--sr-border);
+  background: var(--sr-surface-alt);
+  color: var(--sr-muted);
+  display: grid;
+  place-items: center;
+}
+
+.st-rail-refresh:hover {
+  border-color: var(--sr-accent);
+  color: var(--sr-accent);
+}
+
+.st-proj-card {
+  background: var(--sr-surface-alt);
+  border: 1px solid var(--sr-border);
+  border-radius: 12px;
+  padding: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.st-proj-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.st-proj-domain {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--sr-accent-soft);
+  color: var(--sr-accent);
+}
+
+.st-proj-domain.is-physics {
+  background: var(--sr-ex-soft);
+  color: var(--sr-ex);
+}
+
+.st-proj-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.st-proj-state i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.st-proj-state.is-frozen { color: var(--sr-go); }
+.st-proj-state.is-frozen i { background: var(--sr-go); }
+.st-proj-state.is-draft { color: var(--sr-warn); }
+.st-proj-state.is-draft i { background: var(--sr-warn); }
+
+.st-proj-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 750;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.st-proj-switcher {
+  width: 100%;
+  font-size: 12px !important;
+  padding: 5px 7px !important;
+  border-radius: 7px !important;
+  border: 1px solid var(--sr-border-strong) !important;
+  background: var(--sr-surface) !important;
+  color: var(--sr-muted) !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-proj-pulse {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.st-pp-item {
+  background: var(--sr-surface);
+  border: 1px solid var(--sr-border);
+  border-radius: 8px;
+  padding: 4px 6px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+}
+
+.st-pp-item span {
+  font-size: 11px;
+  color: var(--sr-subtle);
+}
+
+.st-pp-item strong {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.st-pp-item.is-go strong { color: var(--sr-go); }
+.st-pp-item.is-bad strong { color: var(--sr-bad); }
+.st-pp-item.is-ex strong { color: var(--sr-ex); }
+
+.st-rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.st-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sr-muted);
+  font-size: 13.5px;
+  font-weight: 650;
+  text-align: left;
+  transition: all 0.14s ease;
+}
+
+.st-nav-item:hover {
+  background: var(--sr-surface-alt);
+  color: var(--sr-ink);
+}
+
+.st-nav-item.is-active {
+  background: var(--sr-accent-soft);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--sr-accent);
+}
+
+.st-nav-ico {
+  font-size: 15px;
+  width: 18px;
+  text-align: center;
+}
+
+.st-nav-txt {
+  flex: 1;
+}
+
+.st-nav-cnt {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sr-surface-alt);
+  color: var(--sr-subtle);
+}
+
+.st-nav-item.is-active .st-nav-cnt {
+  background: var(--sr-surface);
+  color: var(--sr-accent);
+}
+
+.st-rail-subnote {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--sr-surface-alt);
+  border: 1px solid var(--sr-border);
+  font-size: 12px;
+  color: var(--sr-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.st-rail-subnote button {
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--sr-accent);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.st-rail-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--sr-border);
+}
+
+.st-infra-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--sr-border);
+  background: var(--sr-surface-alt);
+  color: var(--sr-muted);
+  font-size: 13px;
+  font-weight: 650;
+  transition: all 0.14s ease;
+}
+
+.st-infra-trigger:hover {
+  border-color: var(--sr-accent);
+  color: var(--sr-ink);
+}
+
+.st-infra-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.st-infra-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sr-border-strong);
+}
+
+.st-infra-dots i.is-on {
+  background: var(--sr-go);
+}
+
+/* Main Stage */
+.st-stage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.st-stage-alerts {
+  padding: 10px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.st-stage-padded {
+  padding: 18px 22px 36px;
+}
+
+.st-subbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: var(--sr-surface);
+  border: 1px solid var(--sr-border);
+  margin-bottom: 12px;
+}
+
+.st-subbar-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.st-subpill {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--sr-border);
+  background: var(--sr-surface-alt);
+  color: var(--sr-muted);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.st-subpill.is-active {
+  background: var(--sr-accent-soft);
+  border-color: var(--sr-accent);
+  color: var(--sr-accent);
+}
+
+/* Tucked Infrastructure Slide-Over Modal */
+.st-infra-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(7, 11, 18, 0.52);
+  backdrop-filter: blur(4px);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.st-infra-drawer {
+  width: min(460px, 94vw);
+  height: 100%;
+  background: var(--sr-surface);
+  border-left: 1px solid var(--sr-border-strong);
+  padding: 20px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-shadow: -16px 0 40px rgba(0, 0, 0, 0.3);
+}
+
+.st-infra-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--sr-border);
+}
+
+.st-infra-kicker {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--sr-accent);
+  letter-spacing: 0.06em;
+}
+
+.st-infra-head h3 {
+  margin: 4px 0 0;
+  font-size: 18px;
+}
+
+.st-infra-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--sr-border);
+  background: var(--sr-surface-alt);
+  color: var(--sr-muted);
+}
+
+.st-infra-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.st-infra-tile {
+  text-align: left;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--sr-border);
+  background: var(--sr-surface-alt);
+  color: var(--sr-ink);
+  transition: all 0.14s ease;
+}
+
+.st-infra-tile:hover:not(:disabled) {
+  border-color: var(--sr-accent);
+  transform: translateY(-1px);
+}
+
+.st-it-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.st-it-tag {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--sr-surface);
+  border: 1px solid var(--sr-border);
+  color: var(--sr-subtle);
+}
+
+.st-it-tag.is-ok {
+  background: var(--sr-go-soft);
+  border-color: transparent;
+  color: var(--sr-go);
+}
+
+.st-infra-tile p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--sr-muted);
+}
+
+@media (max-width: 900px) {
+  .st-shell {
+    flex-direction: column;
+  }
+  .st-proj-rail {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--sr-border);
+  }
+  .st-rail-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .st-nav-item {
+    flex: 1 1 44%;
+  }
+}
+
 .studio-page :deep(.panel),
 .studio-page :deep(.panel-accent) {
   border-radius: 8px !important;

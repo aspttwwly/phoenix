@@ -79,6 +79,11 @@ export function createStudioApi(options = {}) {
       reqOptions,
     ),
     probeDeepseekCache: (data = {}, reqOptions) => send('POST', '/deepseek/probe-cache', data, reqOptions),
+    exchangeLedger: (questId, reqOptions) => read(`/quests/${id(questId)}/exchange`, reqOptions),
+    exportExchange: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/export`, data, reqOptions),
+    previewExchangeImport: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/preview-import`, data, reqOptions),
+    importExchange: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/import`, data, reqOptions),
+    updateExchangeVerdict: (questId, checkpointId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/${id(checkpointId)}/verdict`, data, reqOptions),
   }
 }
 

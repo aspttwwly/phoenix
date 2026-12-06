@@ -351,6 +351,56 @@ STUDIO_TEMPLATES: tuple[dict[str, Any], ...] = (
             "transfer_test": "str (一道可检验是否真正理解的跨界迁移问题)",
         },
     },
+    {
+        "template_id": "physics_envelope_inverse",
+        "domain": "physics",
+        "label": "物理 / 工程包络逆向试车（适配百慕大正向互证）",
+        "short_desc": "锁定几何/功耗/可测力矩与工艺容差硬边界，接入外部科研平台（如百慕大）的正向物理推导并逐项执行工程包络证伪。",
+        "title": "分布式射流蒙皮可控姿态力矩：物理包络逆向试车",
+        "objective": "在给定的毫米级蒙皮厚度、单位功耗上限与最小可测微力阈值下，逆向证伪并筛选同时满足物理可行性与 ±5% 工艺容差裕度的构型方案，并与正向推导平台形成双向节点互证。",
+        "acceptance_criteria": [
+            "所有物理硬边界约束（厚度、微力输出、功耗比、低端连续性）全部达标",
+            "全部约束项最小安全容差裕度 >= 5.0%，防止边界工艺失稳",
+            "外部正向推导模型（如百慕大）的结论必须以可量化 spec 回传并经本验真器复核",
+        ],
+        "hard_constraints": [
+            "蒙皮集成总厚度必须 <= 2.0 mm，严禁超厚外挂",
+            "稳态平均推力必须 >= 0.03 uN（高于最低微力测力计分辨率）",
+            "单位推力热功耗指数必须 <= 1.00，低端连续调幅评分 >= 0.90",
+            "缺项或量纲/口径不明确的参数必须 Fail-Closed 拦截，严禁静默假设",
+        ],
+        "freedom_space": [
+            "自由对比单腔空气射流、串联双腔合成射流、压电微泵及脉冲等离子体构型",
+            "自由通过导出至百慕大 shared/ 发起正向机理推导，再将结果导回 Phoenix 证伪",
+        ],
+        "cross_domain_lenses": ["流体力学 / 零净质量射流", "微机电 MEMS / 压电谐振", "热管理与耗散约束", "控制论 / 低端连续可调性"],
+        "verifier_id": "physics_envelope_v1",
+        "verifier_config": {
+            "min_margin_pct": 5.0,
+            "constraints": [
+                {"metric": "skin_thickness_mm", "label": "蒙皮集成厚度", "op": "<=", "limit": 2.0, "unit": "mm", "hard": True},
+                {"metric": "avg_thrust_uN", "label": "平均可测推力", "op": ">=", "limit": 0.03, "unit": "uN", "hard": True},
+                {"metric": "power_thermal_index", "label": "推力热功耗指数", "op": "<=", "limit": 1.0, "unit": "idx", "hard": True},
+                {"metric": "low_end_continuity", "label": "低端连续调幅评分", "op": ">=", "limit": 0.90, "unit": "score", "hard": True},
+            ],
+        },
+        "gates": {"min_margin_pct": 5.0},
+        "budget": {
+            "max_rounds": 3,
+            "max_candidates": 10,
+            "max_model_calls": 6,
+            "wall_seconds": 300,
+        },
+        "spec_schema_hint": {
+            "architecture": "str (构型名称，如 'dual_cavity_air_synthetic_jet')",
+            "metrics": {
+                "skin_thickness_mm": "float (<= 2.0 mm)",
+                "avg_thrust_uN": "float (>= 0.03 uN)",
+                "power_thermal_index": "float (<= 1.0)",
+                "low_end_continuity": "float (0.0~1.0, >= 0.90)",
+            },
+        },
+    },
 )
 
 

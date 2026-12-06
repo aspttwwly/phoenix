@@ -1,0 +1,690 @@
+"""Phoenix <-> External Scientific Platforms Bidirectional Exchange Protocol (`phoenix-research-exchange/v1`).
+
+Designed for seamless node-level cross-verification between:
+- Forward scientific reasoning platforms (e.g., Alibaba Bermuda `shared/` & Reports, Gemini/Antigravity, DeepSeek)
+- Phoenix Inverse Design Crucible (frozen hard constraints, deterministic domain verifiers, G1-G7 gates, JEV sentinel)
+
+Supports:
+1. Outbound `REVERSE_DIAGNOSIS_OUT` packets (dual-format: self-contained Markdown with YAML frontmatter
+   ready to drop directly into Bermuda `shared/`, plus canonical SHA-256 machine-readable JSON).
+2. Inbound `FORWARD_DERIVATION_IN` parsing (Bermuda Markdown status reports, YAML/JSON frontmatter,
+   embedded JSON `spec` code blocks, or pure exchange JSON), with preview + optional auto-candidate
+   creation and deterministic domain verification.
+3. 4-State Cross-Verification Ledger (`CONFIRMED`, `THEORY_FALSIFIED`, `EMPIRICAL_UNEXPLAINED`,
+   `DEFINITION_DRIFT`, plus `PENDING_VERIFICATION`).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+EXCHANGE_SCHEMA = "phoenix-research-exchange/v1"
+
+VALID_VERDICT_STATES = {
+    "CONFIRMED",
+    "THEORY_FALSIFIED",
+    "EMPIRICAL_UNEXPLAINED",
+    "DEFINITION_DRIFT",
+    "PENDING_VERIFICATION",
+}
+
+VERDICT_LABELS: dict[str, str] = {
+    "CONFIRMED": "双证一致（正向推导与逆向实证吻合）",
+    "THEORY_FALSIFIED": "理论未过实证（现实硬边界证伪）",
+    "EMPIRICAL_UNEXPLAINED": "经验缺机理（实证有效但缺理论解释）",
+    "DEFINITION_DRIFT": "口径或前提漂移（需人工仲裁）",
+    "PENDING_VERIFICATION": "待逆向实证（已挂接画布节点）",
+}
+
+EXCHANGE_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS studio_exchange_checkpoints(
+ checkpoint_id TEXT PRIMARY KEY,
+ quest_id TEXT NOT NULL,
+ candidate_id TEXT,
+ direction TEXT NOT NULL,
+ source_platform TEXT NOT NULL,
+ target_platform TEXT NOT NULL,
+ verdict_state TEXT NOT NULL,
+ parent_checkpoint_id TEXT,
+ content_sha256 TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ data_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_exchange_quest ON studio_exchange_checkpoints(quest_id, created_at DESC);
+"""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:16]}"
+
+
+def _sha256_obj(obj: Any) -> str:
+    raw = json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def ensure_exchange_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(EXCHANGE_SCHEMA_SQL)
+
+
+def _compact(text: Any, limit: int = 320) -> str:
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= limit else s[: limit - 1] + "…"
+
+
+def _format_candidate_metrics_md(cand: dict[str, Any], pipe_item: dict[str, Any] | None = None) -> list[str]:
+    ev = cand.get("evaluation") or {}
+    m = ev.get("metrics") or {}
+    lines = [
+        f"- **节点标识**：`{cand.get('candidate_id')}` · **{cand.get('name')}**",
+        f"- **Phoenix 判定**：`{cand.get('verdict') or 'PENDING'}`（综合分 `{cand.get('score')}`）",
+    ]
+    if m:
+        parts = []
+        if m.get("sharpe") is not None:
+            parts.append(f"Sharpe `{m.get('sharpe')}`")
+        if m.get("cagr_pct") is not None:
+            parts.append(f"CAGR `{m.get('cagr_pct')}%`")
+        if m.get("max_drawdown") is not None:
+            dd = float(m.get("max_drawdown") or 0.0)
+            parts.append(f"MaxDD `{(dd * 100.0 if dd <= 1.0 else dd):.1f}%`")
+        if m.get("net_pnl_1x") is not None or m.get("net_pnl") is not None:
+            parts.append(f"1.0x/1.5x 净利 `{m.get('net_pnl_1x', '—')}` / `{m.get('net_pnl', '—')}`")
+        if m.get("closed_trades") is not None:
+            parts.append(f"平仓 `{m.get('closed_trades')}` 笔")
+        if not parts:
+            # Non-quant domain metrics (physics / network / custom)
+            for k, v in list(m.items())[:6]:
+                if isinstance(v, (int, float, str, bool)):
+                    parts.append(f"{k}=`{v}`")
+        if parts:
+            lines.append("- **实测核心指标**：" + " · ".join(parts))
+    if ev.get("failure_reasons"):
+        lines.append("- **未达标项 / 证伪原因**：" + "；".join(str(x) for x in ev["failure_reasons"][:5]))
+    if pipe_item:
+        grad = pipe_item.get("graduation") or {}
+        decay = pipe_item.get("decay") or {}
+        if grad.get("status"):
+            lines.append(f"- **6+1 联锁状态**：`{grad.get('status')}`（{grad.get('verdict_label') or ''}）")
+        if pipe_item.get("stage3_blind"):
+            s3 = pipe_item["stage3_blind"]
+            lines.append(
+                f"- **阶段 3 封存池唯一一次盲测**：`{pipe_item.get('lifecycle_stage')}` · "
+                f"Sharpe `{s3.get('sharpe')}` · CAGR `{s3.get('cagr_pct')}%` · DD `{round(float(s3.get('max_drawdown') or 0)*100, 1)}%` · "
+                f"衰减原因：{'；'.join(decay.get('rejection_reasons') or ['通过'])}"
+            )
+    if cand.get("hypothesis"):
+        lines.append(f"- **原假设**：{_compact(cand.get('hypothesis'), 420)}")
+    if cand.get("mechanism"):
+        lines.append(f"- **实现机理**：{_compact(cand.get('mechanism'), 420)}")
+    if cand.get("failure_conditions"):
+        lines.append(f"- **预设失效边界**：{_compact(cand.get('failure_conditions'), 320)}")
+    return lines
+
+
+def build_exchange_export_packet(
+    conn: sqlite3.Connection,
+    *,
+    quest: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    memories: list[dict[str, Any]],
+    factory_overview: dict[str, Any] | None = None,
+    candidate_id: str | None = None,
+    target_platform: str = "alibaba_bermuda_shared",
+    include_pitfalls: bool = True,
+    include_consensus: bool = True,
+    custom_question: str = "",
+    persist: bool = True,
+    actor: str = "local_owner",
+) -> dict[str, Any]:
+    """Generate a dual-format (Markdown + JSON) Research Exchange Packet ready for Bermuda `shared/` or any external model."""
+    ensure_exchange_schema(conn)
+    qid = quest["quest_id"]
+    now = _now()
+    checkpoint_id = _id("xcp")
+    target = str(target_platform or "alibaba_bermuda_shared").strip()[:64]
+
+    target_cand = None
+    if candidate_id:
+        target_cand = next((c for c in candidates if c.get("candidate_id") == candidate_id), None)
+    if target_cand is None and candidates:
+        target_cand = sorted(candidates, key=lambda c: float(c.get("score") or 0.0), reverse=True)[0]
+
+    pipe_items = ((factory_overview or {}).get("pipeline") or {}).get("items") or []
+    pipe_item = (
+        next((x for x in pipe_items if x.get("candidate_id") == (target_cand or {}).get("candidate_id")), None)
+        if target_cand
+        else None
+    )
+    raw_baselines = (factory_overview or {}).get("production_baselines") or (factory_overview or {}).get("baselines") or []
+    active_baselines = [b for b in raw_baselines if b.get("enabled")]
+
+    pitfalls = [m for m in memories if m.get("kind") == "failure"][:8] if include_pitfalls else []
+    confirmed_mems = [m for m in memories if m.get("kind") in {"success", "finding", "knowledge_card"}][:6] if include_consensus else []
+
+    default_questions = [
+        "请从第一性原理（数学 / 统计 / 物理机理）剖析当前节点的实证表现或证伪根因。",
+        "在不违背上述任何一条不可妥协硬边界的前提下，提出 1~2 个低自由度结构修正猜想及其可证伪检验条件。",
+        "若涉及可执行参数调整，请在回复末尾附带标准 ```json ... ``` 代码块（含 name、hypothesis、mechanism、failure_conditions 与 spec），以便直接导回 Phoenix 自动验真。",
+    ]
+    questions = ([custom_question.strip()] + default_questions) if custom_question.strip() else default_questions
+
+    json_packet: dict[str, Any] = {
+        "schema": EXCHANGE_SCHEMA,
+        "checkpoint_id": checkpoint_id,
+        "direction": "REVERSE_DIAGNOSIS_OUT",
+        "source_platform": "phoenix_research_studio",
+        "target_platform": target,
+        "exported_at": now,
+        "project": {
+            "quest_id": qid,
+            "title": quest.get("title"),
+            "domain": quest.get("domain"),
+            "verifier_id": quest.get("verifier_id"),
+            "status": quest.get("status"),
+            "objective": quest.get("objective"),
+            "hard_constraints": quest.get("hard_constraints") or [],
+            "acceptance_criteria": quest.get("acceptance_criteria") or [],
+            "spec_schema_hint": quest.get("spec_schema_hint") or {},
+        },
+        "active_baselines": [
+            {
+                "strategy_uid": b.get("strategy_uid"),
+                "name": b.get("name"),
+                "style_scope": b.get("style_scope"),
+                "sharpe": b.get("sharpe"),
+                "cagr_pct": b.get("cagr_pct"),
+                "max_drawdown": b.get("max_drawdown"),
+            }
+            for b in active_baselines[:6]
+        ],
+        "focus_node": (
+            {
+                "candidate_id": target_cand.get("candidate_id"),
+                "name": target_cand.get("name"),
+                "verdict": target_cand.get("verdict"),
+                "score": target_cand.get("score"),
+                "hypothesis": target_cand.get("hypothesis"),
+                "mechanism": target_cand.get("mechanism"),
+                "failure_conditions": target_cand.get("failure_conditions"),
+                "spec": target_cand.get("spec") or {},
+                "metrics": (target_cand.get("evaluation") or {}).get("metrics") or {},
+                "failure_reasons": (target_cand.get("evaluation") or {}).get("failure_reasons") or [],
+                "graduation_status": ((pipe_item or {}).get("graduation") or {}).get("status"),
+                "lifecycle_stage": (pipe_item or {}).get("lifecycle_stage"),
+                "stage3_blind": (pipe_item or {}).get("stage3_blind"),
+            }
+            if target_cand
+            else None
+        ),
+        "confirmed_consensus": [
+            {"title": m.get("title"), "summary": _compact(m.get("summary") or m.get("conclusion"), 220)}
+            for m in confirmed_mems
+        ],
+        "falsified_pitfalls": [
+            {"title": m.get("title"), "summary": _compact(m.get("summary") or m.get("conclusion"), 220)}
+            for m in pitfalls
+        ],
+        "questions_for_forward_platform": questions,
+    }
+    content_sha = _sha256_obj(json_packet)
+    json_packet["content_sha256"] = content_sha
+
+    # Build human + swarm readable Markdown briefing (ready to drop into Bermuda `shared/`)
+    md_lines = [
+        "---",
+        f"schema: {EXCHANGE_SCHEMA}",
+        f"checkpoint_id: {checkpoint_id}",
+        "direction: REVERSE_DIAGNOSIS_OUT",
+        "source_platform: phoenix_research_studio",
+        f"target_platform: {target}",
+        f"quest_id: {qid}",
+        f"domain: {quest.get('domain') or 'general'}",
+        f"verifier_id: {quest.get('verifier_id') or ''}",
+        f"focus_candidate_id: {(target_cand or {}).get('candidate_id') or ''}",
+        f"content_sha256: {content_sha}",
+        f"exported_at: {now}",
+        "---",
+        "",
+        f"# Phoenix 逆向诊断简报 · {quest.get('title')}",
+        "",
+        "> 使用说明：可将本 `.md` 文件直接上传至 **阿里百慕大 `文件 → shared/` 目录**（全蜂群智能体立即可见），或直接粘贴给任意正向科研模型。对方输出推导结论后，可在 Phoenix「跨平台互证」页一键导回并自动挂接原节点。",
+        "",
+        "## 1. 研究目标与不可妥协硬边界（Hard Invariants）",
+        f"- **项目领域 / 验真引擎**：`{quest.get('domain')}` / `{quest.get('verifier_id')}`",
+        f"- **核心目标**：{quest.get('objective') or '—'}",
+    ]
+    for hc in (quest.get("hard_constraints") or []):
+        md_lines.append(f"- **硬约束**：{hc}")
+    for ac in (quest.get("acceptance_criteria") or [])[:6]:
+        md_lines.append(f"- **验收红线**：{ac}")
+
+    if active_baselines:
+        md_lines.extend(["", "## 2. 当前在役基线红线（须正面超越或实现低相关增厚）"])
+        for b in active_baselines[:5]:
+            dd = b.get("max_drawdown")
+            dd_str = f"{float(dd)*100:.1f}%" if isinstance(dd, (int, float)) else "—"
+            md_lines.append(
+                f"- `{b.get('strategy_uid')}` **{b.get('name')}** ({b.get('style_scope')}): "
+                f"Sharpe `{b.get('sharpe')}` · CAGR `{b.get('cagr_pct')}%` · MaxDD `{dd_str}`"
+            )
+
+    if target_cand:
+        md_lines.extend(["", "## 3. 焦点节点实证与证伪证据"])
+        md_lines.extend(_format_candidate_metrics_md(target_cand, pipe_item))
+        if target_cand.get("spec"):
+            md_lines.extend(
+                [
+                    "",
+                    "### 当前可执行 Spec",
+                    "```json",
+                    json.dumps(target_cand["spec"], ensure_ascii=False, indent=2),
+                    "```",
+                ]
+            )
+
+    if confirmed_mems:
+        md_lines.extend(["", "## 4. 已证实共识机理（可复用前提）"])
+        for m in confirmed_mems:
+            md_lines.append(f"- **[已证实] {m.get('title')}**：{_compact(m.get('summary') or m.get('conclusion'), 240)}")
+
+    if pitfalls:
+        md_lines.extend(["", "## 5. 已证伪避坑红线（请勿重复踩坑）"])
+        for m in pitfalls:
+            md_lines.append(f"- **[已证伪] {m.get('title')}**：{_compact(m.get('summary') or m.get('conclusion'), 240)}")
+
+    md_lines.extend(["", "## 6. 请求上游正向平台求解与互证的问题"])
+    for idx, q_txt in enumerate(questions, 1):
+        md_lines.append(f"{idx}. {q_txt}")
+
+    if quest.get("spec_schema_hint"):
+        md_lines.extend(
+            [
+                "",
+                "## 7. 回传 Phoenix 自动验真的 Spec 字段约定（可选）",
+                "```json",
+                json.dumps(quest["spec_schema_hint"], ensure_ascii=False, indent=2),
+                "```",
+            ]
+        )
+
+    markdown = "\n".join(md_lines) + "\n"
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str((target_cand or {}).get("candidate_id") or qid))[:36]
+    filename_md = f"phoenix_to_bermuda_{slug}.md"
+    filename_json = f"phoenix_exchange_{slug}.json"
+
+    record = {
+        "checkpoint_id": checkpoint_id,
+        "quest_id": qid,
+        "candidate_id": (target_cand or {}).get("candidate_id") or "",
+        "candidate_name": (target_cand or {}).get("name") or "",
+        "direction": "REVERSE_DIAGNOSIS_OUT",
+        "source_platform": "phoenix_research_studio",
+        "target_platform": target,
+        "verdict_state": "PENDING_VERIFICATION",
+        "verdict_label": VERDICT_LABELS["PENDING_VERIFICATION"],
+        "parent_checkpoint_id": "",
+        "title": f"导出诊断简报 · {(target_cand or {}).get('name') or quest.get('title')}",
+        "summary": _compact(custom_question or ((target_cand or {}).get("evaluation") or {}).get("summary") or quest.get("objective"), 280),
+        "claims": [],
+        "extracted_specs_count": 0,
+        "content_sha256": content_sha,
+        "filename_md": filename_md,
+        "filename_json": filename_json,
+        "actor": actor,
+        "created_at": now,
+        "updated_at": now,
+    }
+    if persist:
+        conn.execute(
+            """INSERT INTO studio_exchange_checkpoints(
+               checkpoint_id, quest_id, candidate_id, direction, source_platform, target_platform,
+               verdict_state, parent_checkpoint_id, content_sha256, created_at, data_json
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                checkpoint_id,
+                qid,
+                record["candidate_id"],
+                record["direction"],
+                record["source_platform"],
+                record["target_platform"],
+                record["verdict_state"],
+                record["parent_checkpoint_id"],
+                content_sha,
+                now,
+                json.dumps(record, ensure_ascii=False),
+            ),
+        )
+
+    return {
+        "checkpoint": record,
+        "markdown": markdown,
+        "json_packet": json_packet,
+        "filename_md": filename_md,
+        "filename_json": filename_json,
+        "content_sha256": content_sha,
+    }
+
+
+def _extract_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    clean = text.lstrip("\ufeff")
+    if not clean.startswith("---"):
+        return {}, clean
+    m = re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)", clean, flags=re.DOTALL)
+    if not m:
+        return {}, clean
+    fm: dict[str, str] = {}
+    for line in m.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            fm[k.strip().lower()] = v.strip().strip('"').strip("'")
+    return fm, clean[m.end() :]
+
+
+def _extract_json_blocks(text: str) -> list[Any]:
+    blocks: list[Any] = []
+    # 1. Whole-document JSON
+    stripped = text.strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            blocks.append(json.loads(stripped))
+            return blocks
+        except ValueError:
+            pass
+    # 2. Fenced ```json ... ``` blocks
+    for m in re.finditer(r"```(?:json)?\s*\r?\n(.*?)\r?\n```", text, flags=re.DOTALL | re.IGNORECASE):
+        chunk = m.group(1).strip()
+        if not chunk or not chunk.startswith(("{", "[")):
+            continue
+        try:
+            blocks.append(json.loads(chunk))
+        except ValueError:
+            continue
+    return blocks
+
+
+def parse_external_derivation(
+    raw_text: str,
+    *,
+    source_platform: str = "alibaba_bermuda",
+    filename: str = "",
+) -> dict[str, Any]:
+    """Parse an inbound Bermuda Markdown report, YAML frontmatter, or JSON exchange payload."""
+    clean_text = str(raw_text or "").lstrip("\ufeff").strip()
+    if not clean_text:
+        raise ValueError("导入内容为空，请粘贴外部科研平台推导文本或上传 .md/.json 文件。")
+
+    fm, body = _extract_frontmatter(clean_text)
+    json_blocks = _extract_json_blocks(body)
+
+    detected_platform = fm.get("source_platform") or source_platform or "alibaba_bermuda"
+    parent_cp = fm.get("parent_checkpoint_id") or fm.get("checkpoint_id") or ""
+    parent_cand = fm.get("focus_candidate_id") or fm.get("parent_candidate_id") or ""
+
+    # Title extraction
+    title = fm.get("title") or ""
+    if not title:
+        for line in body.splitlines():
+            s = line.strip()
+            if s.startswith("#"):
+                title = re.sub(r"^#+\s*", "", s).strip()[:120]
+                break
+    if not title:
+        title = (filename.rsplit(".", 1)[0] if filename else "") or _compact(body, 64) or "外部正向推导回传"
+
+    # Claims / key bullets extraction
+    claims: list[str] = []
+    risk_notes: list[str] = []
+    for line in body.splitlines():
+        s = line.strip()
+        if not s or s.startswith("```"):
+            continue
+        if re.match(r"^([-*•]|\d+[.)])\s+", s):
+            item = re.sub(r"^([-*•]|\d+[.)])\s+", "", s).strip()
+            if len(item) >= 8:
+                if any(k in item for k in ("风险", "瓶颈", "失效", "证伪", "不可达", "限制", "前提", "未证明")):
+                    risk_notes.append(_compact(item, 240))
+                else:
+                    claims.append(_compact(item, 240))
+
+    # Extract executable candidate proposals / specs from JSON blocks
+    extracted_proposals: list[dict[str, Any]] = []
+    for blk in json_blocks:
+        items = blk if isinstance(blk, list) else [blk]
+        for obj in items:
+            if not isinstance(obj, dict):
+                continue
+            if obj.get("schema") == EXCHANGE_SCHEMA:
+                detected_platform = str(obj.get("source_platform") or detected_platform)
+                parent_cp = str(obj.get("parent_checkpoint_id") or obj.get("checkpoint_id") or parent_cp)
+                if isinstance(obj.get("claims"), list):
+                    for c in obj["claims"]:
+                        if str(c).strip():
+                            claims.append(_compact(c, 240))
+                if isinstance(obj.get("proposals"), list):
+                    for pr in obj["proposals"]:
+                        if isinstance(pr, dict) and isinstance(pr.get("spec"), dict):
+                            extracted_proposals.append(pr)
+                elif isinstance(obj.get("focus_node"), dict) and isinstance(obj["focus_node"].get("spec"), dict):
+                    extracted_proposals.append(obj["focus_node"])
+                continue
+            if isinstance(obj.get("spec"), dict) and obj["spec"]:
+                extracted_proposals.append(
+                    {
+                        "name": str(obj.get("name") or obj.get("title") or title)[:90],
+                        "cross_domain_lens": str(obj.get("cross_domain_lens") or f"外部正向推导 ({detected_platform})")[:90],
+                        "hypothesis": str(obj.get("hypothesis") or (claims[0] if claims else _compact(body, 280)))[:600],
+                        "mechanism": str(obj.get("mechanism") or "; ".join(claims[:3]) or _compact(body, 400))[:800],
+                        "failure_conditions": str(obj.get("failure_conditions") or "; ".join(risk_notes[:2]) or "须通过 Phoenix 领域验真与红线校验")[:400],
+                        "spec": obj["spec"],
+                    }
+                )
+            elif obj and not any(k in obj for k in ("schema", "checkpoint_id", "project", "questions_for_forward_platform")):
+                # Bare parameter spec dict (e.g. {"w_mom": ..., "dd_smooth_span": ...} or physics params)
+                scalar_vals = sum(1 for v in obj.values() if isinstance(v, (int, float, bool, str, list, type(None))))
+                if scalar_vals >= 2 and scalar_vals == len(obj):
+                    extracted_proposals.append(
+                        {
+                            "name": f"{title[:56]} · 推导方案",
+                            "cross_domain_lens": f"外部正向推导 ({detected_platform})",
+                            "hypothesis": (claims[0] if claims else _compact(body, 280)),
+                            "mechanism": "; ".join(claims[:3]) or _compact(body, 400),
+                            "failure_conditions": "; ".join(risk_notes[:2]) or "须通过 Phoenix 硬约束与样本外验真",
+                            "spec": obj,
+                        }
+                    )
+
+    # Deduplicate claims preserving order
+    seen_c: set[str] = set()
+    uniq_claims: list[str] = []
+    for c in claims:
+        if c not in seen_c:
+            seen_c.add(c)
+            uniq_claims.append(c)
+
+    # Plain summary text (strip fenced json blocks)
+    prose = re.sub(r"```.*?```", "", body, flags=re.DOTALL).strip()
+    summary = _compact(prose, 480)
+
+    confidence = "high" if (fm or extracted_proposals or len(uniq_claims) >= 2) else "medium"
+    return {
+        "schema": EXCHANGE_SCHEMA,
+        "title": title,
+        "source_platform": detected_platform,
+        "filename": filename,
+        "parent_checkpoint_id": parent_cp,
+        "parent_candidate_id": parent_cand,
+        "summary": summary,
+        "claims": uniq_claims[:12],
+        "risk_notes": risk_notes[:8],
+        "extracted_proposals": extracted_proposals[:5],
+        "parse_confidence": confidence,
+        "content_sha256": hashlib.sha256(clean_text.encode("utf-8")).hexdigest(),
+    }
+
+
+def _infer_verdict_from_candidates(created_candidates: list[dict[str, Any]], requested_state: str = "") -> str:
+    req = str(requested_state or "").strip().upper()
+    if req in VALID_VERDICT_STATES:
+        return req
+    if not created_candidates:
+        return "PENDING_VERIFICATION"
+    verdicts = [str(c.get("verdict") or "").upper() for c in created_candidates]
+    if any(v == "GO" for v in verdicts):
+        return "CONFIRMED"
+    if any(v == "FAIL_CLOSED" for v in verdicts):
+        return "DEFINITION_DRIFT"
+    if any(v in {"NO_EFFECT", "RE_ESTIMATE"} for v in verdicts):
+        return "THEORY_FALSIFIED"
+    return "PENDING_VERIFICATION"
+
+
+def import_exchange_derivation(
+    conn: sqlite3.Connection,
+    *,
+    quest: dict[str, Any],
+    raw_text: str,
+    source_platform: str = "alibaba_bermuda",
+    filename: str = "",
+    parent_candidate_id: str = "",
+    parent_checkpoint_id: str = "",
+    verdict_state: str = "",
+    note: str = "",
+    create_candidates_fn: Callable[[list[dict[str, Any]], str], list[dict[str, Any]]] | None = None,
+    auto_create_candidate: bool = True,
+    actor: str = "local_owner",
+) -> dict[str, Any]:
+    """Persist an inbound external derivation checkpoint and optionally materialize & verify extracted proposals."""
+    ensure_exchange_schema(conn)
+    parsed = parse_external_derivation(raw_text, source_platform=source_platform, filename=filename)
+    qid = quest["quest_id"]
+    now = _now()
+    checkpoint_id = _id("xcp")
+    eff_parent_cp = parent_checkpoint_id.strip() or parsed.get("parent_checkpoint_id") or ""
+    eff_parent_cand = parent_candidate_id.strip() or parsed.get("parent_candidate_id") or ""
+
+    created_candidates: list[dict[str, Any]] = []
+    if auto_create_candidate and create_candidates_fn and parsed["extracted_proposals"]:
+        src_lbl = f"外部科研互证 · {parsed['source_platform']} ({checkpoint_id[:10]})"
+        created_candidates = create_candidates_fn(parsed["extracted_proposals"], src_lbl)
+
+    final_verdict = _infer_verdict_from_candidates(created_candidates, verdict_state)
+    linked_cand_id = (
+        created_candidates[0].get("candidate_id") if created_candidates else eff_parent_cand
+    )
+    linked_cand_name = (
+        created_candidates[0].get("name") if created_candidates else ""
+    )
+
+    record = {
+        "checkpoint_id": checkpoint_id,
+        "quest_id": qid,
+        "candidate_id": linked_cand_id or "",
+        "candidate_name": linked_cand_name or "",
+        "parent_candidate_id": eff_parent_cand,
+        "direction": "FORWARD_DERIVATION_IN",
+        "source_platform": parsed["source_platform"],
+        "target_platform": "phoenix_research_studio",
+        "verdict_state": final_verdict,
+        "verdict_label": VERDICT_LABELS.get(final_verdict, final_verdict),
+        "parent_checkpoint_id": eff_parent_cp,
+        "title": parsed["title"],
+        "summary": parsed["summary"],
+        "claims": parsed["claims"],
+        "risk_notes": parsed["risk_notes"],
+        "extracted_specs_count": len(parsed["extracted_proposals"]),
+        "created_candidate_ids": [c.get("candidate_id") for c in created_candidates if c.get("candidate_id")],
+        "created_candidate_verdicts": [
+            {"candidate_id": c.get("candidate_id"), "name": c.get("name"), "verdict": c.get("verdict"), "score": c.get("score")}
+            for c in created_candidates
+        ],
+        "note": _compact(note, 500),
+        "filename": filename,
+        "content_sha256": parsed["content_sha256"],
+        "actor": actor,
+        "created_at": now,
+        "updated_at": now,
+    }
+    conn.execute(
+        """INSERT INTO studio_exchange_checkpoints(
+           checkpoint_id, quest_id, candidate_id, direction, source_platform, target_platform,
+           verdict_state, parent_checkpoint_id, content_sha256, created_at, data_json
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            checkpoint_id,
+            qid,
+            record["candidate_id"],
+            record["direction"],
+            record["source_platform"],
+            record["target_platform"],
+            record["verdict_state"],
+            record["parent_checkpoint_id"],
+            record["content_sha256"],
+            now,
+            json.dumps(record, ensure_ascii=False),
+        ),
+    )
+    return {
+        "checkpoint": record,
+        "parsed": parsed,
+        "created_candidates": created_candidates,
+    }
+
+
+def list_exchange_checkpoints(conn: sqlite3.Connection, quest_id: str, limit: int = 60) -> list[dict[str, Any]]:
+    ensure_exchange_schema(conn)
+    rows = conn.execute(
+        """SELECT data_json FROM studio_exchange_checkpoints
+           WHERE quest_id=? ORDER BY created_at DESC LIMIT ?""",
+        (quest_id, max(1, min(200, int(limit)))),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for (dj,) in rows:
+        try:
+            rec = json.loads(dj)
+            rec["verdict_label"] = VERDICT_LABELS.get(rec.get("verdict_state", ""), rec.get("verdict_state", ""))
+            out.append(rec)
+        except ValueError:
+            continue
+    return out
+
+
+def update_exchange_verdict(
+    conn: sqlite3.Connection,
+    checkpoint_id: str,
+    *,
+    verdict_state: str,
+    note: str = "",
+    actor: str = "local_owner",
+) -> dict[str, Any] | None:
+    ensure_exchange_schema(conn)
+    vs = str(verdict_state or "").strip().upper()
+    if vs not in VALID_VERDICT_STATES:
+        raise ValueError(f"不支持的互证状态：{verdict_state}（仅支持 {', '.join(sorted(VALID_VERDICT_STATES))}）")
+    row = conn.execute(
+        "SELECT data_json FROM studio_exchange_checkpoints WHERE checkpoint_id=?",
+        (checkpoint_id,),
+    ).fetchone()
+    if not row:
+        return None
+    rec = json.loads(row[0])
+    rec["verdict_state"] = vs
+    rec["verdict_label"] = VERDICT_LABELS[vs]
+    if note is not None and str(note).strip():
+        rec["note"] = _compact(note, 500)
+    rec["updated_at"] = _now()
+    rec["updated_by"] = actor
+    conn.execute(
+        "UPDATE studio_exchange_checkpoints SET verdict_state=?, data_json=? WHERE checkpoint_id=?",
+        (vs, json.dumps(rec, ensure_ascii=False), checkpoint_id),
+    )
+    return rec

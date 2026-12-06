@@ -230,6 +230,44 @@ class StudioFactoryBaselineTrackImportRequest(CollaborationRequest):
     merge_mode: Literal["replace", "append"] = "replace"
 
 
+class StudioExchangeExportRequest(CollaborationRequest):
+    candidate_id: str | None = Field(default=None, max_length=80)
+    target_platform: str = Field(default="alibaba_bermuda_shared", max_length=80)
+    include_pitfalls: bool = True
+    include_consensus: bool = True
+    custom_question: str = Field(default="", max_length=2000)
+    persist: bool = True
+
+
+class StudioExchangePreviewRequest(CollaborationRequest):
+    raw_text: str = Field(min_length=1, max_length=300000)
+    source_platform: str = Field(default="alibaba_bermuda", max_length=80)
+    filename: str = Field(default="", max_length=200)
+
+
+class StudioExchangeImportRequest(CollaborationRequest):
+    raw_text: str = Field(min_length=1, max_length=300000)
+    source_platform: str = Field(default="alibaba_bermuda", max_length=80)
+    filename: str = Field(default="", max_length=200)
+    parent_candidate_id: str = Field(default="", max_length=80)
+    parent_checkpoint_id: str = Field(default="", max_length=80)
+    verdict_state: str = Field(default="", max_length=40)
+    note: str = Field(default="", max_length=500)
+    auto_create_candidate: bool = True
+    auto_verify: bool = True
+
+
+class StudioExchangeVerdictRequest(CollaborationRequest):
+    verdict_state: Literal[
+        "CONFIRMED",
+        "THEORY_FALSIFIED",
+        "EMPIRICAL_UNEXPLAINED",
+        "DEFINITION_DRIFT",
+        "PENDING_VERIFICATION",
+    ]
+    note: str = Field(default="", max_length=500)
+
+
 @router.get("/bootstrap")
 async def studio_bootstrap(
     _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
@@ -806,4 +844,90 @@ async def probe_studio_deepseek_cache(
         deterministic=request.deterministic,
         seed=request.seed,
         quest_id=request.quest_id,
+    )
+
+
+@router.get("/quests/{quest_id}/exchange")
+async def get_studio_exchange_ledger(
+    quest_id: str,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.list_research_exchange, quest_id)
+
+
+@router.post("/quests/{quest_id}/exchange/export")
+async def export_studio_exchange_packet(
+    quest_id: str,
+    request: StudioExchangeExportRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.export_research_exchange,
+        quest_id,
+        candidate_id=request.candidate_id,
+        target_platform=request.target_platform,
+        include_pitfalls=request.include_pitfalls,
+        include_consensus=request.include_consensus,
+        custom_question=request.custom_question,
+        persist=request.persist,
+        actor=context.actor,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/preview-import")
+async def preview_studio_exchange_import(
+    quest_id: str,
+    request: StudioExchangePreviewRequest,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.preview_research_exchange_import,
+        quest_id,
+        raw_text=request.raw_text,
+        source_platform=request.source_platform,
+        filename=request.filename,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/import")
+async def import_studio_exchange_derivation(
+    quest_id: str,
+    request: StudioExchangeImportRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.import_research_exchange,
+        quest_id,
+        raw_text=request.raw_text,
+        source_platform=request.source_platform,
+        filename=request.filename,
+        parent_candidate_id=request.parent_candidate_id,
+        parent_checkpoint_id=request.parent_checkpoint_id,
+        verdict_state=request.verdict_state,
+        note=request.note,
+        auto_create_candidate=request.auto_create_candidate,
+        auto_verify=request.auto_verify,
+        actor=context.actor,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/{checkpoint_id}/verdict")
+async def update_studio_exchange_verdict(
+    quest_id: str,
+    checkpoint_id: str,
+    request: StudioExchangeVerdictRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.update_research_exchange_verdict,
+        quest_id,
+        checkpoint_id,
+        verdict_state=request.verdict_state,
+        note=request.note,
+        actor=context.actor,
     )

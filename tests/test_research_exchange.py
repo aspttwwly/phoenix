@@ -1,0 +1,295 @@
+"""Unit & HTTP integration tests for Phoenix Research Exchange v1 and Physics Envelope Verifier."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from collaboration.store import CollaborationStore
+from collaboration.studio_service import StudioService
+from collaboration.studio_templates import get_template
+from collaboration.studio_verifiers import run_verifier
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+class PhysicsEnvelopeVerifierTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tpl = get_template("physics_envelope_inverse")
+        assert self.tpl is not None
+        self.contract = {
+            "verifier_config": self.tpl["verifier_config"],
+            "gates": self.tpl["gates"],
+        }
+
+    def test_physics_envelope_go_with_safety_margin(self) -> None:
+        res = run_verifier(
+            "physics_envelope_v1",
+            {
+                "architecture": "dual_cavity_air_synthetic_jet",
+                "metrics": {
+                    "skin_thickness_mm": 1.65,     # <= 2.0 (17.5% margin)
+                    "avg_thrust_uN": 0.048,        # >= 0.03 (60% margin)
+                    "power_thermal_index": 0.72,   # <= 1.0 (28% margin)
+                    "low_end_continuity": 0.96,    # >= 0.90 (6.7% margin)
+                },
+            },
+            self.contract,
+        )
+        self.assertEqual(res["verdict"], "GO")
+        self.assertTrue(res["passed"])
+        self.assertEqual(res["metrics"]["constraints_passed"], 4)
+        self.assertEqual(res["metrics"]["hard_violations"], 0)
+        self.assertGreaterEqual(res["metrics"]["min_margin_pct"], 5.0)
+
+    def test_physics_envelope_re_estimate_on_razor_thin_margin(self) -> None:
+        res = run_verifier(
+            "physics_envelope_v1",
+            {
+                "metrics": {
+                    "skin_thickness_mm": 1.98,     # <= 2.0 (only 1.0% margin < 5%)
+                    "avg_thrust_uN": 0.045,
+                    "power_thermal_index": 0.80,
+                    "low_end_continuity": 0.96,
+                }
+            },
+            self.contract,
+        )
+        self.assertEqual(res["verdict"], "RE_ESTIMATE")
+        self.assertFalse(res["passed"])
+        self.assertEqual(res["metrics"]["hard_violations"], 0)
+        self.assertLess(res["metrics"]["min_margin_pct"], 5.0)
+
+    def test_physics_envelope_falsifies_hard_violation(self) -> None:
+        res = run_verifier(
+            "physics_envelope_v1",
+            {
+                "metrics": {
+                    "skin_thickness_mm": 2.6,      # violates <= 2.0 mm!
+                    "avg_thrust_uN": 0.05,
+                    "power_thermal_index": 0.80,
+                    "low_end_continuity": 0.95,
+                }
+            },
+            self.contract,
+        )
+        self.assertEqual(res["verdict"], "NO_EFFECT")
+        self.assertFalse(res["passed"])
+        self.assertEqual(res["metrics"]["hard_violations"], 1)
+        self.assertTrue(any("蒙皮集成厚度" in r for r in res["failure_reasons"]))
+
+    def test_physics_envelope_fail_closed_when_metric_missing(self) -> None:
+        res = run_verifier(
+            "physics_envelope_v1",
+            {"metrics": {"skin_thickness_mm": 1.5, "avg_thrust_uN": 0.05}},
+            self.contract,
+        )
+        self.assertEqual(res["verdict"], "FAIL_CLOSED")
+        self.assertFalse(res["passed"])
+        self.assertTrue(any("power_thermal_index" in r for r in res["failure_reasons"]))
+
+
+class ResearchExchangeRoundTripTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = CollaborationStore(Path(self.tmp.name) / "studio_exchange.sqlite3")
+        self.service = StudioService(self.store, REPO_ROOT)
+
+    def test_export_and_import_bermuda_report_auto_verifies_and_infers_verdict(self) -> None:
+        q = self.service.create_quest(template_id="physics_envelope_inverse")
+        qid = q["quest_id"]
+        self.service.freeze_quest(qid)
+
+        # 1) Export outbound briefing for Alibaba Bermuda shared/
+        exp = self.service.export_research_exchange(
+            qid,
+            target_platform="alibaba_bermuda_shared",
+            custom_question="请推导串联双腔空气射流在 2.0mm 蒙皮厚度内的平均推力与低端连续性上界。",
+            persist=True,
+        )
+        self.assertIn("schema: phoenix-research-exchange/v1", exp["markdown"])
+        self.assertIn("direction: REVERSE_DIAGNOSIS_OUT", exp["markdown"])
+        self.assertIn("target_platform: alibaba_bermuda_shared", exp["markdown"])
+        self.assertIn("2.0 mm", exp["markdown"])
+        self.assertTrue(exp["filename_md"].endswith(".md"))
+        self.assertEqual(len(exp["content_sha256"]), 64)
+
+        # 2) Import an Alibaba Bermuda status report with embedded JSON spec that PASSES hard bounds -> CONFIRMED
+        bermuda_pass_md = """# 状态报告 S1：串联双腔空气射流进入可测区间
+
+## 核心结论
+- 结论 1：串联双腔合成射流在破坏半波对称后，可在 1.75mm 蒙皮厚度内输出 0.045 uN 稳态平均推力。
+- 结论 2：压电膜低频占空比调制可维持 0.96 的低端连续调幅评分。
+
+## 风险与边界
+- 风险：当高频驱动超过 1.8 kHz 时局部温升导致热功耗指数逼近 0.95。
+
+```json
+{
+  "name": "百慕大推导 · 串联双腔空气射流构型",
+  "hypothesis": "半波非对称双腔可突破单腔推力瓶颈并满足毫米级蒙皮厚度",
+  "spec": {
+    "architecture": "dual_cavity_air_synthetic_jet",
+    "metrics": {
+      "skin_thickness_mm": 1.75,
+      "avg_thrust_uN": 0.045,
+      "power_thermal_index": 0.78,
+      "low_end_continuity": 0.96
+    }
+  }
+}
+```
+"""
+        prev = self.service.preview_research_exchange_import(
+            qid, raw_text=bermuda_pass_md, source_platform="alibaba_bermuda", filename="status_s1.md"
+        )
+        self.assertEqual(len(prev["parsed"]["extracted_proposals"]), 1)
+        self.assertGreaterEqual(len(prev["parsed"]["claims"]), 2)
+
+        imp_ok = self.service.import_research_exchange(
+            qid,
+            raw_text=bermuda_pass_md,
+            source_platform="alibaba_bermuda",
+            filename="status_s1.md",
+            parent_checkpoint_id=exp["checkpoint"]["checkpoint_id"],
+            auto_create_candidate=True,
+            auto_verify=True,
+        )
+        self.assertEqual(len(imp_ok["created_candidates"]), 1)
+        self.assertEqual(imp_ok["created_candidates"][0]["verdict"], "GO")
+        self.assertEqual(imp_ok["checkpoint"]["verdict_state"], "CONFIRMED")
+
+        # 3) Import a Bermuda proposal that FAILS thickness hard bound -> THEORY_FALSIFIED
+        bermuda_fail_md = """# 状态报告 S2：深空脉冲等离子体微推力器
+- 结论：真空中脉冲等离子体比冲高，但毫米级封装厚度达 3.4 mm。
+
+```json
+{
+  "name": "百慕大推导 · 脉冲等离子体微推进",
+  "spec": {
+    "architecture": "micro_ppt",
+    "metrics": {
+      "skin_thickness_mm": 3.4,
+      "avg_thrust_uN": 0.12,
+      "power_thermal_index": 0.90,
+      "low_end_continuity": 0.92
+    }
+  }
+}
+```
+"""
+        imp_bad = self.service.import_research_exchange(
+            qid,
+            raw_text=bermuda_fail_md,
+            source_platform="alibaba_bermuda",
+            auto_create_candidate=True,
+            auto_verify=True,
+        )
+        self.assertEqual(imp_bad["created_candidates"][0]["verdict"], "NO_EFFECT")
+        self.assertEqual(imp_bad["checkpoint"]["verdict_state"], "THEORY_FALSIFIED")
+
+        # 4) Verify Project Hub counters and Quest Detail exchange_checkpoints
+        quests = self.service.list_quests()
+        q_row = next(item for item in quests if item["quest_id"] == qid)
+        self.assertEqual(q_row["go_count"], 1)
+        self.assertEqual(q_row["falsified_count"], 1)
+        self.assertEqual(q_row["exchange_count"], 3)
+
+        detail = self.service.get_quest_detail(qid)
+        self.assertEqual(len(detail["exchange_checkpoints"]), 3)
+
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "optional FastAPI dependency")
+    def test_exchange_http_endpoints_end_to_end(self) -> None:
+        from fastapi.testclient import TestClient
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+
+        q = self.service.create_quest(template_id="physics_envelope_inverse")
+        qid = q["quest_id"]
+        self.service.freeze_quest(qid)
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+            n = 0
+
+            def hdr() -> dict[str, str]:
+                nonlocal n
+                n += 1
+                return {"X-Phoenix-CSRF": csrf, "Idempotency-Key": f"xch-http-{n}"}
+
+            # 1) Export
+            r_exp = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/export",
+                json={"target_platform": "alibaba_bermuda_shared", "custom_question": "测试互证导出"},
+                headers=hdr(),
+            )
+            self.assertEqual(r_exp.status_code, 200, r_exp.text)
+            cp_out = r_exp.json()["checkpoint"]["checkpoint_id"]
+            self.assertIn("phoenix-research-exchange/v1", r_exp.json()["markdown"])
+
+            # 2) Preview import
+            raw_doc = "# 百慕大结论\n- 声称单腔构型可稳定达标\n```json\n" + json.dumps(
+                {
+                    "name": "单腔实验方案",
+                    "spec": {
+                        "metrics": {
+                            "skin_thickness_mm": 1.6,
+                            "avg_thrust_uN": 0.04,
+                            "power_thermal_index": 0.75,
+                            "low_end_continuity": 0.97,
+                        }
+                    },
+                },
+                ensure_ascii=False,
+            ) + "\n```"
+            r_prev = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/preview-import",
+                json={"raw_text": raw_doc, "source_platform": "alibaba_bermuda"},
+                headers=hdr(),
+            )
+            self.assertEqual(r_prev.status_code, 200, r_prev.text)
+            self.assertEqual(len(r_prev.json()["parsed"]["extracted_proposals"]), 1)
+
+            # 3) Import + Auto verify
+            r_imp = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/import",
+                json={
+                    "raw_text": raw_doc,
+                    "source_platform": "alibaba_bermuda",
+                    "parent_checkpoint_id": cp_out,
+                    "auto_create_candidate": True,
+                    "auto_verify": True,
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_imp.status_code, 200, r_imp.text)
+            cp_in = r_imp.json()["checkpoint"]["checkpoint_id"]
+            self.assertEqual(r_imp.json()["checkpoint"]["verdict_state"], "CONFIRMED")
+
+            # 4) Update 4-state verdict
+            r_upd = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/{cp_in}/verdict",
+                json={"verdict_state": "DEFINITION_DRIFT", "note": "人工复核发现功耗口径定义不一致"},
+                headers=hdr(),
+            )
+            self.assertEqual(r_upd.status_code, 200, r_upd.text)
+            self.assertEqual(r_upd.json()["checkpoint"]["verdict_state"], "DEFINITION_DRIFT")
+
+            # 5) Ledger GET
+            r_list = client.get(f"/api/collaboration/studio/quests/{qid}/exchange")
+            self.assertEqual(r_list.status_code, 200, r_list.text)
+            self.assertEqual(len(r_list.json()["checkpoints"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

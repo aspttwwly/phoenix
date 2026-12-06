@@ -1790,6 +1790,12 @@ VERIFIER_CATALOG: tuple[dict[str, str], ...] = (
         "description": "校验跨学科来源、结构同构映射、显式失效边界与迁移反例题是否完备。",
     },
     {
+        "verifier_id": "physics_envelope_v1",
+        "label": "物理 / 工程包络硬边界与容差敏感性验证器",
+        "domain": "physics",
+        "description": "面向物理、材料与飞行器/硬件逆向设计：逐项校核物理包络硬约束（<= / >= / 区间）与 ±容差安全裕度，天然适配与百慕大正向机理推导互证。",
+    },
+    {
         "verifier_id": "external_python_v1",
         "label": "通用外部 Python 验证脚本（--request / --output）",
         "domain": "custom",
@@ -2470,6 +2476,201 @@ def verify_right_trend(candidate_spec: dict[str, Any], contract: dict[str, Any])
     }
 
 
+def verify_physics_envelope(candidate_spec: dict[str, Any], contract: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic engineering & physics envelope verifier with tolerance margin checks.
+
+    Evaluates numeric metrics in `candidate_spec` (either under `candidate_spec["metrics"]` or
+    top-level numeric keys) against `contract["verifier_config"]["constraints"]`.
+    Each constraint supports:
+      {"metric": str, "label": str, "op": "<="|">="|"<"|">"|"between",
+       "limit": float (or "low"/"high"), "unit": str, "hard": bool, "tolerance_pct": float}
+    """
+    vcfg = contract.get("verifier_config") or {}
+    constraints = vcfg.get("constraints") or []
+    spec_metrics_raw = candidate_spec.get("metrics") if isinstance(candidate_spec.get("metrics"), dict) else {}
+    measured: dict[str, float] = {}
+    for src in (candidate_spec, spec_metrics_raw):
+        if not isinstance(src, dict):
+            continue
+        for k, v in src.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
+                measured[str(k)] = float(v)
+
+    # Support optional safe derived formulas in verifier_config.derived_formulas
+    derived_formulas = vcfg.get("derived_formulas") or {}
+    if isinstance(derived_formulas, dict):
+        for name, expr in derived_formulas.items():
+            if str(name) not in measured and isinstance(expr, str) and expr.strip():
+                try:
+                    measured[str(name)] = _safe_eval_expr(expr, measured)
+                except Exception:
+                    pass
+
+    default_tol = float((contract.get("gates") or {}).get("min_margin_pct", vcfg.get("min_margin_pct", 5.0)))
+    if not constraints:
+        if not measured:
+            return {
+                "schema": SCHEMA,
+                "verifier_id": "physics_envelope_v1",
+                "passed": False,
+                "verdict": "FAIL_CLOSED",
+                "score": -100.0,
+                "summary": "候选方案缺少可核验的物理/工程数值参数（metrics 为空），已拒绝放行。",
+                "metrics": {"constraints_passed": 0, "constraints_total": 0},
+                "gates": [{"name": "物理数值 spec 非空校验", "passed": False, "actual": "empty", "threshold": ">=1 numeric metric"}],
+                "checks": [],
+                "failure_reasons": ["未提供可核验的数值指标字段"],
+            }
+        return {
+            "schema": SCHEMA,
+            "verifier_id": "physics_envelope_v1",
+            "passed": True,
+            "verdict": "RE_ESTIMATE",
+            "score": 45.0,
+            "summary": f"已记录 {len(measured)} 项数值指标，但课题契约尚未配置包络硬约束列表（verifier_config.constraints）。",
+            "metrics": {**measured, "constraints_passed": 0, "constraints_total": 0},
+            "gates": [{"name": "契约约束配置完备性", "passed": False, "actual": "0 constraints", "threshold": ">=1 constraint"}],
+            "checks": [],
+            "failure_reasons": ["请在课题契约 verifier_config.constraints 中补充硬约束上下界"],
+        }
+
+    gates: list[dict[str, Any]] = []
+    checks: list[dict[str, Any]] = []
+    failures: list[str] = []
+    missing_fields: list[str] = []
+    hard_violations = 0
+    soft_violations = 0
+    passed_count = 0
+    margins: list[float] = []
+
+    for c in constraints:
+        if not isinstance(c, dict):
+            continue
+        metric_key = str(c.get("metric") or "").strip()
+        if not metric_key:
+            continue
+        label = str(c.get("label") or metric_key)
+        op = str(c.get("op") or "<=").strip()
+        unit = str(c.get("unit") or "").strip()
+        hard = bool(c.get("hard", True))
+        tol_pct = float(c.get("tolerance_pct", default_tol))
+
+        if metric_key not in measured:
+            missing_fields.append(metric_key)
+            failures.append(f"缺少必填物理量 `{metric_key}`（{label}）")
+            gates.append({"name": label, "passed": False, "actual": "缺失", "threshold": f"{op} {c.get('limit', c.get('low'))} {unit}".strip()})
+            continue
+
+        val = measured[metric_key]
+        ok = False
+        margin_pct = 0.0
+        thresh_txt = ""
+
+        if op == "<=":
+            lim = float(c["limit"])
+            ok = val <= lim + 1e-12
+            denom = max(abs(lim), 1e-9)
+            margin_pct = ((lim - val) / denom) * 100.0
+            thresh_txt = f"<= {lim:g} {unit}".strip()
+        elif op == "<":
+            lim = float(c["limit"])
+            ok = val < lim
+            denom = max(abs(lim), 1e-9)
+            margin_pct = ((lim - val) / denom) * 100.0
+            thresh_txt = f"< {lim:g} {unit}".strip()
+        elif op == ">=":
+            lim = float(c["limit"])
+            ok = val >= lim - 1e-12
+            denom = max(abs(lim), 1e-9)
+            margin_pct = ((val - lim) / denom) * 100.0
+            thresh_txt = f">= {lim:g} {unit}".strip()
+        elif op == ">":
+            lim = float(c["limit"])
+            ok = val > lim
+            denom = max(abs(lim), 1e-9)
+            margin_pct = ((val - lim) / denom) * 100.0
+            thresh_txt = f"> {lim:g} {unit}".strip()
+        elif op == "between":
+            lo = float(c["low"])
+            hi = float(c["high"])
+            ok = (lo - 1e-12) <= val <= (hi + 1e-12)
+            span = max(hi - lo, 1e-9)
+            margin_pct = (min(val - lo, hi - val) / span) * 100.0
+            thresh_txt = f"[{lo:g}, {hi:g}] {unit}".strip()
+        else:
+            missing_fields.append(metric_key)
+            failures.append(f"不支持的约束操作符 `{op}`（{label}）")
+            continue
+
+        margins.append(margin_pct)
+        actual_txt = f"{val:g} {unit}".strip()
+        gates.append({"name": label, "passed": ok, "actual": actual_txt, "threshold": thresh_txt})
+        checks.append(
+            {
+                "name": f"{label} 安全裕度",
+                "passed": ok and margin_pct >= tol_pct,
+                "detail": f"实测 {actual_txt} vs 边界 {thresh_txt}（裕度 {margin_pct:+.1f}%，要求 >= {tol_pct:.1f}%）",
+            }
+        )
+        if ok:
+            passed_count += 1
+        else:
+            if hard:
+                hard_violations += 1
+                failures.append(f"{label} 越界：实测 {actual_txt} 不满足硬边界 {thresh_txt}")
+            else:
+                soft_violations += 1
+                failures.append(f"{label} 未达目标：实测 {actual_txt}（建议 {thresh_txt}）")
+
+    total = len(gates)
+    min_margin = round(min(margins), 2) if margins else -100.0
+    margin_ok = bool(margins) and min_margin >= default_tol
+
+    if missing_fields:
+        verdict = "FAIL_CLOSED"
+        passed = False
+        score = round(-40.0 - 10.0 * len(missing_fields), 2)
+        summary = f"输入口径缺失（缺 {len(missing_fields)} 项物理量：{', '.join(missing_fields[:4])}），Fail-Closed 拦截。"
+    elif hard_violations > 0:
+        verdict = "NO_EFFECT"
+        passed = False
+        ratio = passed_count / max(total, 1)
+        score = round(ratio * 45.0 - hard_violations * 18.0, 2)
+        summary = f"证伪淘汰：{passed_count}/{total} 项满足，触发 {hard_violations} 项物理硬边界越界（最小裕度 {min_margin:+.1f}%）。"
+    elif soft_violations > 0 or not margin_ok:
+        verdict = "RE_ESTIMATE"
+        passed = False
+        score = round(62.0 + max(0.0, min(18.0, min_margin)), 2)
+        if not margin_ok:
+            failures.append(f"工艺容差裕度偏紧：最小安全裕度 {min_margin:+.1f}% < 阈值 {default_tol:.1f}%")
+        summary = f"硬边界全部满足（{passed_count}/{total}），但最小容差裕度 {min_margin:+.1f}% 偏紧或存在软约束偏差，建议收紧稳健性后复测。"
+    else:
+        verdict = "GO"
+        passed = True
+        score = round(min(100.0, 82.0 + min(18.0, min_margin * 0.45)), 2)
+        summary = f"物理包络全项放行（{passed_count}/{total}），最小工艺容差裕度 {min_margin:+.1f}% >= {default_tol:.1f}%。"
+
+    return {
+        "schema": SCHEMA,
+        "verifier_id": "physics_envelope_v1",
+        "passed": passed,
+        "verdict": verdict,
+        "score": score,
+        "summary": summary,
+        "metrics": {
+            **{k: _round(v, 5) for k, v in measured.items()},
+            "constraints_passed": passed_count,
+            "constraints_total": total,
+            "hard_violations": hard_violations,
+            "min_margin_pct": min_margin,
+            "robustness_margin_passed": margin_ok,
+        },
+        "gates": gates,
+        "checks": checks,
+        "failure_reasons": failures,
+    }
+
+
 def run_verifier(
     verifier_id: str,
     candidate_spec: dict[str, Any],
@@ -2491,6 +2692,8 @@ def run_verifier(
         return verify_math_counterexample(candidate_spec, contract)
     if verifier_id == "learning_rubric_v1":
         return verify_learning_rubric(candidate_spec, contract)
+    if verifier_id == "physics_envelope_v1":
+        return verify_physics_envelope(candidate_spec, contract)
     if verifier_id == "external_python_v1":
         return verify_external_python(candidate_spec, contract, allowed_roots=allowed_roots or [])
     raise ValueError(f"未知验证器类型: {verifier_id}")
