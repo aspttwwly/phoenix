@@ -1625,10 +1625,10 @@ const graphModel = computed(() => {
   if (canvasScope.value === 'project' && (props.projectOverview?.stages?.length || 0) > 1) {
     const stages = props.projectOverview.stages
     const stageW = 304
-    const stageH = 248
+    const stageH = 264
     const childW = 264
-    const childHCompact = 176
-    const childHFull = 224
+    const childHCompact = 188
+    const childHFull = 256
 
     const makeStageNode = (st, x, y) => {
       const isCurrent = st.quest_id === props.quest.quest_id
@@ -2057,9 +2057,9 @@ const graphModel = computed(() => {
   // ── MODE B0: DUAL-ANCHOR INFINITE LIVING TRUNK GROWTH (Single-Stage / New Project Canvas) ──
   if (dir === 'growth') {
     const originW = 316
-    const originH = 240
+    const originH = 248
     const nodeW = 282
-    const nodeH = 228
+    const nodeH = 252
     const targetW = 330
     const targetStandards = [
       ...(props.quest.hard_constraints || []).slice(0, 3).map((s) => `硬红线：${s}`),
