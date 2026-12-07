@@ -20,6 +20,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -3857,3 +3858,257 @@ class StudioService:
                 raise _err("exchange_checkpoint_not_found", f"未找到互证记录：{checkpoint_id}", 404)
             conn.commit()
         return {"checkpoint": updated}
+
+    # ── Embedded Project Research Diary (Markdown + KaTeX + Auto-Snapshot) ──
+
+    def _diary_dir(self) -> Path:
+        return (self.source_root / "docs" / "research_diaries").resolve()
+
+    def _resolve_diary_path(self, quest: dict[str, Any]) -> Path:
+        diary_root = self._diary_dir()
+        explicit = str(quest.get("diary_filename") or "").strip()
+        if explicit:
+            fname = Path(explicit).name
+        else:
+            title_blob = f"{quest.get('project_title') or ''} {quest.get('title') or ''}"
+            if quest.get("quest_id") == "qst_e5e9a8c495b94525b7f39808e460fcc7" or "射流蒙皮" in title_blob:
+                fname = "分布式射流蒙皮研发日记.md"
+            else:
+                pid = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(quest.get("project_id") or quest.get("quest_id") or "project"))[:64]
+                fname = f"{pid}_diary.md"
+        if not fname.endswith(".md"):
+            fname = f"{fname}.md"
+        target = (diary_root / fname).resolve()
+        if diary_root not in target.parents:
+            raise _err("invalid_diary_path", "研发日记路径必须位于受控目录 docs/research_diaries 内。", 422)
+        return target
+
+    @staticmethod
+    def _parse_diary_sections(markdown: str) -> list[dict[str, Any]]:
+        sections: list[dict[str, Any]] = []
+        lines = markdown.splitlines()
+        cur_start = -1
+        cur_heading = ""
+        for idx, line in enumerate(lines):
+            if line.startswith("## "):
+                if cur_start >= 0:
+                    body_lines = lines[cur_start + 1 : idx]
+                    preview = next((ln.strip() for ln in body_lines if ln.strip() and not ln.strip().startswith("#")), "")[:140]
+                    m_day = re.search(r"Day\s*(\d+)", cur_heading, flags=re.IGNORECASE)
+                    sections.append(
+                        {
+                            "id": f"sec_{len(sections) + 1}",
+                            "heading": cur_heading,
+                            "day_number": int(m_day.group(1)) if m_day else None,
+                            "is_placeholder": "待更新" in cur_heading,
+                            "line_count": len(body_lines),
+                            "preview": preview,
+                            "markdown": "\n".join(lines[cur_start:idx]).strip(),
+                        }
+                    )
+                cur_start = idx
+                cur_heading = line[3:].strip()
+        if cur_start >= 0:
+            body_lines = lines[cur_start + 1 :]
+            preview = next((ln.strip() for ln in body_lines if ln.strip() and not ln.strip().startswith("#")), "")[:140]
+            m_day = re.search(r"Day\s*(\d+)", cur_heading, flags=re.IGNORECASE)
+            sections.append(
+                {
+                    "id": f"sec_{len(sections) + 1}",
+                    "heading": cur_heading,
+                    "day_number": int(m_day.group(1)) if m_day else None,
+                    "is_placeholder": "待更新" in cur_heading,
+                    "line_count": len(body_lines),
+                    "preview": preview,
+                    "markdown": "\n".join(lines[cur_start:]).strip(),
+                }
+            )
+        return sections
+
+    def _build_default_diary_template(self, quest: dict[str, Any]) -> str:
+        title = quest.get("project_title") or quest.get("title") or "研究项目"
+        obj = quest.get("objective") or "—"
+        hcs = quest.get("hard_constraints") or []
+        hc_lines = "\n".join(f"- {hc}" for hc in hcs[:6]) if hcs else "- 暂无"
+        return (
+            f"# {title} · 研发全流程日记\n\n"
+            f"> **项目目标**：{obj}\n"
+            f"> **契约版本**：`v{quest.get('revision', 1)}` · 验真引擎：`{quest.get('verifier_id') or 'general'}`\n\n"
+            f"### 不可妥协硬红线\n{hc_lines}\n\n---\n\n"
+            f"## Day 1｜待记录首日进展（待更新）\n"
+            f"> 点击右上角「+ 续写当日日记」或「⚡ 一键从画布采集草稿」即可开始记录。\n"
+        )
+
+    def get_research_diary(self, quest_id: str) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+        path = self._resolve_diary_path(quest)
+        exists = path.is_file()
+        if exists:
+            markdown = path.read_text(encoding="utf-8")
+            stat = path.stat()
+            updated_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        else:
+            markdown = self._build_default_diary_template(quest)
+            updated_at = quest.get("updated_at") or _now()
+        sections = self._parse_diary_sections(markdown)
+        recorded_days = [s for s in sections if not s["is_placeholder"]]
+        eq_count = len(re.findall(r"\$\$[\s\S]+?\$\$|(?<!\\)\$[^$\r\n]{2,200}?(?<!\\)\$", markdown))
+        try:
+            rel_path = str(path.relative_to(self.source_root)).replace("\\", "/")
+        except ValueError:
+            rel_path = str(path)
+        return {
+            "quest_id": quest_id,
+            "project_id": quest.get("project_id") or f"proj_{quest_id}",
+            "project_title": quest.get("project_title") or quest.get("title"),
+            "exists": exists,
+            "filename": path.name,
+            "rel_path": rel_path,
+            "updated_at": updated_at,
+            "sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest()[:16],
+            "markdown": markdown,
+            "sections": sections,
+            "stats": {
+                "recorded_days": len(recorded_days),
+                "total_sections": len(sections),
+                "equation_blocks": eq_count,
+                "char_count": len(markdown),
+            },
+        }
+
+    def save_research_diary(
+        self,
+        quest_id: str,
+        *,
+        markdown: str,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+        clean = str(markdown or "").replace("\r\n", "\n")
+        if not clean.strip():
+            raise _err("empty_diary_markdown", "日记内容不能为空。", 422)
+        path = self._resolve_diary_path(quest)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(clean if clean.endswith("\n") else clean + "\n", encoding="utf-8")
+        res = self.get_research_diary(quest_id)
+        res["saved_by"] = actor
+        return res
+
+    def append_research_diary_entry(
+        self,
+        quest_id: str,
+        *,
+        day_label: str = "",
+        title: str = "",
+        bermuda_done: str = "",
+        we_done: str = "",
+        data_and_math: str = "",
+        ideas_and_conclusions: str = "",
+        next_targets: str = "",
+        auto_draft: bool = False,
+        persist: bool = True,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        current = self.get_research_diary(quest_id)
+        recorded = [s for s in current["sections"] if not s["is_placeholder"]]
+        next_day_num = max([int(s["day_number"] or 0) for s in recorded] or [0]) + 1
+        today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+        eff_day_label = str(day_label or f"Day {next_day_num}｜{today_cn}").strip()
+
+        if auto_draft:
+            cands = detail.get("candidates") or []
+            cps = detail.get("exchange_checkpoints") or []
+            mems = detail.get("memories") or []
+            go_cands = [c for c in cands if c.get("verdict") == "GO"]
+            bad_cands = [c for c in cands if c.get("verdict") in {"NO_EFFECT", "FAIL_CLOSED"}]
+            live_cands = [c for c in cands if c.get("verdict") not in {"GO", "NO_EFFECT", "FAIL_CLOSED"}]
+            inbound_cps = [cp for cp in cps if cp.get("direction") == "FORWARD_DERIVATION_IN"][:3]
+            outbound_cps = [cp for cp in cps if cp.get("direction") == "REVERSE_DIAGNOSIS_OUT"][:2]
+
+            if not title:
+                title = f"画布演进快照（契约 v{quest.get('revision', 1)} · {len(cands)} 节点）"
+            if not bermuda_done:
+                if inbound_cps:
+                    lines_b = []
+                    for cp in inbound_cps:
+                        att = ", ".join(a.get("filename", "") for a in (cp.get("attachments") or [])[:4])
+                        lines_b.append(f"- **Day {cp.get('day_number', 1)} 导回**：{cp.get('title')}（附件：`{att or '文本录入'}`）— {cp.get('summary') or ''}")
+                    bermuda_done = "\n".join(lines_b)
+                else:
+                    bermuda_done = "- 当日暂无新导回的外部推导文件。"
+            if not we_done:
+                revs = quest.get("contract_revisions") or []
+                rev_note = revs[-1].get("reason") if revs else "维持当前硬红线与双端画布结构"
+                lines_w = [
+                    f"- **契约与红线**：当前版本 `v{quest.get('revision', 1)}`（最近修订：{rev_note}）",
+                    f"- **画布现状**：累计 `{len(cands)}` 节点（🟢 鲜活突破 `{len(go_cands)}` · 推进中 `{len(live_cands)}` · × 枯萎灰末梢 `{len(bad_cands)}`），知识/共识库 `{len(mems)}` 条。",
+                ]
+                if outbound_cps:
+                    lines_w.append(f"- **最新导出引导**：{outbound_cps[0].get('title')}")
+                we_done = "\n".join(lines_w)
+            if not data_and_math:
+                eqs = [eq for cp in cps[:5] for eq in (cp.get("equations") or [])][:4]
+                lines_m = []
+                for idx, eq in enumerate(eqs, 1):
+                    tex = str(eq.get("latex") or "").strip()
+                    if tex:
+                        lines_m.append(f"- **公式 ({idx})**：$${tex}$$")
+                for c in go_cands[:4]:
+                    m = (c.get("evaluation") or {}).get("metrics") or {}
+                    m_str = " · ".join(f"{k}=`{v}`" for k, v in list(m.items())[:5] if isinstance(v, (int, float, str)))
+                    lines_m.append(f"- **突破节点 `{c.get('name')}`**：{m_str or (c.get('evaluation') or {}).get('summary') or '已通过'}")
+                data_and_math = "\n".join(lines_m) or "- 暂无新增量化指标或公式，可在此直接补充数据表与 `$...$` / `$$...$$` 数学表达式。"
+            if not ideas_and_conclusions:
+                lines_i = []
+                for m in mems[:3]:
+                    lines_i.append(f"- **[{m.get('kind')}] {m.get('title')}**：{m.get('summary') or ''}")
+                ideas_and_conclusions = "\n".join(lines_i) or "- 在此补充当日新想法、跨界迁移灵感与核心阶段结论。"
+            if not next_targets:
+                lines_n = [f"- 围绕核心目标持续推进：{quest.get('objective') or ''}"]
+                for hc in (quest.get("hard_constraints") or [])[:3]:
+                    lines_n.append(f"- 坚守硬红线：{hc}")
+                next_targets = "\n".join(lines_n)
+
+        draft_fields = {
+            "day_label": eff_day_label,
+            "title": str(title or "阶段进展记录").strip(),
+            "bermuda_done": str(bermuda_done or "").strip(),
+            "we_done": str(we_done or "").strip(),
+            "data_and_math": str(data_and_math or "").strip(),
+            "ideas_and_conclusions": str(ideas_and_conclusions or "").strip(),
+            "next_targets": str(next_targets or "").strip(),
+        }
+        if not persist:
+            return {"draft": draft_fields, "diary": current}
+
+        block_parts = [f"## {draft_fields['day_label']}：{draft_fields['title']}"]
+        if draft_fields["bermuda_done"]:
+            block_parts.extend(["", "### 1. Bermuda 做了什么", draft_fields["bermuda_done"]])
+        if draft_fields["we_done"]:
+            block_parts.extend(["", "### 2. 我们（你 + Phoenix）做了什么", draft_fields["we_done"]])
+        if draft_fields["data_and_math"]:
+            block_parts.extend(["", "### 3. 核心数据与数学表达式", draft_fields["data_and_math"]])
+        if draft_fields["ideas_and_conclusions"]:
+            block_parts.extend(["", "### 4. 当日想法与核心结论", draft_fields["ideas_and_conclusions"]])
+        if draft_fields["next_targets"]:
+            block_parts.extend(["", "### 5. 研发进展与次日接力靶点", draft_fields["next_targets"]])
+        entry_md = "\n".join(block_parts).strip()
+
+        existing_md = current["markdown"].rstrip()
+        # Insert cleanly before any trailing "待更新" placeholder section if present
+        placeholder_match = re.search(r"(?:\n+---\s*)?\n+(## [^\n]*待更新[^\n]*[\s\S]*)$", existing_md)
+        if placeholder_match:
+            before = existing_md[: placeholder_match.start()].rstrip()
+            after = placeholder_match.group(1).lstrip("\n")
+            merged_md = f"{before}\n\n---\n\n{entry_md}\n\n---\n\n{after}\n"
+        else:
+            merged_md = f"{existing_md}\n\n---\n\n{entry_md}\n"
+
+        saved = self.save_research_diary(quest_id, markdown=merged_md, actor=actor)
+        return {"draft": draft_fields, "diary": saved}

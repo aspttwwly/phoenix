@@ -133,6 +133,19 @@
             <span class="st-nav-txt">共识与禁区</span>
             <span class="st-nav-cnt">{{ memories.length }}</span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            class="st-nav-item"
+            :class="{ 'is-active': activeTab === 'diary' }"
+            :aria-selected="activeTab === 'diary'"
+            @click="activeTab = 'diary'"
+          >
+            <span class="st-nav-ico" aria-hidden="true">✎</span>
+            <span class="st-nav-txt">研发日记</span>
+            <span v-if="diaryDaysCount !== null" class="st-nav-cnt">{{ diaryDaysCount }}d</span>
+          </button>
         </nav>
 
         <!-- Quiet Secondary Shortcuts (active when inside Contract or Classic Lab) -->
@@ -326,6 +339,15 @@
           @updated="refreshAll"
           @locate-candidate="jumpToCandidate"
           @promote-memory="handlePromoteExchangeMemory"
+        />
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <!-- WORKSPACE 2B: EMBEDDED LIVING RESEARCH DIARY (MARKDOWN + KATEX) -->
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <StudioDiaryPanel
+          v-else-if="quest && activeTab === 'diary'"
+          :quest="quest"
+          @days-loaded="diaryDaysCount = $event"
         />
 
         <!-- ═══════════════════════════════════════════════════════════════ -->
@@ -1397,6 +1419,7 @@ import StudioDeepSeekPanel from '../components/StudioDeepSeekPanel.vue'
 import StudioProjectHub from '../components/StudioProjectHub.vue'
 import StudioInverseCanvas from '../components/StudioInverseCanvas.vue'
 import StudioExchangePanel from '../components/StudioExchangePanel.vue'
+import StudioDiaryPanel from '../components/StudioDiaryPanel.vue'
 
 const loading = ref(false)
 const busy = ref('')
@@ -1414,6 +1437,7 @@ const inverseDbAvailable = ref(false)
 
 const viewMode = ref('workbench')
 const activeTab = ref('canvas')
+const diaryDaysCount = ref(null)
 const canvasScope = ref('project')
 const infraModalOpen = ref(false)
 const exchangeFocusCandidateId = ref('')

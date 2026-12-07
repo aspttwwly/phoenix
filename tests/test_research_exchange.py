@@ -460,6 +460,114 @@ class ResearchExchangeRoundTripTests(unittest.TestCase):
             self.assertNotIn("STRAT-TREND", steer_body["markdown"])
             self.assertEqual(steer_body["json_packet"]["active_baselines"], [])
 
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "optional FastAPI dependency")
+    def test_research_diary_http_endpoints_isolated_temp_root(self) -> None:
+        from fastapi.testclient import TestClient
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+        from web.api.routers.studio import get_studio_service
+
+        # Use an isolated temporary source_root so unit tests NEVER touch repo docs/research_diaries/
+        temp_root = Path(self.tmp.name) / "isolated_repo"
+        temp_root.mkdir(parents=True, exist_ok=True)
+        diary_service = StudioService(self.store, temp_root)
+
+        q = diary_service.create_quest(
+            template_id="physics_envelope_inverse",
+            title="分布式射流蒙皮日记隔离测试",
+        )
+        qid = q["quest_id"]
+        diary_service.create_manual_candidate(
+            qid,
+            name="M2 多级逐级放大样机",
+            trunk_label="M2·多级主攻",
+            round_index=1,
+            hypothesis="利用 N>=3 级逐级放大腔与涵道分流提升推力密度",
+            spec={
+                "metrics": {
+                    "skin_thickness_mm": 1.7,
+                    "avg_thrust_uN": 0.08,
+                    "power_thermal_index": 0.68,
+                    "low_end_continuity": 0.96,
+                }
+            },
+            auto_verify=True,
+        )
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        app.dependency_overrides[get_studio_service] = lambda: diary_service
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_studio_service, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+            seq = [0]
+
+            def hdr() -> dict[str, str]:
+                seq[0] += 1
+                return {
+                    "X-Phoenix-CSRF": csrf,
+                    "Idempotency-Key": f"diary-test-{seq[0]}",
+                }
+
+            # 1) Initial GET returns template before file exists, routed to jet-skin filename inside temp_root
+            r_get0 = client.get(f"/api/collaboration/studio/quests/{qid}/diary")
+            self.assertEqual(r_get0.status_code, 200, r_get0.text)
+            d0 = r_get0.json()
+            self.assertFalse(d0["exists"])
+            self.assertEqual(d0["filename"], "分布式射流蒙皮研发日记.md")
+            self.assertEqual(d0["stats"]["recorded_days"], 0)
+            self.assertTrue(any(s["is_placeholder"] for s in d0["sections"]))
+
+            # 2) Preview auto-draft (persist=False) populates live canvas fields without writing file
+            r_draft = client.post(
+                f"/api/collaboration/studio/quests/{qid}/diary/append",
+                json={"auto_draft": True, "persist": False},
+                headers=hdr(),
+            )
+            self.assertEqual(r_draft.status_code, 200, r_draft.text)
+            dr = r_draft.json()["draft"]
+            self.assertIn("画布现状", dr["we_done"])
+            self.assertIn("M2 多级逐级放大样机", dr["data_and_math"])
+            self.assertFalse((temp_root / "docs" / "research_diaries" / "分布式射流蒙皮研发日记.md").exists())
+
+            # 3) Append & persist writes file cleanly before placeholder without duplicate '---'
+            r_app = client.post(
+                f"/api/collaboration/studio/quests/{qid}/diary/append",
+                json={
+                    "day_label": "Day 1｜2026-12-07",
+                    "title": "隔离测试首日进展",
+                    "bermuda_done": "- 完成符号建模与边界推导",
+                    "we_done": "- 锁定 15mm 厚度包络并建立 M2 主干",
+                    "data_and_math": "- 动量推力：$$F = \\sqrt{2\\dot{m}P}$$",
+                    "ideas_and_conclusions": "- 确认封闭无源不放大稳态功率",
+                    "next_targets": "- 求解最优级数 $N^*$",
+                    "auto_draft": False,
+                    "persist": True,
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_app.status_code, 200, r_app.text)
+            d1 = r_app.json()["diary"]
+            self.assertTrue(d1["exists"])
+            self.assertEqual(d1["stats"]["recorded_days"], 1)
+            self.assertGreaterEqual(d1["stats"]["equation_blocks"], 2)
+            self.assertNotIn("---\n\n---", d1["markdown"])
+            self.assertLess(d1["markdown"].index("隔离测试首日进展"), d1["markdown"].index("待更新"))
+
+            # 4) Full PUT save updates disk and recalculates sections
+            edited_md = d1["markdown"] + "\n## Day 2｜2026-12-08：补充测试\n- 新增公式 $\\eta = P_k / P_{\\text{in}}$。\n"
+            r_put = client.put(
+                f"/api/collaboration/studio/quests/{qid}/diary",
+                json={"markdown": edited_md},
+                headers=hdr(),
+            )
+            self.assertEqual(r_put.status_code, 200, r_put.text)
+            d2 = r_put.json()
+            self.assertEqual(d2["stats"]["recorded_days"], 2)
+            self.assertIn("补充测试", d2["markdown"])
+
 
 if __name__ == "__main__":
     unittest.main()

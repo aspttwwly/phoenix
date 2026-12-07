@@ -360,6 +360,22 @@ class StudioExchangeVerdictRequest(CollaborationRequest):
     note: str = Field(default="", max_length=500)
 
 
+class StudioSaveDiaryRequest(CollaborationRequest):
+    markdown: str = Field(min_length=1, max_length=400000)
+
+
+class StudioAppendDiaryRequest(CollaborationRequest):
+    day_label: str = Field(default="", max_length=80)
+    title: str = Field(default="", max_length=160)
+    bermuda_done: str = Field(default="", max_length=12000)
+    we_done: str = Field(default="", max_length=12000)
+    data_and_math: str = Field(default="", max_length=12000)
+    ideas_and_conclusions: str = Field(default="", max_length=12000)
+    next_targets: str = Field(default="", max_length=8000)
+    auto_draft: bool = False
+    persist: bool = True
+
+
 @router.get("/bootstrap")
 async def studio_bootstrap(
     _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
@@ -1164,5 +1180,52 @@ async def update_studio_exchange_verdict(
         checkpoint_id,
         verdict_state=request.verdict_state,
         note=request.note,
+        actor=context.actor,
+    )
+
+
+@router.get("/quests/{quest_id}/diary")
+async def get_studio_research_diary(
+    quest_id: str,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.get_research_diary, quest_id)
+
+
+@router.put("/quests/{quest_id}/diary")
+async def save_studio_research_diary(
+    quest_id: str,
+    request: StudioSaveDiaryRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.save_research_diary,
+        quest_id,
+        markdown=request.markdown,
+        actor=context.actor,
+    )
+
+
+@router.post("/quests/{quest_id}/diary/append")
+async def append_studio_research_diary(
+    quest_id: str,
+    request: StudioAppendDiaryRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.append_research_diary_entry,
+        quest_id,
+        day_label=request.day_label,
+        title=request.title,
+        bermuda_done=request.bermuda_done,
+        we_done=request.we_done,
+        data_and_math=request.data_and_math,
+        ideas_and_conclusions=request.ideas_and_conclusions,
+        next_targets=request.next_targets,
+        auto_draft=request.auto_draft,
+        persist=request.persist,
         actor=context.actor,
     )

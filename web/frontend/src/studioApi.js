@@ -90,6 +90,9 @@ export function createStudioApi(options = {}) {
     importExchangeUpload: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/upload-import`, data, reqOptions),
     auditExchangeMath: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/math-audit`, data, reqOptions),
     updateExchangeVerdict: (questId, checkpointId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/${id(checkpointId)}/verdict`, data, reqOptions),
+    diary: (questId, reqOptions) => read(`/quests/${id(questId)}/diary`, reqOptions),
+    saveDiary: (questId, data, reqOptions) => send('PUT', `/quests/${id(questId)}/diary`, data, reqOptions),
+    appendDiary: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/diary/append`, data, reqOptions),
   }
 }
 
