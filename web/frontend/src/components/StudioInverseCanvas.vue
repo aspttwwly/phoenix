@@ -1625,10 +1625,10 @@ const graphModel = computed(() => {
   if (canvasScope.value === 'project' && (props.projectOverview?.stages?.length || 0) > 1) {
     const stages = props.projectOverview.stages
     const stageW = 304
-    const stageH = 216
-    const childW = 252
-    const childHCompact = 132
-    const childHFull = 166
+    const stageH = 248
+    const childW = 264
+    const childHCompact = 176
+    const childHFull = 224
 
     const makeStageNode = (st, x, y) => {
       const isCurrent = st.quest_id === props.quest.quest_id
@@ -1686,7 +1686,7 @@ const graphModel = computed(() => {
       }
       nodes.push(originNode)
 
-      const stageColX = 44 + originW + 116
+      const stageColX = 44 + originW + 156
       let cursorY = 44
       let maxFrontierX = stageColX + stageW
       const stageFrontierMap = []
@@ -1712,7 +1712,7 @@ const graphModel = computed(() => {
         const maxRowsPerCol = isExp ? 4 : 3
         const colsUsed = items.length ? Math.ceil(items.length / maxRowsPerCol) : 0
         const rowsUsed = items.length ? Math.min(maxRowsPerCol, items.length) : 1
-        const clusterH = items.length ? rowsUsed * (itemH + 14) - 14 : stageH
+        const clusterH = items.length ? rowsUsed * (itemH + 22) - 22 : stageH
         const bandH = Math.max(stageH, clusterH)
         const sy = cursorY + Math.round((bandH - stageH) / 2)
 
@@ -1745,8 +1745,8 @@ const graphModel = computed(() => {
         items.forEach((hl, i) => {
           const depthCol = Math.floor(i / maxRowsPerCol)
           const rowInCol = i % maxRowsPerCol
-          const cx = stageColX + stageW + 84 + depthCol * (childW + 38)
-          const cy = cursorY + rowInCol * (itemH + 14)
+          const cx = stageColX + stageW + 124 + depthCol * (childW + 64)
+          const cy = cursorY + rowInCol * (itemH + 22)
           const v = String(hl.verdict || 'PENDING').toUpperCase()
           const isWithered = v === 'NO_EFFECT' || v === 'FAIL_CLOSED'
           const hNode = {
@@ -1789,10 +1789,10 @@ const graphModel = computed(() => {
         })
 
         stageFrontierMap.push({ sNode, livingFrontier, stageAllDead, trunkId, pIdx, tColor, hasGo: st.go_count > 0 })
-        cursorY += bandH + 46
+        cursorY += bandH + 64
       })
 
-      const totalBandH = Math.max(originH, cursorY - 46)
+      const totalBandH = Math.max(originH, cursorY - 64)
       originNode.y = Math.max(44, Math.round((totalBandH - originH) / 2))
 
       const rootNode = {
@@ -1808,7 +1808,7 @@ const graphModel = computed(() => {
           { text: `放行 ${props.projectOverview.total_go}`, tone: 'go' },
           { text: `枯萎 ${props.projectOverview.total_falsified}`, tone: 'bad' },
         ],
-        x: Math.max(stageColX + stageW + 220, maxFrontierX + 150),
+        x: Math.max(stageColX + stageW + 260, maxFrontierX + 190),
         y: Math.max(44, Math.round((totalBandH - rootH) / 2)),
         w: rootW,
         h: rootH,
@@ -2057,9 +2057,9 @@ const graphModel = computed(() => {
   // ── MODE B0: DUAL-ANCHOR INFINITE LIVING TRUNK GROWTH (Single-Stage / New Project Canvas) ──
   if (dir === 'growth') {
     const originW = 316
-    const originH = 232
-    const nodeW = 278
-    const nodeH = 194
+    const originH = 240
+    const nodeW = 282
+    const nodeH = 228
     const targetW = 330
     const targetStandards = [
       ...(props.quest.hard_constraints || []).slice(0, 3).map((s) => `硬红线：${s}`),
@@ -2176,9 +2176,9 @@ const graphModel = computed(() => {
       return b.items.length - a.items.length
     })
 
-    const colStartX = 44 + originW + 116
-    const colGap = nodeW + 78
-    const rowGap = nodeH + 22
+    const colStartX = 44 + originW + 150
+    const colGap = nodeW + 108
+    const rowGap = nodeH + 26
     let cursorY = 44
     let maxFrontierX = colStartX + nodeW
     const createdNodeById = new Map()
