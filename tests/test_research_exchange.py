@@ -347,6 +347,66 @@ class ResearchExchangeRoundTripTests(unittest.TestCase):
             parent_after = next(c for c in det_q1["candidates"] if c["candidate_id"] == bad_cid)
             self.assertEqual(parent_after["verdict"], "NO_EFFECT")
 
+            # 8) Dual-Anchor Origin fields + manual trunk branch creation + trunk/round inheritance
+            r_create = client.post(
+                "/api/collaboration/studio/quests",
+                json={
+                    "template_id": "physics_envelope_inverse",
+                    "title": "射流蒙皮双端生长测试项目",
+                    "origin_platform": "alibaba_bermuda",
+                    "origin_title": "百慕大出发点 · N1/N2/N3 初始命题",
+                    "origin_summary": "从百慕大前两日推导出发，向 Phoenix 毫米级工程红线生长。",
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_create.status_code, 200, r_create.text)
+            q_new = r_create.json()["quest"]
+            self.assertEqual(q_new["origin_platform"], "alibaba_bermuda")
+            self.assertIn("百慕大出发点", q_new["origin_title"])
+
+            # Sprout a withered branch & a living branch on distinct trunks from Origin
+            r_wither = client.post(
+                f"/api/collaboration/studio/quests/{q_new['quest_id']}/candidates/manual",
+                json={
+                    "name": "无行程约束理想失谐分支",
+                    "trunk_label": "空气射流·频段机制",
+                    "round_index": 1,
+                    "hypothesis": "解读A下无行程约束时失谐不降力，机制(a)证伪",
+                    "verdict_hint": "NO_EFFECT",
+                    "auto_verify": False,
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_wither.status_code, 200, r_wither.text)
+            w_cand = r_wither.json()["candidate"]
+            self.assertEqual(w_cand["verdict"], "NO_EFFECT")
+            self.assertEqual(w_cand["provenance"]["trunk_label"], "空气射流·频段机制")
+            self.assertEqual(w_cand["provenance"]["round_index"], 1)
+
+            # Reopen the withered branch -> inherits trunk_label and increments round_index to 2
+            r_sprout = client.post(
+                f"/api/collaboration/studio/quests/{q_new['quest_id']}/candidates/{w_cand['candidate_id']}/fork",
+                json={
+                    "name": "#7 行程约束复活双腔主干",
+                    "reopen_condition": "引入现实驱动器行程上限 Q_0 <= chi * V_1 * omega",
+                    "spec": {
+                        "metrics": {
+                            "skin_thickness_mm": 1.75,
+                            "avg_thrust_uN": 0.08,
+                            "power_thermal_index": 0.72,
+                            "low_end_continuity": 0.96,
+                        }
+                    },
+                    "auto_verify": True,
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_sprout.status_code, 200, r_sprout.text)
+            sp = r_sprout.json()["candidate"]
+            self.assertEqual(sp["verdict"], "GO")
+            self.assertEqual(sp["provenance"]["trunk_label"], "空气射流·频段机制")
+            self.assertEqual(sp["provenance"]["round_index"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

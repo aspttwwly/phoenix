@@ -23,8 +23,8 @@
           </button>
         </div>
 
-        <!-- Topology Switcher in Project Panoramic Mode: Radial (1 Root -> N Independent) vs Chain (S1..SN) -->
-        <div v-if="canvasScope === 'project' && (projectOverview?.stages?.length || 0) > 1" class="ic-dir-switch" title="切换全景结构：目标辐射扩散 vs 顺序阶段演进">
+        <!-- Topology Switcher in Project Panoramic Mode (non-growth modes) -->
+        <div v-if="canvasScope === 'project' && layoutDir !== 'growth' && (projectOverview?.stages?.length || 0) > 1" class="ic-dir-switch" title="切换全景结构：目标辐射扩散 vs 顺序阶段演进">
           <button
             type="button"
             class="ic-dir-btn"
@@ -43,8 +43,17 @@
           </button>
         </div>
 
-        <!-- Inverse Layout Direction Switcher (← 右向左逆向 / ↓ 上向下漏斗 / → 左向右正向) -->
+        <!-- Layout Direction Switcher (⇝ 双端生长 [default] / ← 逆向 / ↓ 漏斗 / → 正向) -->
         <div class="ic-dir-switch" role="group" aria-label="画布延伸方向">
+          <button
+            type="button"
+            class="ic-dir-btn"
+            :class="{ 'is-active': layoutDir === 'growth' }"
+            title="双端无限生长：左端出发点 → 多色鲜活主干向右侧终极目标推进，淘汰末梢自动变灰"
+            @click="setLayoutDir('growth')"
+          >
+            ⇝ 双端生长
+          </button>
           <button
             type="button"
             class="ic-dir-btn"
@@ -85,16 +94,34 @@
           <span>{{ f.label }}</span>
           <span class="ic-pill-n">{{ f.count }}</span>
         </button>
+
+        <button
+          type="button"
+          class="ic-pill ic-pill--wither"
+          :class="{ 'is-active': witheredDisplay !== 'normal' }"
+          title="切换已枯萎（证伪）末梢神经的视觉权重：灰显 / 极淡 / 隐藏"
+          @click="cycleWitheredDisplay"
+        >
+          <span>{{ witheredDisplay === 'normal' ? '枯萎末梢：灰显' : (witheredDisplay === 'fade' ? '枯萎末梢：极淡' : '枯萎末梢：隐藏') }}</span>
+        </button>
       </div>
 
       <div class="ic-toolbar-right">
         <button
           type="button"
+          class="ic-action-btn ic-action-btn--sprout"
+          title="从出发点开辟新的彩色研究主干方向"
+          @click="openCreateBranchModal()"
+        >
+          + 开辟新主干
+        </button>
+        <button
+          type="button"
           class="ic-action-btn ic-action-btn--ex"
-          title="导出当前项目或焦点节点简报至百慕大 shared/"
+          title="导出当前项目或焦点节点简报至外部平台"
           @click="$emit('open-exchange', { mode: 'export', candidateId: selectedCandidate?.candidate_id || '' })"
         >
-          ↑ 导出至百慕大 shared/
+          ↑ 导出反馈包
         </button>
         <button
           type="button"
@@ -102,13 +129,56 @@
           title="导入百慕大或外部正向推导并逆向证伪"
           @click="$emit('open-exchange', { mode: 'import', candidateId: selectedCandidate?.candidate_id || '' })"
         >
-          ↓ 导入外部推导
+          ↓ 导入百慕大/外部进展
         </button>
-        <button type="button" class="ic-action-btn" title="切换经典 3D 谱系/粒子流道仪表" @click="$emit('open-classic-lab')">
+        <button
+          v-if="isStrategyDomain"
+          type="button"
+          class="ic-action-btn"
+          title="切换经典 3D 谱系/粒子流道仪表"
+          @click="$emit('open-classic-lab')"
+        >
           ◈ 经典推演舱
         </button>
       </div>
     </header>
+
+    <!-- Multi-Trunk Living Legend Strip (color-coded main trunks + live vs withered telemetry) -->
+    <div v-if="layoutDir === 'growth' && trunkSummaries.length" class="ic-trunk-bar">
+      <div class="ic-trunk-pills" role="group" aria-label="主干方向图例">
+        <span class="ic-trunk-heading">鲜活主干</span>
+        <button
+          v-for="tr in trunkSummaries"
+          :key="tr.trunkId"
+          type="button"
+          class="ic-trunk-pill"
+          :class="{ 'is-focused': focusedTrunkId === tr.trunkId, 'is-all-withered': tr.livingCount === 0 }"
+          :style="{ '--tr-color': tr.color }"
+          @click="toggleFocusTrunk(tr.trunkId)"
+        >
+          <span class="ic-trunk-dot" :style="{ background: tr.livingCount > 0 ? tr.color : '#94a3b8' }"></span>
+          <span class="ic-trunk-name">{{ tr.label }}</span>
+          <span class="ic-trunk-stat">{{ tr.livingCount }}活<template v-if="tr.witheredCount">/{{ tr.witheredCount }}枯</template></span>
+        </button>
+        <button
+          v-if="focusedTrunkId"
+          type="button"
+          class="ic-trunk-clear"
+          @click="focusedTrunkId = ''"
+        >
+          显示全部主干
+        </button>
+      </div>
+      <div class="ic-growth-telemetry">
+        <span>无限扩张</span>
+        <span class="ic-gt-sep">·</span>
+        <span>深度 <b>{{ growthTelemetry.maxDepth }}</b> 轮</span>
+        <span class="ic-gt-sep">·</span>
+        <span class="is-alive"><b>{{ growthTelemetry.livingTrunks }}</b> 条鲜活主干</span>
+        <span class="ic-gt-sep">·</span>
+        <span class="is-wither"><b>{{ growthTelemetry.witheredNodes }}</b> 枯萎末梢</span>
+      </div>
+    </div>
 
     <!-- Main Split: Infinite 2D Canvas + Progressive Right Inspector -->
     <div class="ic-body">
@@ -143,16 +213,51 @@
                 <marker id="ic-arr-target" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M 1 1 L 9 5 L 1 9 z" class="ic-arr-fill is-target" />
                 </marker>
+                <marker id="ic-arr-withered" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                  <path d="M 1 1 L 9 5 L 1 9 z" class="ic-arr-fill is-withered" />
+                </marker>
+                <marker id="ic-arr-tether" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1 L 9 5 L 1 9 z" class="ic-arr-fill is-target" />
+                </marker>
+                <marker
+                  v-for="(tp, tIdx) in TRUNK_PALETTE"
+                  :key="`arr-t-${tIdx}`"
+                  :id="`ic-arr-trunk-${tIdx}`"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 1 1 L 9 5 L 1 9 z" :fill="isDark ? tp.darkStroke : tp.stroke" />
+                </marker>
               </defs>
               <g v-for="edge in visibleEdges" :key="edge.id">
                 <path
                   :d="edge.path"
                   fill="none"
                   class="ic-edge-path"
-                  :class="`is-${edge.tone}`"
-                  :marker-end="`url(#ic-arr-${['go','falsified','exchange','target'].includes(edge.tone) ? edge.tone : 'default'})`"
+                  :class="[
+                    `is-${edge.tone}`,
+                    {
+                      'is-withered': edge.withered,
+                      'is-withered-fade': edge.withered && witheredDisplay === 'fade',
+                      'is-tether': edge.isTether,
+                      'is-tether-solid': edge.isTether && edge.tetherSolid,
+                      'is-reopen': edge.isReopen,
+                      'is-trunk-live': !edge.withered && !edge.isTether && edge.trunkPaletteIdx !== undefined,
+                      'is-dimmed': isEdgeDimmed(edge),
+                    },
+                  ]"
+                  :style="!edge.withered && edge.trunkColor ? { stroke: edge.trunkColor } : undefined"
+                  :marker-end="edgeMarkerUrl(edge)"
                 />
-                <g v-if="edge.label" :transform="`translate(${edge.midX}, ${edge.midY})`">
+                <g
+                  v-if="edge.label"
+                  :transform="`translate(${edge.midX}, ${edge.midY})`"
+                  :class="{ 'is-edge-dim': isEdgeDimmed(edge) || (edge.withered && witheredDisplay === 'fade') }"
+                >
                   <rect
                     :x="-edge.labelWidth / 2"
                     y="-10"
@@ -160,7 +265,8 @@
                     height="20"
                     rx="10"
                     class="ic-edge-pill-bg"
-                    :class="`is-${edge.tone}`"
+                    :class="[`is-${edge.tone}`, { 'is-withered': edge.withered, 'is-reopen': edge.isReopen }]"
+                    :style="!edge.withered && edge.trunkColor ? { stroke: edge.trunkColor } : undefined"
                   />
                   <text text-anchor="middle" y="4" class="ic-edge-pill-txt">{{ edge.label }}</text>
                 </g>
@@ -176,17 +282,30 @@
                 `is-${node.tone}`,
                 {
                   'is-selected': selectedNodeId === node.id,
+                  'is-origin': node.kind === 'origin',
                   'is-target': node.kind === 'target' || node.kind === 'project_root',
+                  'is-trunk-colored': !node.withered && !!node.trunkColor && !['origin', 'target', 'project_root'].includes(node.kind),
+                  'is-withered': !!node.withered,
+                  'is-withered-fade': !!node.withered && witheredDisplay === 'fade',
+                  'is-dimmed': isNodeDimmed(node),
                   'is-expanded-hub': node.kind === 'stage_milestone' && expandedStageIds.includes(node.stageData?.quest_id),
                 },
               ]"
-              :style="{ left: `${node.x}px`, top: `${node.y}px`, width: `${node.w}px` }"
+              :style="nodeCardStyle(node)"
               @mousedown.stop
               @click.stop="selectNode(node.id)"
               @dblclick.stop="node.kind === 'stage_milestone' && enterStageFineCanvas(node.stageData?.quest_id)"
             >
               <div class="ic-node-head">
-                <span class="ic-node-badge" :class="`is-${node.tone}`">{{ node.badge }}</span>
+                <span
+                  class="ic-node-badge"
+                  :class="[`is-${node.tone}`, { 'is-withered': !!node.withered }]"
+                  :style="!node.withered && node.trunkColor && !['origin', 'target', 'project_root'].includes(node.kind)
+                    ? { background: node.trunkSoft, color: node.trunkColor }
+                    : undefined"
+                >
+                  {{ node.badge }}
+                </span>
                 <span class="ic-node-meta">{{ node.meta }}</span>
               </div>
 
@@ -211,8 +330,26 @@
                 </span>
               </div>
 
+              <!-- Origin Anchor Quick Sprout & Import Actions -->
+              <div v-if="node.kind === 'origin'" class="ic-hub-actions">
+                <button
+                  type="button"
+                  class="ic-hub-btn is-sprout"
+                  @click.stop="openCreateBranchModal()"
+                >
+                  + 开辟新主干
+                </button>
+                <button
+                  type="button"
+                  class="ic-hub-btn is-drill"
+                  @click.stop="$emit('open-exchange', { mode: 'import', candidateId: '' })"
+                >
+                  ↓ 导入进展
+                </button>
+              </div>
+
               <!-- Inline Single-Point Expansion & Drill-Down Controls on Stage Hubs -->
-              <div v-if="node.kind === 'stage_milestone' && node.stageData" class="ic-hub-actions">
+              <div v-else-if="node.kind === 'stage_milestone' && node.stageData" class="ic-hub-actions">
                 <button
                   type="button"
                   class="ic-hub-btn"
@@ -238,10 +375,10 @@
                   type="button"
                   class="ic-hub-btn"
                   :class="node.tone === 'falsified' ? 'is-reopen' : 'is-plus'"
-                  :title="node.tone === 'falsified' ? '补充新前提条件重新激活此证伪分支（原红卡留痕不篡改）' : '在此节点基础上补充条件/修改参数派生新分支'"
+                  :title="node.tone === 'falsified' ? '补充新前提条件重新激活此枯萎末梢（原灰卡留痕，抽出鲜活新芽）' : '在此节点基础上补充条件/修改参数向终点继续生长'"
                   @click.stop="openForkModal(node.candidate)"
                 >
-                  {{ node.tone === 'falsified' ? '+ 补条件重激活 ↻' : '+ 补充条件 / 派生' }}
+                  {{ node.tone === 'falsified' ? '+ 补条件重激活 ↻' : '+ 补充条件 / 生长' }}
                 </button>
               </div>
               <div v-else-if="node.kind === 'panoramic_highlight' && node.highlightData" class="ic-hub-actions">
@@ -251,7 +388,7 @@
                   :class="node.tone === 'falsified' ? 'is-reopen' : 'is-plus'"
                   @click.stop="enterStageAndFork(node.stageQuestId, node.highlightData.candidate_id)"
                 >
-                  {{ node.tone === 'falsified' ? '+ 补条件重激活 ↻' : '+ 补充 / 派生' }}
+                  {{ node.tone === 'falsified' ? '+ 补条件重激活 ↻' : '+ 补充 / 生长' }}
                 </button>
               </div>
             </article>
@@ -277,7 +414,8 @@
                 :height="node.h"
                 rx="10"
                 class="ic-mm-node"
-                :class="[`is-${node.tone}`, { 'is-selected': selectedNodeId === node.id }]"
+                :class="[`is-${node.tone}`, { 'is-selected': selectedNodeId === node.id, 'is-withered': !!node.withered }]"
+                :style="!node.withered && node.trunkColor ? { fill: node.trunkColor } : undefined"
               />
               <rect
                 :x="viewportBox.x"
@@ -449,8 +587,42 @@
         </div>
 
         <div class="ic-ins-scroll">
-          <!-- CASE 0R: PROJECT ROOT INSPECTOR (RADIAL MODE) -->
-          <template v-if="selectedNode.kind === 'project_root' && projectOverview">
+          <!-- CASE 0O: ORIGIN ANCHOR INSPECTOR -->
+          <template v-if="selectedNode.kind === 'origin'">
+            <div class="ic-ins-banner is-origin">
+              <strong>◉ 出发点 · ORIGIN</strong>
+              <span>{{ originPlatformLabel }} · 由此分叉多条鲜活主干向右侧 Phoenix 终极目标无限生长</span>
+            </div>
+            <div class="ic-ins-sec">
+              <div class="ic-dlabel">初始科学问题 / 探索起点</div>
+              <p class="ic-dtext">{{ selectedNode.subtitle || '从初始假设或外部正向推导出发，持续向终点推进与证伪。' }}</p>
+            </div>
+            <div v-if="trunkSummaries.length" class="ic-ins-sec">
+              <div class="ic-dlabel">已开辟主干方向（{{ trunkSummaries.length }} 条）</div>
+              <div v-for="tr in trunkSummaries" :key="`ins-tr-${tr.trunkId}`" class="ic-base-row">
+                <div>
+                  <span class="ic-trunk-dot" :style="{ background: tr.livingCount > 0 ? tr.color : '#94a3b8', display: 'inline-block', marginRight: '6px' }"></span>
+                  <strong>{{ tr.label }}</strong>
+                </div>
+                <div class="ic-mono">{{ tr.livingCount }} 活 · {{ tr.witheredCount }} 枯</div>
+              </div>
+            </div>
+            <div class="ic-ins-actions">
+              <button type="button" class="ic-ins-btn ic-ins-btn--plus" @click="openCreateBranchModal()">
+                + 从出发点开辟新主干方向
+              </button>
+              <button
+                type="button"
+                class="ic-ins-btn ic-ins-btn--ex"
+                @click="$emit('open-exchange', { mode: 'import', candidateId: '' })"
+              >
+                ↓ 导入百慕大 / 外部最新进展
+              </button>
+            </div>
+          </template>
+
+          <!-- CASE 0R: PROJECT ROOT INSPECTOR (RADIAL / GROWTH TARGET) -->
+          <template v-else-if="selectedNode.kind === 'project_root' && projectOverview">
             <div class="ic-ins-banner is-target">
               <strong>PROJECT TARGET · 逆向发起标准</strong>
               <span>所有向左扩散的 {{ projectOverview.stage_count }} 个方向与 {{ projectOverview.total_candidates }} 次尝试均以达成以下硬标准为终点</span>
@@ -603,8 +775,8 @@
               </div>
             </div>
 
-            <!-- Inline Equity Curve Sparkline (Quant candidates with daily returns) -->
-            <div v-if="selectedEquityPoints" class="ic-ins-sec">
+            <!-- Inline Equity Curve Sparkline (Quant candidates only) -->
+            <div v-if="isStrategyDomain && selectedEquityPoints" class="ic-ins-sec">
               <div class="ic-dlabel">样本外净值轨迹（T-1 严格因果）</div>
               <div class="ic-spark-wrap">
                 <svg viewBox="0 0 320 76" class="ic-spark" preserveAspectRatio="none">
@@ -614,8 +786,8 @@
               </div>
             </div>
 
-            <!-- Quant G1-G7 Graduation & Triple-Crown Chips -->
-            <div v-if="selectedPipeItem" class="ic-ins-sec">
+            <!-- Quant G1-G7 Graduation & Triple-Crown Chips (Quant domain only) -->
+            <div v-if="isStrategyDomain && selectedPipeItem" class="ic-ins-sec">
               <div class="ic-dlabel">
                 工厂 6+1 准出联锁 · {{ selectedPipeItem.graduation?.verdict_label || selectedPipeItem.graduation?.status || '检验中' }}
               </div>
@@ -754,7 +926,7 @@
 
         <div v-if="forkIsFalsified" class="ic-reopen-callout">
           <strong>科学证伪留痕原则：</strong>
-          原证伪卡片将永久保留（证明旧条件下此路不通），系统会从原卡向左派生一张带 <code>↻ 重激活</code> 标识的新节点并重新运行领域确定性验真。
+          原枯萎灰卡将永久保留（证明旧条件下此路不通），系统会从原灰卡抽出一根带 <code>↻ 重激活</code> 标识的鲜活彩色新芽继续向终点推进。
         </div>
 
         <p v-if="forkError" class="ic-modal-err" role="alert">{{ forkError }}</p>
@@ -765,9 +937,20 @@
             <textarea
               v-model="forkForm.reopenCondition"
               rows="2"
-              placeholder="例如：改用薄膜 MEMS 微腔工艺，将蒙皮厚度由 3.4 mm 压降至 1.75 mm，解除厚度超标证伪条件…"
+              placeholder="例如：加入真实行程约束 Q_0 <= χ V_1 ω，或将蒙皮厚度压降至 2.0 mm 以内，解除原证伪前提…"
             ></textarea>
           </label>
+
+          <div class="ic-mgrid-2">
+            <label class="ic-mfield">
+              <span>所属彩色主干（保留即沿当前主干生长，改名即分叉新色主干）</span>
+              <input v-model="forkForm.trunkLabel" type="text" placeholder="例如：空气射流 · 行程约束主干" />
+            </label>
+            <label class="ic-mfield">
+              <span>推进轮次（Round）</span>
+              <input v-model.number="forkForm.roundIndex" type="number" min="1" max="999" />
+            </label>
+          </div>
 
           <label class="ic-mfield">
             <span>新分支节点名称</span>
@@ -803,6 +986,89 @@
             @click="submitFork"
           >
             {{ busy ? '验真派生中…' : (forkIsFalsified ? '↻ 确认重激活并验真' : '+ 确认派生并验真') }}
+          </button>
+        </footer>
+      </section>
+    </div>
+
+    <!-- Sprout New Colored Trunk / Exploration Branch from Origin Modal -->
+    <div v-if="createBranchOpen" class="ic-modal-backdrop" @click="closeCreateBranchModal">
+      <section class="ic-modal" role="dialog" aria-label="开辟新主干探索方向" @click.stop>
+        <header class="ic-modal-head">
+          <div>
+            <span class="ic-node-badge is-origin">◉ 从出发点开辟新主干 / 推进节点</span>
+            <h3>向 Phoenix 终极目标生长新方向</h3>
+          </div>
+          <button type="button" class="ic-close-btn" @click="closeCreateBranchModal">✕</button>
+        </header>
+
+        <p v-if="branchError" class="ic-modal-err" role="alert">{{ branchError }}</p>
+
+        <div class="ic-modal-body">
+          <div class="ic-mgrid-2">
+            <label class="ic-mfield">
+              <span>主干方向名称（不同名称自动分配独立鲜活颜色）</span>
+              <input v-model="branchForm.trunkLabel" type="text" placeholder="例如：空气射流·双腔行程约束 / 深空等离子体 N3" />
+            </label>
+            <label class="ic-mfield">
+              <span>推进轮次（Round）</span>
+              <input v-model.number="branchForm.roundIndex" type="number" min="1" max="999" />
+            </label>
+          </div>
+
+          <div v-if="trunkSummaries.length" class="ic-quick-trunks">
+            <span>或续接已有主干：</span>
+            <button
+              v-for="tr in trunkSummaries"
+              :key="`qtr-${tr.trunkId}`"
+              type="button"
+              class="ic-qtr-btn"
+              @click="branchForm.trunkLabel = tr.label"
+            >
+              <i :style="{ background: tr.color }"></i>{{ tr.label }}
+            </button>
+          </div>
+
+          <label class="ic-mfield">
+            <span>节点标题</span>
+            <input v-model="branchForm.name" type="text" placeholder="例如：#7 行程约束下双腔低频耦合模增益下界" />
+          </label>
+
+          <label class="ic-mfield">
+            <span>核心假设 / 百慕大阶段进展（支持 LaTeX 公式）</span>
+            <textarea v-model="branchForm.hypothesis" rows="3" placeholder="输入核心发现、数学公式或前提条件…"></textarea>
+          </label>
+
+          <div class="ic-mgrid-2">
+            <label class="ic-mfield">
+              <span>当前生命状态（无 Spec JSON 时直接生效）</span>
+              <select v-model="branchForm.verdictHint">
+                <option value="PENDING">推进中 · 鲜活主干</option>
+                <option value="GO">阶段突破 · GO 放行</option>
+                <option value="NO_EFFECT">已证伪 / 剪枝 · 变灰末梢留痕</option>
+              </select>
+            </label>
+            <label class="ic-mfield">
+              <span>失效边界 / 证伪说明（可选）</span>
+              <input v-model="branchForm.failureConditions" type="text" placeholder="例如：理想无损假设 R_lin=0，待验黏性损耗" />
+            </label>
+          </div>
+
+          <label class="ic-mfield">
+            <span>可执行 Spec JSON（可选；填写后自动运行确定性验真）</span>
+            <textarea v-model="branchForm.specJson" rows="3" class="ic-mcode" placeholder="留空则按上方状态直接入画布；或填入 JSON 参数对象触发验真"></textarea>
+          </label>
+        </div>
+
+        <footer class="ic-modal-foot">
+          <button type="button" class="ic-action-btn" @click="closeCreateBranchModal">取消</button>
+          <button
+            type="button"
+            class="ic-send-btn ic-modal-submit"
+            :disabled="!!busy || !branchForm.name.trim()"
+            @click="submitCreateBranch"
+          >
+            {{ busy ? '创建中…' : '+ 生长到画布 →' }}
           </button>
         </footer>
       </section>
@@ -847,6 +1113,7 @@ const emit = defineEmits([
   'select-candidate',
   'switch-stage',
   'fork-candidate',
+  'create-branch',
   'open-exchange',
   'open-contract',
   'open-classic-lab',
@@ -856,8 +1123,39 @@ const emit = defineEmits([
   'run-node-guide',
 ])
 
+const TRUNK_PALETTE = [
+  { id: 'sky', stroke: '#0284c7', darkStroke: '#38bdf8', soft: 'rgba(14, 165, 233, 0.14)', darkSoft: 'rgba(56, 189, 248, 0.16)' },
+  { id: 'emerald', stroke: '#059669', darkStroke: '#34d399', soft: 'rgba(16, 185, 129, 0.14)', darkSoft: 'rgba(52, 211, 153, 0.16)' },
+  { id: 'violet', stroke: '#7c3aed', darkStroke: '#a78bfa', soft: 'rgba(124, 58, 237, 0.14)', darkSoft: 'rgba(167, 139, 250, 0.18)' },
+  { id: 'amber', stroke: '#d97706', darkStroke: '#fbbf24', soft: 'rgba(217, 119, 6, 0.14)', darkSoft: 'rgba(251, 191, 36, 0.16)' },
+  { id: 'rose', stroke: '#e11d48', darkStroke: '#fb7185', soft: 'rgba(225, 29, 72, 0.13)', darkSoft: 'rgba(251, 113, 133, 0.16)' },
+  { id: 'teal', stroke: '#0d9488', darkStroke: '#2dd4bf', soft: 'rgba(13, 148, 136, 0.14)', darkSoft: 'rgba(45, 212, 191, 0.16)' },
+  { id: 'indigo', stroke: '#4f46e5', darkStroke: '#818cf8', soft: 'rgba(79, 70, 229, 0.14)', darkSoft: 'rgba(129, 140, 248, 0.18)' },
+  { id: 'orange', stroke: '#ea580c', darkStroke: '#fb923c', soft: 'rgba(234, 88, 12, 0.14)', darkSoft: 'rgba(251, 146, 60, 0.16)' },
+]
+
+function trunkStrokeColor(idx) {
+  const entry = TRUNK_PALETTE[Math.abs(idx) % TRUNK_PALETTE.length]
+  return isDark.value ? entry.darkStroke : entry.stroke
+}
+
+function trunkSoftColor(idx) {
+  const entry = TRUNK_PALETTE[Math.abs(idx) % TRUNK_PALETTE.length]
+  return isDark.value ? entry.darkSoft : entry.soft
+}
+
+const isStrategyDomain = computed(() => (props.quest?.domain || props.projectOverview?.domain) === 'strategy')
+
+const originPlatformLabel = computed(() => {
+  const raw = String(props.quest?.origin_platform || props.projectOverview?.origin_platform || '').toLowerCase()
+  if (raw.includes('bermuda')) return '百慕大科研平台 (Bermuda)'
+  if (raw.includes('external')) return '外部实验 / 仿真台'
+  if (isStrategyDomain.value) return '策略初始基线出发点'
+  return 'Phoenix 研究出发点'
+})
+
 const viewportRef = ref(null)
-const scale = ref(0.92)
+const scale = ref(0.88)
 const panX = ref(36)
 const panY = ref(36)
 const isPanning = ref(false)
@@ -873,15 +1171,93 @@ const readPref = (key, fallback, allowed) => {
 }
 
 const canvasScope = ref(props.initialCanvasScope === 'project' ? 'project' : 'stage')
-const layoutDir = ref(readPref('phoenix_canvas_dir', 'rtl', ['rtl', 'ttb', 'ltr']))
+const layoutDir = ref(readPref('phoenix_canvas_dir_v2', 'growth', ['growth', 'rtl', 'ttb', 'ltr']))
 const projectTopology = ref(readPref('phoenix_canvas_topology', 'radial', ['radial', 'chain']))
 const expandedStageIds = ref([])
 const statusFilter = ref('all')
+const witheredDisplay = ref('normal') // 'normal' | 'fade' | 'hide'
+const focusedTrunkId = ref('')
+
+function cycleWitheredDisplay() {
+  const order = ['normal', 'fade', 'hide']
+  witheredDisplay.value = order[(order.indexOf(witheredDisplay.value) + 1) % order.length]
+}
+
+function toggleFocusTrunk(trunkId) {
+  focusedTrunkId.value = focusedTrunkId.value === trunkId ? '' : trunkId
+}
+
+const createBranchOpen = ref(false)
+const branchError = ref('')
+const branchForm = ref({
+  trunkLabel: '',
+  roundIndex: 1,
+  name: '',
+  hypothesis: '',
+  failureConditions: '',
+  verdictHint: 'PENDING',
+  specJson: '',
+})
+
+function openCreateBranchModal(presetTrunk = '') {
+  branchError.value = ''
+  const nextRound = Math.max(1, growthTelemetry.value.maxDepth || 1)
+  branchForm.value = {
+    trunkLabel: presetTrunk || '',
+    roundIndex: nextRound,
+    name: '',
+    hypothesis: '',
+    failureConditions: '',
+    verdictHint: 'PENDING',
+    specJson: '',
+  }
+  createBranchOpen.value = true
+}
+
+function closeCreateBranchModal() {
+  createBranchOpen.value = false
+  branchError.value = ''
+}
+
+function submitCreateBranch() {
+  if (!branchForm.value.name.trim()) {
+    branchError.value = '请填写节点标题。'
+    return
+  }
+  let parsedSpec = undefined
+  const raw = branchForm.value.specJson.trim()
+  if (raw) {
+    try {
+      const obj = JSON.parse(raw)
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        branchError.value = 'Spec 必须是 JSON 对象（{ ... }）。'
+        return
+      }
+      parsedSpec = obj
+    } catch {
+      branchError.value = 'Spec JSON 格式有误，请检查语法。'
+      return
+    }
+  }
+  emit('create-branch', {
+    name: branchForm.value.name.trim(),
+    trunk_label: branchForm.value.trunkLabel.trim() || branchForm.value.name.trim().slice(0, 20),
+    round_index: Math.max(1, Number(branchForm.value.roundIndex || 1)),
+    hypothesis: branchForm.value.hypothesis.trim(),
+    failure_conditions: branchForm.value.failureConditions.trim(),
+    verdict_hint: branchForm.value.verdictHint,
+    spec: parsedSpec,
+    auto_verify: !!parsedSpec,
+  })
+  closeCreateBranchModal()
+}
 
 const forkTarget = ref(null)
 const forkError = ref('')
 const forkForm = ref({
   name: '',
+  trunkLabel: '',
+  roundIndex: 2,
   reopenCondition: '',
   hypothesisAddendum: '',
   specJson: '{}',
@@ -899,12 +1275,15 @@ function openForkModal(cand) {
   forkTarget.value = cand
   forkError.value = ''
   const isBad = ['NO_EFFECT', 'FAIL_CLOSED'].includes(String(cand.verdict || '').toUpperCase())
+  const parentRound = Math.max(1, Number(cand.provenance?.round_index || 1))
   forkForm.value = {
     name: `${cand.name}${isBad ? ' · 重激活' : ' · 补充演进'}`,
+    trunkLabel: cand.provenance?.trunk_label || cand.cross_domain_lens || '',
+    roundIndex: parentRound + 1,
     reopenCondition: '',
     hypothesisAddendum: '',
     specJson: JSON.stringify(cand.spec || {}, null, 2),
-    autoVerify: true,
+    autoVerify: Object.keys(cand.spec || {}).length > 0,
   }
 }
 
@@ -937,6 +1316,8 @@ function submitFork() {
   emit('fork-candidate', {
     parentCandidateId: forkTarget.value.candidate_id,
     name: forkForm.value.name.trim(),
+    trunk_label: forkForm.value.trunkLabel.trim(),
+    round_index: Math.max(1, Number(forkForm.value.roundIndex || 2)),
     reopen_condition: forkForm.value.reopenCondition.trim(),
     hypothesis_addendum: forkForm.value.hypothesisAddendum.trim(),
     spec: parsedSpec,
@@ -970,14 +1351,15 @@ watch(
 )
 
 const layoutDirLabel = computed(() => ({
+  growth: '⇝ 双端生长 (出发点→终点)',
   rtl: '← 逆向 (右→左)',
   ttb: '↓ 漏斗 (上→下)',
   ltr: '→ 正向 (左→右)',
-})[layoutDir.value] || '← 逆向')
+})[layoutDir.value] || '⇝ 双端生长')
 
 function setLayoutDir(dir) {
   layoutDir.value = dir
-  try { globalThis.localStorage?.setItem('phoenix_canvas_dir', dir) } catch { /* ignore */ }
+  try { globalThis.localStorage?.setItem('phoenix_canvas_dir_v2', dir) } catch { /* ignore */ }
   nextTick(() => fitToView())
 }
 
@@ -1026,9 +1408,10 @@ const pipeMap = computed(() => {
   return map
 })
 
-const activeBaselines = computed(() =>
-  ((props.factory?.production_baselines || props.factory?.baselines || [])).filter((b) => b.enabled !== false),
-)
+const activeBaselines = computed(() => {
+  if (!isStrategyDomain.value) return []
+  return ((props.factory?.production_baselines || props.factory?.baselines || [])).filter((b) => b.enabled !== false)
+})
 
 function toneForCandidate(cand) {
   const pipe = pipeMap.value.get(cand.candidate_id)
@@ -1084,7 +1467,22 @@ function chipsForCandidate(cand) {
   return chips.slice(0, 4)
 }
 
-function makeBezierEdge(fromNode, toNode, { id, tone = 'pending', label = '' }) {
+function makeBezierEdge(
+  fromNode,
+  toNode,
+  {
+    id,
+    tone = 'pending',
+    label = '',
+    trunkId = '',
+    trunkPaletteIdx = undefined,
+    trunkColor = '',
+    withered = false,
+    isTether = false,
+    tetherSolid = false,
+    isReopen = false,
+  },
+) {
   let x1, y1, x2, y2, path, midX, midY
   const toLeft = toNode.x + toNode.w <= fromNode.x + 12
   const toRight = toNode.x >= fromNode.x + fromNode.w - 12
@@ -1141,12 +1539,48 @@ function makeBezierEdge(fromNode, toNode, { id, tone = 'pending', label = '' }) 
     from: fromNode.id,
     to: toNode.id,
     tone,
+    trunkId,
+    trunkPaletteIdx,
+    trunkColor,
+    withered,
+    isTether,
+    tetherSolid,
+    isReopen,
     path,
     midX,
     midY,
     label,
     labelWidth: label ? Math.max(62, label.length * 10 + 18) : 0,
   }
+}
+
+function edgeMarkerUrl(edge) {
+  if (edge.withered) return 'url(#ic-arr-withered)'
+  if (edge.trunkPaletteIdx !== undefined && edge.trunkPaletteIdx !== null) {
+    return `url(#ic-arr-trunk-${Math.abs(edge.trunkPaletteIdx) % TRUNK_PALETTE.length})`
+  }
+  if (edge.isTether) return 'url(#ic-arr-tether)'
+  return `url(#ic-arr-${['go', 'falsified', 'exchange', 'target'].includes(edge.tone) ? edge.tone : 'default'})`
+}
+
+function nodeCardStyle(node) {
+  const style = { left: `${node.x}px`, top: `${node.y}px`, width: `${node.w}px` }
+  if (!node.withered && node.trunkColor) {
+    style['--trunk-color'] = node.trunkColor
+    style['--trunk-soft'] = node.trunkSoft || 'rgba(56, 189, 248, 0.14)'
+  }
+  return style
+}
+
+function isNodeDimmed(node) {
+  if (!focusedTrunkId.value) return false
+  if (['origin', 'target', 'project_root'].includes(node.kind)) return false
+  return node.trunkId !== focusedTrunkId.value
+}
+
+function isEdgeDimmed(edge) {
+  if (!focusedTrunkId.value) return false
+  return edge.trunkId && edge.trunkId !== focusedTrunkId.value
 }
 
 function buildCompactHighlightNode(hl, st, { x, y, w, h, compact = false }) {
@@ -1220,6 +1654,190 @@ const graphModel = computed(() => {
         w: stageW,
         h: stageH,
       }
+    }
+
+    // ── A0: DUAL-ANCHOR INFINITE LIVING TRUNK GROWTH (Left ORIGIN -> Multi-Color Trunks -> Right TARGET LOCK) ──
+    if (dir === 'growth') {
+      const originW = 312
+      const originH = 224
+      const rootW = 330
+      const rootStandards = [
+        ...(props.projectOverview.hard_constraints || []).slice(0, 3).map((s) => `硬红线：${s}`),
+        ...activeBaselines.value.slice(0, 1).map((b) => `基线对标：${b.name} (Sh ${fmtNum(b.sharpe)})`),
+      ].slice(0, 3)
+      const rootH = rootStandards.length ? 258 : 204
+
+      const originNode = {
+        id: '__origin__',
+        kind: 'origin',
+        tone: 'origin',
+        badge: `◉ 出发点 · ORIGIN`,
+        meta: originPlatformLabel.value,
+        title: props.projectOverview.origin_title || `探索出发点 · ${props.projectOverview.title}`,
+        subtitle: props.projectOverview.origin_summary || stages[0]?.objective || '由此出发沿多条鲜活主干向右侧终极目标持续生长与证伪。',
+        chips: [
+          { text: `${stages.length} 主干簇` },
+          { text: `累计 ${props.projectOverview.total_candidates} 节点` },
+        ],
+        x: 44,
+        y: 44,
+        w: originW,
+        h: originH,
+      }
+      nodes.push(originNode)
+
+      const stageColX = 44 + originW + 116
+      let cursorY = 44
+      let maxFrontierX = stageColX + stageW
+      const stageFrontierMap = []
+
+      stages.forEach((st, sIdx) => {
+        const trunkId = `stage_trunk_${st.quest_id}`
+        const pIdx = sIdx % TRUNK_PALETTE.length
+        const tColor = trunkStrokeColor(pIdx)
+        const tSoft = trunkSoftColor(pIdx)
+        const stageAllDead = st.candidate_count > 0 && st.go_count === 0 && st.falsified_count === st.candidate_count
+
+        const isExp = expandedStageIds.value.includes(st.quest_id)
+        const rawItems = isExp ? (st.candidates || st.highlights || []) : (st.highlights || []).slice(0, 3)
+        // Sort living nodes above withered gray nerve endings inside each trunk band
+        const items = [...rawItems].sort((a, b) => {
+          const aw = ['NO_EFFECT', 'FAIL_CLOSED'].includes(String(a.verdict || '').toUpperCase()) ? 1 : 0
+          const bw = ['NO_EFFECT', 'FAIL_CLOSED'].includes(String(b.verdict || '').toUpperCase()) ? 1 : 0
+          if (aw !== bw) return aw - bw
+          return Number(b.score || 0) - Number(a.score || 0)
+        })
+
+        const itemH = isExp ? childHCompact : childHFull
+        const maxRowsPerCol = isExp ? 4 : 3
+        const colsUsed = items.length ? Math.ceil(items.length / maxRowsPerCol) : 0
+        const rowsUsed = items.length ? Math.min(maxRowsPerCol, items.length) : 1
+        const clusterH = items.length ? rowsUsed * (itemH + 14) - 14 : stageH
+        const bandH = Math.max(stageH, clusterH)
+        const sy = cursorY + Math.round((bandH - stageH) / 2)
+
+        const sNode = {
+          ...makeStageNode(st, stageColX, sy),
+          trunkId,
+          trunkLabel: `S${st.stage_index} · ${st.title.slice(0, 12)}`,
+          trunkPaletteIdx: pIdx,
+          trunkColor: tColor,
+          trunkSoft: tSoft,
+          withered: stageAllDead,
+          roundIndex: st.stage_index,
+        }
+        nodes.push(sNode)
+
+        edges.push(
+          makeBezierEdge(originNode, sNode, {
+            id: `org_${sNode.id}`,
+            tone: stageAllDead ? 'falsified' : 'go',
+            label: `主干 S${st.stage_index}`,
+            trunkId,
+            trunkPaletteIdx: pIdx,
+            trunkColor: tColor,
+            withered: stageAllDead,
+          }),
+        )
+
+        const livingFrontier = []
+        const childMap = new Map()
+        items.forEach((hl, i) => {
+          const depthCol = Math.floor(i / maxRowsPerCol)
+          const rowInCol = i % maxRowsPerCol
+          const cx = stageColX + stageW + 84 + depthCol * (childW + 38)
+          const cy = cursorY + rowInCol * (itemH + 14)
+          const v = String(hl.verdict || 'PENDING').toUpperCase()
+          const isWithered = v === 'NO_EFFECT' || v === 'FAIL_CLOSED'
+          const hNode = {
+            ...buildCompactHighlightNode(hl, st, { x: cx, y: cy, w: childW, h: itemH, compact: isExp }),
+            badge: isWithered ? `× 末梢枯萎 · S${st.stage_index}` : (v === 'GO' ? `● 主干突破 · S${st.stage_index}` : `● S${st.stage_index} 推进`),
+            trunkId,
+            trunkLabel: sNode.trunkLabel,
+            trunkPaletteIdx: pIdx,
+            trunkColor: tColor,
+            trunkSoft: tSoft,
+            withered: isWithered,
+            roundIndex: Math.max(st.stage_index, Number(hl.round_index || 1) + depthCol),
+          }
+          nodes.push(hNode)
+          childMap.set(hl.candidate_id, hNode)
+          maxFrontierX = Math.max(maxFrontierX, cx + childW)
+          if (!isWithered) livingFrontier.push(hNode)
+        })
+
+        // Connect edges inside trunk cluster (honoring lineage parent -> child when expanded)
+        items.forEach((hl) => {
+          const hNode = childMap.get(hl.candidate_id)
+          if (!hNode) return
+          const parentNode = hl.parent_candidate_id && childMap.has(hl.parent_candidate_id)
+            ? childMap.get(hl.parent_candidate_id)
+            : sNode
+          const isReopen = !!hl.reopened_from_falsified
+          edges.push(
+            makeBezierEdge(parentNode, hNode, {
+              id: `tr_${parentNode.id}_${hNode.id}`,
+              tone: hNode.tone,
+              label: isReopen ? '↻ 重激活' : (isExp ? '' : (hNode.withered ? '枯萎' : (hNode.tone === 'go' ? '主干突破' : '推进'))),
+              trunkId,
+              trunkPaletteIdx: pIdx,
+              trunkColor: tColor,
+              withered: hNode.withered,
+              isReopen,
+            }),
+          )
+        })
+
+        stageFrontierMap.push({ sNode, livingFrontier, stageAllDead, trunkId, pIdx, tColor, hasGo: st.go_count > 0 })
+        cursorY += bandH + 46
+      })
+
+      const totalBandH = Math.max(originH, cursorY - 46)
+      originNode.y = Math.max(44, Math.round((totalBandH - originH) / 2))
+
+      const rootNode = {
+        id: '__project_root__',
+        kind: 'project_root',
+        tone: 'target',
+        badge: `◎ 终极目标 · TARGET LOCK`,
+        meta: `${stages.length} 主干汇聚`,
+        title: props.projectOverview.title,
+        subtitle: props.projectOverview.objective || `累计 ${props.projectOverview.total_candidates} 次尝试`,
+        standards: rootStandards,
+        chips: [
+          { text: `放行 ${props.projectOverview.total_go}`, tone: 'go' },
+          { text: `枯萎 ${props.projectOverview.total_falsified}`, tone: 'bad' },
+        ],
+        x: Math.max(stageColX + stageW + 220, maxFrontierX + 150),
+        y: Math.max(44, Math.round((totalBandH - rootH) / 2)),
+        w: rootW,
+        h: rootH,
+      }
+      nodes.push(rootNode)
+
+      // Luminous convergence tethers: ONLY living frontiers reach toward TARGET LOCK!
+      for (const entry of stageFrontierMap) {
+        if (entry.stageAllDead) continue
+        const tips = entry.livingFrontier.length
+          ? [...entry.livingFrontier].sort((a, b) => (b.x - a.x) || (b.tone === 'go' ? 1 : -1)).slice(0, 2)
+          : [entry.sNode]
+        for (const tip of tips) {
+          edges.push(
+            makeBezierEdge(tip, rootNode, {
+              id: `tether_${tip.id}__target`,
+              tone: tip.tone === 'go' ? 'go' : 'target',
+              label: tip.tone === 'go' ? '逼近目标 →' : '',
+              trunkId: entry.trunkId,
+              trunkPaletteIdx: entry.pIdx,
+              trunkColor: entry.tColor,
+              withered: false,
+              isTether: true,
+              tetherSolid: tip.tone === 'go',
+            }),
+          )
+        }
+      }
+      return { nodes, edges }
     }
 
     // ── A1: RADIAL TOPOLOGY (1 Project Target Lock -> N Independent Directions + Inline Expansion) ──
@@ -1436,6 +2054,314 @@ const graphModel = computed(() => {
     return { nodes, edges }
   }
 
+  // ── MODE B0: DUAL-ANCHOR INFINITE LIVING TRUNK GROWTH (Single-Stage / New Project Canvas) ──
+  if (dir === 'growth') {
+    const originW = 316
+    const originH = 232
+    const nodeW = 278
+    const nodeH = 194
+    const targetW = 330
+    const targetStandards = [
+      ...(props.quest.hard_constraints || []).slice(0, 3).map((s) => `硬红线：${s}`),
+      ...(props.quest.acceptance_criteria || []).slice(0, 1).map((s) => `验收标准：${s}`),
+    ].slice(0, 3)
+    const targetH = targetStandards.length ? 260 : 204
+
+    const originNode = {
+      id: '__origin__',
+      kind: 'origin',
+      tone: 'origin',
+      badge: `◉ 出发点 · ORIGIN`,
+      meta: originPlatformLabel.value,
+      title: props.quest.origin_title || `出发点 · ${props.quest.title}`,
+      subtitle: props.quest.origin_summary || '从初始命题或百慕大正向推导出发，多条鲜活主干持续向右侧 Phoenix 终极目标无限生长。',
+      chips: [
+        { text: `S${props.quest.stage_index || 1}` },
+        { text: `${props.candidates.length} 演化节点` },
+      ],
+      x: 44,
+      y: 72,
+      w: originW,
+      h: originH,
+    }
+    nodes.push(originNode)
+
+    const targetChips = [
+      { text: props.quest.verifier_id || 'verifier' },
+      { text: `${(props.quest.hard_constraints || []).length} 条硬红线` },
+    ]
+    if (activeBaselines.value.length) {
+      targetChips.push({ text: `${activeBaselines.value.length} 条在役基线` })
+    }
+    const targetNode = {
+      id: '__target__',
+      kind: 'target',
+      tone: 'target',
+      badge: `◎ 终极目标 · TARGET LOCK`,
+      meta: `S${props.quest.stage_index || 1} · v${props.quest.revision || 1}`,
+      title: props.quest.title,
+      subtitle: props.quest.objective,
+      standards: targetStandards,
+      chips: targetChips,
+      x: 620,
+      y: 58,
+      w: targetW,
+      h: targetH,
+    }
+
+    const standaloneCps = (props.exchangeCheckpoints || [])
+      .filter((cp) => cp.direction === 'FORWARD_DERIVATION_IN' && !(cp.created_candidate_ids || []).length)
+      .slice(0, 8)
+
+    // Empty fresh project: show clean dual-anchor horizon ready for Round 1 sprouting!
+    if (!props.candidates.length && !standaloneCps.length) {
+      nodes.push(targetNode)
+      edges.push(
+        makeBezierEdge(originNode, targetNode, {
+          id: '__origin__to__target__empty',
+          tone: 'target',
+          label: '点击「+ 开辟新主干」或导入百慕大进展开始生长 →',
+          isTether: true,
+          tetherSolid: false,
+        }),
+      )
+      return { nodes, edges }
+    }
+
+    // Build candidate map & resolve trunk identity (inheriting parent trunk when forked)
+    const candById = new Map(props.candidates.map((c) => [c.candidate_id, c]))
+    const resolveTrunkMeta = (cand, seen = new Set()) => {
+      if (cand.provenance?.trunk_label) {
+        const lbl = String(cand.provenance.trunk_label).trim().slice(0, 22)
+        const tid = String(cand.provenance.trunk_id || `tr_${lbl}`)
+        return { trunkId: tid, label: lbl }
+      }
+      const pId = cand.provenance?.parent_candidate_id
+      if (pId && candById.has(pId) && !seen.has(pId)) {
+        seen.add(pId)
+        return resolveTrunkMeta(candById.get(pId), seen)
+      }
+      const rawLens = String(cand.cross_domain_lens || '').split(/[\/|｜·]/)[0].trim()
+      const lbl = (rawLens || (cand.provenance?.mode === 'research_exchange_import' ? '百慕大外部推导' : '核心探索主干')).slice(0, 18)
+      return { trunkId: `tr_${lbl}`, label: lbl }
+    }
+
+    // Group candidates into ordered Trunk Clusters
+    const clusterMap = new Map()
+    for (const c of props.candidates) {
+      const meta = resolveTrunkMeta(c)
+      if (!clusterMap.has(meta.trunkId)) {
+        clusterMap.set(meta.trunkId, { trunkId: meta.trunkId, label: meta.label, items: [] })
+      }
+      clusterMap.get(meta.trunkId).items.push(c)
+    }
+    if (standaloneCps.length) {
+      clusterMap.set('__trunk_exchange__', {
+        trunkId: '__trunk_exchange__',
+        label: '外部互证线索',
+        items: [],
+        checkpoints: standaloneCps,
+      })
+    }
+
+    const clusters = Array.from(clusterMap.values())
+    // Sort clusters: living clusters with GO first, then active clusters, then all-withered clusters last
+    clusters.sort((a, b) => {
+      const aGo = a.items.filter((x) => toneForCandidate(x) === 'go').length
+      const bGo = b.items.filter((x) => toneForCandidate(x) === 'go').length
+      if (aGo !== bGo) return bGo - aGo
+      const aLive = a.items.filter((x) => toneForCandidate(x) !== 'falsified').length + (a.checkpoints?.length || 0)
+      const bLive = b.items.filter((x) => toneForCandidate(x) !== 'falsified').length + (b.checkpoints?.length || 0)
+      if ((aLive > 0) !== (bLive > 0)) return bLive - aLive
+      return b.items.length - a.items.length
+    })
+
+    const colStartX = 44 + originW + 116
+    const colGap = nodeW + 78
+    const rowGap = nodeH + 22
+    let cursorY = 44
+    let maxFrontierX = colStartX + nodeW
+    const createdNodeById = new Map()
+    const clusterFrontiers = []
+
+    clusters.forEach((cl, clIdx) => {
+      const pIdx = clIdx % TRUNK_PALETTE.length
+      const tColor = trunkStrokeColor(pIdx)
+      const tSoft = trunkSoftColor(pIdx)
+      const itemSet = new Set(cl.items.map((x) => x.candidate_id))
+
+      // Compute infinite topological depth column (0, 1, 2, ... N) for every node in this trunk
+      const depthCache = new Map()
+      const getDepth = (c, visiting = new Set()) => {
+        if (depthCache.has(c.candidate_id)) return depthCache.get(c.candidate_id)
+        const pId = c.provenance?.parent_candidate_id
+        let d = Math.max(0, Number(c.provenance?.round_index || 1) - 1)
+        if (pId && itemSet.has(pId) && !visiting.has(pId)) {
+          visiting.add(c.candidate_id)
+          d = Math.max(d, getDepth(candById.get(pId), visiting) + 1)
+        }
+        depthCache.set(c.candidate_id, d)
+        return d
+      }
+      for (const c of cl.items) getDepth(c)
+
+      // Bucket by depth & smoothly sub-wrap dense columns (> 4 items) into sequential rightward waves
+      const depthGroups = new Map()
+      for (const c of cl.items) {
+        const d = depthCache.get(c.candidate_id) || 0
+        if (!depthGroups.has(d)) depthGroups.set(d, [])
+        depthGroups.get(d).push(c)
+      }
+      const sortedDepths = Array.from(depthGroups.keys()).sort((a, b) => a - b)
+
+      // Build expanded horizontal column sequence for this trunk (zero overlap, unlimited expansion)
+      const renderedCols = []
+      for (const d of sortedDepths) {
+        const grp = depthGroups.get(d).sort((a, b) => {
+          const aw = toneForCandidate(a) === 'falsified' ? 1 : 0
+          const bw = toneForCandidate(b) === 'falsified' ? 1 : 0
+          if (aw !== bw) return aw - bw
+          return floatScore(b) - floatScore(a)
+        })
+        for (let i = 0; i < grp.length; i += 4) {
+          renderedCols.push({ kind: 'cand', roundNum: d + 1, items: grp.slice(i, i + 4) })
+        }
+      }
+      if (cl.checkpoints?.length) {
+        for (let i = 0; i < cl.checkpoints.length; i += 4) {
+          renderedCols.push({ kind: 'cp', roundNum: 1, items: cl.checkpoints.slice(i, i + 4) })
+        }
+      }
+
+      const maxRowsInCluster = Math.max(1, ...renderedCols.map((rc) => rc.items.length))
+      const bandH = maxRowsInCluster * rowGap - 22
+      const livingInCluster = []
+
+      renderedCols.forEach((rc, colOffset) => {
+        const colX = colStartX + colOffset * colGap
+        const colH = rc.items.length * rowGap - 22
+        const yOffset = Math.round((bandH - colH) / 2)
+        rc.items.forEach((item, rIdx) => {
+          const cy = cursorY + yOffset + rIdx * rowGap
+          if (rc.kind === 'cp') {
+            const cpNode = {
+              ...makeCpNode(item, colX, cy, nodeW, nodeH),
+              trunkId: cl.trunkId,
+              trunkLabel: cl.label,
+              trunkPaletteIdx: pIdx,
+              trunkColor: tColor,
+              trunkSoft: tSoft,
+              withered: false,
+              roundIndex: 1,
+            }
+            nodes.push(cpNode)
+            createdNodeById.set(cpNode.id, cpNode)
+            livingInCluster.push(cpNode)
+          } else {
+            const base = makeCandNode(item, colX, cy, nodeW, nodeH)
+            const isWithered = base.tone === 'falsified'
+            const rNum = Math.max(1, Number(item.provenance?.round_index || rc.roundNum || 1))
+            const isReopened = !!item.provenance?.reopened_from_falsified
+            const cNode = {
+              ...base,
+              badge: isWithered
+                ? `× 末梢枯萎 · R${rNum}`
+                : (isReopened ? `↻ 重激活新芽 · R${rNum}` : (base.tone === 'go' ? `● 主干突破 · R${rNum}` : `● ${cl.label.slice(0, 10)} · R${rNum}`)),
+              trunkId: cl.trunkId,
+              trunkLabel: cl.label,
+              trunkPaletteIdx: pIdx,
+              trunkColor: tColor,
+              trunkSoft: tSoft,
+              withered: isWithered,
+              roundIndex: rNum,
+            }
+            nodes.push(cNode)
+            createdNodeById.set(cNode.id, cNode)
+            if (!isWithered) livingInCluster.push(cNode)
+          }
+          maxFrontierX = Math.max(maxFrontierX, colX + nodeW)
+        })
+      })
+
+      clusterFrontiers.push({
+        trunkId: cl.trunkId,
+        label: cl.label,
+        pIdx,
+        tColor,
+        livingInCluster,
+      })
+      cursorY += bandH + 52
+    })
+
+    const totalH = Math.max(originH, targetH, cursorY - 52)
+    originNode.y = Math.max(44, Math.round((totalH - originH) / 2))
+    targetNode.x = Math.max(colStartX + nodeW + 170, maxFrontierX + 160)
+    targetNode.y = Math.max(44, Math.round((totalH - targetH) / 2))
+    nodes.push(targetNode)
+
+    // Connect neural fibers: ORIGIN -> Root Nodes -> Descendants -> (Living Frontiers) -> TARGET LOCK
+    const childrenCountById = new Map()
+    for (const node of createdNodeById.values()) {
+      const pId = node.candidate?.provenance?.parent_candidate_id || node.checkpoint?.parent_candidate_id
+      if (pId && createdNodeById.has(pId)) {
+        childrenCountById.set(pId, (childrenCountById.get(pId) || 0) + 1)
+      }
+    }
+
+    for (const node of createdNodeById.values()) {
+      const pId = node.candidate?.provenance?.parent_candidate_id || node.checkpoint?.parent_candidate_id
+      const hasParent = pId && createdNodeById.has(pId)
+      const parent = hasParent ? createdNodeById.get(pId) : originNode
+      const isReopen = !!node.candidate?.provenance?.reopened_from_falsified
+      const label = isReopen
+        ? '↻ 重激活新芽'
+        : (node.withered
+            ? (hasParent ? '末梢枯萎' : '证伪止步')
+            : (hasParent
+                ? (node.candidate?.provenance?.mode === 'supplement_fork' ? '+ 补条件推进' : '演进')
+                : (node.kind === 'checkpoint' ? '⇄ 外部推导' : node.trunkLabel?.slice(0, 10) || '主干')))
+
+      edges.push(
+        makeBezierEdge(parent, node, {
+          id: `${parent.id}__${node.id}`,
+          tone: node.tone,
+          label,
+          trunkId: node.trunkId,
+          trunkPaletteIdx: node.trunkPaletteIdx,
+          trunkColor: node.trunkColor,
+          withered: node.withered,
+          isReopen,
+        }),
+      )
+    }
+
+    // Cast luminous target tethers ONLY from living frontier tips of each trunk toward TARGET LOCK
+    for (const cf of clusterFrontiers) {
+      if (!cf.livingInCluster.length) continue
+      // Frontier tips = living nodes with no living children (or rightmost living tips, capped at 3 per trunk)
+      const tips = cf.livingInCluster
+        .filter((n) => !childrenCountById.get(n.id))
+        .sort((a, b) => (b.x - a.x) || (b.tone === 'go' ? 1 : -1))
+      const chosen = (tips.length ? tips : [...cf.livingInCluster].sort((a, b) => b.x - a.x)).slice(0, 3)
+      for (const tip of chosen) {
+        edges.push(
+          makeBezierEdge(tip, targetNode, {
+            id: `tether_${tip.id}__target`,
+            tone: tip.tone === 'go' ? 'go' : 'target',
+            label: tip.tone === 'go' ? '✓ 达标逼近' : '',
+            trunkId: cf.trunkId,
+            trunkPaletteIdx: cf.pIdx,
+            trunkColor: cf.tColor,
+            withered: false,
+            isTether: true,
+            tetherSolid: tip.tone === 'go',
+          }),
+        )
+      }
+    }
+    return { nodes, edges }
+  }
+
   // ── MODE B: SINGLE-STAGE FINE CANDIDATE CANVAS (Supports RTL / TTB / LTR + Auto-Wrap for 25+ Candidates) ──
   const nodeW = 278
   const nodeH = 188
@@ -1630,21 +2556,56 @@ function makeCpNode(cp, x, y, w, h) {
   }
 }
 
+const trunkSummaries = computed(() => {
+  const map = new Map()
+  for (const n of graphModel.value.nodes) {
+    if (!n.trunkId || ['origin', 'target', 'project_root'].includes(n.kind)) continue
+    if (!map.has(n.trunkId)) {
+      map.set(n.trunkId, {
+        trunkId: n.trunkId,
+        label: n.trunkLabel || n.title?.slice(0, 14) || '主干',
+        color: n.trunkColor || '#38bdf8',
+        livingCount: 0,
+        witheredCount: 0,
+      })
+    }
+    const entry = map.get(n.trunkId)
+    if (n.withered) entry.witheredCount += 1
+    else entry.livingCount += 1
+  }
+  return Array.from(map.values())
+})
+
+const growthTelemetry = computed(() => {
+  let maxDepth = 1
+  let witheredNodes = 0
+  for (const n of graphModel.value.nodes) {
+    if (['origin', 'target', 'project_root'].includes(n.kind)) continue
+    if (n.roundIndex && n.roundIndex > maxDepth) maxDepth = n.roundIndex
+    if (n.withered) witheredNodes += 1
+  }
+  const livingTrunks = trunkSummaries.value.filter((t) => t.livingCount > 0).length
+  return { maxDepth, livingTrunks, witheredNodes }
+})
+
 const filterTabs = computed(() => {
-  const all = graphModel.value.nodes.filter((n) => !['target', 'project_root', 'stage_milestone'].includes(n.kind))
+  const all = graphModel.value.nodes.filter((n) => !['origin', 'target', 'project_root', 'stage_milestone'].includes(n.kind))
   return [
-    { key: 'all', label: '全部尝试', count: all.length },
-    { key: 'go', label: '🟢 放行', count: all.filter((n) => n.tone === 'go').length },
-    { key: 'falsified', label: '🔴 证伪', count: all.filter((n) => n.tone === 'falsified').length },
-    { key: 'exchange', label: '🟣 外部互证', count: all.filter((n) => n.tone === 'exchange').length },
+    { key: 'all', label: '全部节点', count: all.length },
+    { key: 'go', label: '● 鲜活突破', count: all.filter((n) => n.tone === 'go').length },
+    { key: 'falsified', label: '× 枯萎末梢', count: all.filter((n) => n.tone === 'falsified').length },
+    { key: 'exchange', label: '⇄ 外部互证', count: all.filter((n) => n.tone === 'exchange').length },
   ]
 })
 
 const visibleNodes = computed(() => {
-  if (statusFilter.value === 'all') return graphModel.value.nodes
-  return graphModel.value.nodes.filter(
-    (n) => ['target', 'project_root', 'stage_milestone'].includes(n.kind) || n.tone === statusFilter.value,
-  )
+  return graphModel.value.nodes.filter((n) => {
+    if (['origin', 'target', 'project_root'].includes(n.kind)) return true
+    if (witheredDisplay.value === 'hide' && n.withered) return false
+    if (statusFilter.value === 'all') return true
+    if (n.kind === 'stage_milestone') return true
+    return n.tone === statusFilter.value
+  })
 })
 
 const visibleEdges = computed(() => {
@@ -1811,7 +2772,7 @@ function onWheel(ev) {
 }
 
 function adjustZoom(delta) {
-  scale.value = Math.max(0.24, Math.min(1.6, Number((scale.value + delta).toFixed(2))))
+  scale.value = Math.max(0.15, Math.min(2.0, Number((scale.value + delta).toFixed(2))))
 }
 
 function fitToView() {
@@ -1824,7 +2785,7 @@ function fitToView() {
   }
   const vw = Math.max(320, el.clientWidth - 40)
   const vh = Math.max(260, el.clientHeight - 40)
-  const s = Math.min(1.0, Math.max(0.28, Math.min(vw / worldBounds.value.width, vh / worldBounds.value.height)))
+  const s = Math.min(1.0, Math.max(0.18, Math.min(vw / worldBounds.value.width, vh / worldBounds.value.height)))
   scale.value = Number(s.toFixed(2))
   const renderedW = worldBounds.value.width * scale.value
   const renderedH = worldBounds.value.height * scale.value
@@ -3135,5 +4096,311 @@ onMounted(() => {
     border-left: none;
     border-top: 1px solid var(--ic-border);
   }
+}
+
+/* ── Dual-Anchor Living Neural-Trunk Growth Styling ── */
+.ic-action-btn--sprout {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(129, 140, 248, 0.55);
+  color: #4f46e5;
+}
+.icanvas-root.is-dark .ic-action-btn--sprout {
+  color: #a5b4fc;
+}
+
+.ic-pill--wither {
+  border-style: dashed;
+}
+
+.ic-trunk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 7px 14px;
+  background: var(--ic-surface);
+  border-bottom: 1px solid var(--ic-border);
+  font-size: 12px;
+}
+
+.ic-trunk-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ic-trunk-heading {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ic-subtle);
+  text-transform: uppercase;
+  margin-right: 2px;
+}
+
+.ic-trunk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ic-border-strong);
+  background: var(--ic-surface-alt);
+  color: var(--ic-ink);
+  font-size: 11.5px;
+  font-weight: 650;
+  transition: all 0.15s ease;
+}
+
+.ic-trunk-pill:hover {
+  border-color: var(--tr-color, var(--ic-accent));
+}
+
+.ic-trunk-pill.is-focused {
+  border-color: var(--tr-color, var(--ic-accent));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tr-color, #38bdf8) 26%, transparent);
+}
+
+.ic-trunk-pill.is-all-withered {
+  opacity: 0.58;
+  border-style: dashed;
+}
+
+.ic-trunk-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ic-trunk-stat {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ic-subtle);
+}
+
+.ic-trunk-clear {
+  border: none;
+  background: transparent;
+  color: var(--ic-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+}
+
+.ic-growth-telemetry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ic-muted);
+}
+
+.ic-growth-telemetry .is-alive b {
+  color: var(--ic-go);
+}
+
+.ic-growth-telemetry .is-wither b {
+  color: var(--ic-subtle);
+}
+
+.ic-gt-sep {
+  opacity: 0.45;
+}
+
+/* Living vs Withered Neural Edges */
+.ic-arr-fill.is-withered {
+  fill: #94a3b8;
+}
+
+.ic-edge-path.is-trunk-live {
+  stroke-width: 3;
+  transition: opacity 0.18s ease;
+}
+
+.icanvas-root.is-dark .ic-edge-path.is-trunk-live {
+  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.25));
+}
+
+.ic-edge-path.is-reopen {
+  stroke-width: 3.2;
+}
+
+.ic-edge-path.is-withered {
+  stroke: #94a3b8 !important;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  opacity: 0.52;
+}
+
+.icanvas-root.is-dark .ic-edge-path.is-withered {
+  stroke: #64748b !important;
+  opacity: 0.48;
+}
+
+.ic-edge-path.is-withered-fade {
+  opacity: 0.16 !important;
+}
+
+.ic-edge-path.is-tether {
+  stroke-width: 2;
+  stroke-dasharray: 7 5;
+  opacity: 0.72;
+}
+
+.ic-edge-path.is-tether-solid {
+  stroke-width: 3;
+  stroke-dasharray: none;
+  opacity: 0.92;
+}
+
+.ic-edge-path.is-dimmed,
+.is-edge-dim {
+  opacity: 0.14 !important;
+}
+
+.ic-edge-pill-bg.is-withered {
+  stroke: #94a3b8;
+  opacity: 0.65;
+}
+
+.ic-edge-pill-bg.is-reopen {
+  stroke-width: 1.6;
+}
+
+/* Origin Anchor & Colored Living Trunk Cards & Withered Gray Nerve Endings */
+.ic-node.is-origin {
+  border-color: #6366f1;
+  border-left: 4px solid #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.16), 0 10px 26px rgba(99, 102, 241, 0.15);
+}
+
+.icanvas-root.is-dark .ic-node.is-origin {
+  border-color: #818cf8;
+  border-left-color: #818cf8;
+  box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.22), 0 12px 28px rgba(79, 70, 229, 0.28);
+}
+
+.ic-node-badge.is-origin,
+.ic-ins-banner.is-origin {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+
+.icanvas-root.is-dark .ic-node-badge.is-origin,
+.icanvas-root.is-dark .ic-ins-banner.is-origin {
+  background: rgba(129, 140, 248, 0.18);
+  color: #c7d2fe;
+}
+
+.ic-node.is-trunk-colored {
+  border-color: color-mix(in srgb, var(--trunk-color, #38bdf8) 58%, var(--ic-border));
+  border-left: 4px solid var(--trunk-color, #38bdf8);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--trunk-color, #38bdf8) 14%, transparent);
+}
+
+.icanvas-root.is-dark .ic-node.is-trunk-colored {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 0 1px color-mix(in srgb, var(--trunk-color, #38bdf8) 26%, transparent);
+}
+
+.ic-node.is-withered {
+  border-color: #94a3b8 !important;
+  border-style: dashed;
+  background: var(--ic-surface-alt);
+  filter: grayscale(0.88);
+  opacity: 0.56;
+  box-shadow: none !important;
+  transition: opacity 0.18s ease, filter 0.18s ease, transform 0.15s ease;
+}
+
+.icanvas-root.is-dark .ic-node.is-withered {
+  border-color: #475569 !important;
+  opacity: 0.52;
+}
+
+.ic-node.is-withered-fade {
+  opacity: 0.22 !important;
+}
+
+.ic-node.is-withered:hover,
+.ic-node.is-withered.is-selected {
+  filter: grayscale(0.15);
+  opacity: 0.96 !important;
+  border-style: solid;
+}
+
+.ic-node-badge.is-withered {
+  background: rgba(148, 163, 184, 0.18) !important;
+  color: #64748b !important;
+}
+
+.icanvas-root.is-dark .ic-node-badge.is-withered {
+  background: rgba(100, 116, 139, 0.24) !important;
+  color: #94a3b8 !important;
+}
+
+.ic-node.is-dimmed {
+  opacity: 0.2 !important;
+}
+
+.ic-mm-node.is-withered {
+  fill: #64748b !important;
+  opacity: 0.45;
+}
+
+.ic-hub-btn.is-sprout {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.45);
+  color: #4f46e5;
+}
+
+.icanvas-root.is-dark .ic-hub-btn.is-sprout {
+  color: #a5b4fc;
+}
+
+.ic-mgrid-2 {
+  display: grid;
+  grid-template-columns: 1.35fr 0.65fr;
+  gap: 10px;
+}
+
+.ic-mfield select {
+  border-radius: 9px !important;
+  border: 1px solid var(--ic-border-strong) !important;
+  background: var(--ic-surface-alt) !important;
+  color: var(--ic-ink) !important;
+  padding: 8px 10px !important;
+  font-size: 13px !important;
+}
+
+.ic-quick-trunks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--ic-muted);
+}
+
+.ic-qtr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ic-border-strong);
+  background: var(--ic-surface-alt);
+  color: var(--ic-ink);
+  font-size: 11.5px;
+}
+
+.ic-qtr-btn i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
 }
 </style>

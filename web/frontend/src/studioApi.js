@@ -26,6 +26,7 @@ export function createStudioApi(options = {}) {
     runJevSentinel: (questId, candidateId, reqOptions) => send('POST', `/quests/${id(questId)}/candidates/${id(candidateId)}/jev-sentinel`, {}, reqOptions),
     rejectDefinition: (questId, candidateId, data, reqOptions) => send('POST', `/quests/${id(questId)}/candidates/${id(candidateId)}/reject-definition`, data, reqOptions),
     selectCandidate: (questId, candidateId, data, reqOptions) => send('POST', `/quests/${id(questId)}/candidates/${id(candidateId)}/select`, data, reqOptions),
+    createManualCandidate: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/candidates/manual`, data, reqOptions),
     forkCandidate: (questId, candidateId, data, reqOptions) => send('POST', `/quests/${id(questId)}/candidates/${id(candidateId)}/fork`, data, reqOptions),
     blueprint: (questId, reqOptions) => read(`/quests/${id(questId)}/blueprint`, reqOptions),
     factory: (questId, reqOptions) => read(`/quests/${id(questId)}/factory`, reqOptions),

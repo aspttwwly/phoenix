@@ -317,6 +317,9 @@ class StudioService:
                 q["project_title"] = str(q.get("project_title") or q.get("title") or "未命名项目")
                 q["stage_index"] = max(1, int(q.get("stage_index") or 1))
                 q["stage_milestone"] = str(q.get("stage_milestone") or "")
+                q["origin_platform"] = str(q.get("origin_platform") or "")
+                q["origin_title"] = str(q.get("origin_title") or "")
+                q["origin_summary"] = str(q.get("origin_summary") or "")
             return quests
 
     def list_projects(self, *, quests: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -398,6 +401,9 @@ class StudioService:
         project_title: str | None = None,
         stage_index: int | None = None,
         stage_milestone: str | None = None,
+        origin_platform: str | None = None,
+        origin_title: str | None = None,
+        origin_summary: str | None = None,
         actor: str = "local_owner",
     ) -> dict[str, Any]:
         tpl = get_template(template_id) if template_id else None
@@ -438,6 +444,9 @@ class StudioService:
             "project_title": resolved_project_title,
             "stage_index": max(1, resolved_stage_index),
             "stage_milestone": str(stage_milestone or "").strip()[:240],
+            "origin_platform": str(origin_platform if origin_platform is not None else (tpl.get("origin_platform", "") if tpl else "")).strip()[:80],
+            "origin_title": str(origin_title if origin_title is not None else (tpl.get("origin_title", "") if tpl else "")).strip()[:200],
+            "origin_summary": str(origin_summary if origin_summary is not None else (tpl.get("origin_summary", "") if tpl else "")).strip()[:2000],
             "template_id": tpl["template_id"] if tpl else "custom",
             "domain": effective_domain,
             "status": "draft",
@@ -474,7 +483,7 @@ class StudioService:
             was_frozen = quest["status"] == "frozen"
             prev_sha = quest.get("contract_sha256")
             prev_rev = int(quest["revision"])
-            org_only_keys = {"project_id", "project_title", "stage_index", "stage_milestone", "actor"}
+            org_only_keys = {"project_id", "project_title", "stage_index", "stage_milestone", "origin_platform", "origin_title", "origin_summary", "actor"}
             mutated_keys = {k for k, v in updates.items() if v is not None and k not in {"unfreeze", "revision_reason"}}
             is_org_only = bool(mutated_keys) and mutated_keys.issubset(org_only_keys)
             if was_frozen and not updates.get("unfreeze") and not is_org_only:
@@ -482,9 +491,11 @@ class StudioService:
             reason = str(updates.get("revision_reason") or "").strip()[:500]
             if was_frozen and updates.get("unfreeze") and not reason:
                 raise _err("revision_reason_required", "解冻或修订已冻结契约必须填写 revision_reason（审计留痕要求）。", 422)
-            for key in ("project_id", "project_title", "stage_milestone"):
+            for key in ("project_id", "project_title", "stage_milestone", "origin_platform", "origin_title"):
                 if key in updates and updates[key] is not None:
                     quest[key] = str(updates[key]).strip()[:240]
+            if "origin_summary" in updates and updates["origin_summary"] is not None:
+                quest["origin_summary"] = str(updates["origin_summary"]).strip()[:2000]
             if "stage_index" in updates and updates["stage_index"] is not None:
                 quest["stage_index"] = max(1, int(updates["stage_index"]))
             for key in ("title", "objective", "domain", "verifier_id"):
@@ -625,6 +636,7 @@ class StudioService:
                     highlights = ordered_scands[:2]
 
                 def _compact_cand(c: dict[str, Any]) -> dict[str, Any]:
+                    prov = c.get("provenance") or {}
                     return {
                         "candidate_id": c.get("candidate_id"),
                         "name": c.get("name"),
@@ -632,6 +644,12 @@ class StudioService:
                         "score": c.get("score"),
                         "hypothesis": str(c.get("hypothesis") or "")[:240],
                         "summary": str((c.get("evaluation") or {}).get("summary") or "")[:240],
+                        "cross_domain_lens": str(c.get("cross_domain_lens") or ""),
+                        "parent_candidate_id": str(prov.get("parent_candidate_id") or ""),
+                        "reopened_from_falsified": bool(prov.get("reopened_from_falsified")),
+                        "trunk_id": str(prov.get("trunk_id") or ""),
+                        "trunk_label": str(prov.get("trunk_label") or ""),
+                        "round_index": int(prov.get("round_index") or 1),
                         "metrics": {
                             k: v
                             for k, v in ((c.get("evaluation") or {}).get("metrics") or {}).items()
@@ -659,6 +677,7 @@ class StudioService:
                     }
                 )
             latest_stage_q = sib_quests[-1] if sib_quests else quest
+            first_stage_q = sib_quests[0] if sib_quests else quest
             project_overview = {
                 "project_id": pid,
                 "title": quest["project_title"],
@@ -667,6 +686,9 @@ class StudioService:
                 "objective": latest_stage_q.get("objective") or quest.get("objective") or "",
                 "hard_constraints": list(latest_stage_q.get("hard_constraints") or quest.get("hard_constraints") or []),
                 "acceptance_criteria": list(latest_stage_q.get("acceptance_criteria") or quest.get("acceptance_criteria") or []),
+                "origin_platform": str(first_stage_q.get("origin_platform") or quest.get("origin_platform") or ""),
+                "origin_title": str(first_stage_q.get("origin_title") or quest.get("origin_title") or first_stage_q.get("title") or ""),
+                "origin_summary": str(first_stage_q.get("origin_summary") or quest.get("origin_summary") or first_stage_q.get("objective") or ""),
                 "stage_count": len(panoramic_stages),
                 "total_candidates": sum(s["candidate_count"] for s in panoramic_stages),
                 "total_go": sum(s["go_count"] for s in panoramic_stages),
@@ -3544,6 +3566,91 @@ class StudioService:
             conn.commit()
         return result
 
+    def create_manual_candidate(
+        self,
+        quest_id: str,
+        *,
+        name: str,
+        hypothesis: str = "",
+        mechanism: str = "",
+        failure_conditions: str = "",
+        cross_domain_lens: str = "",
+        trunk_id: str = "",
+        trunk_label: str = "",
+        round_index: int = 1,
+        parent_candidate_id: str = "",
+        source_platform: str = "",
+        spec: dict[str, Any] | None = None,
+        verdict_hint: str = "",
+        auto_verify: bool = True,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        """Create a manual exploration branch node (sprouting a new colored trunk from Origin or extending a branch)."""
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+
+        clean_name = normalize_text(name, "name", max_length=160)
+        clean_trunk_label = str(trunk_label or cross_domain_lens or clean_name[:28]).strip()[:80]
+        clean_trunk_id = str(trunk_id or "").strip()[:64] or f"trunk_{_digest(clean_trunk_label)[:8]}"
+        clean_round = max(1, int(round_index or 1))
+        has_spec = isinstance(spec, dict) and len(spec) > 0
+        should_verify = bool(auto_verify and has_spec)
+
+        item = {
+            "name": clean_name,
+            "hypothesis": str(hypothesis or clean_name).strip()[:2000],
+            "mechanism": str(mechanism or hypothesis or clean_name).strip()[:2000],
+            "failure_conditions": str(failure_conditions or "").strip()[:1000],
+            "cross_domain_lens": str(cross_domain_lens or clean_trunk_label).strip()[:120],
+            "spec": dict(spec) if isinstance(spec, dict) else {},
+        }
+        provenance = {
+            "mode": "manual_branch",
+            "trunk_id": clean_trunk_id,
+            "trunk_label": clean_trunk_label,
+            "round_index": clean_round,
+            "parent_candidate_id": str(parent_candidate_id or "").strip()[:80],
+            "source_platform": str(source_platform or quest.get("origin_platform") or "manual").strip()[:80],
+            "source_label": f"主干「{clean_trunk_label}」· Round {clean_round}",
+            "actor": actor,
+        }
+        created = self._save_candidate(quest, item, provenance=provenance, auto_verify=should_verify)
+
+        clean_hint = str(verdict_hint or "").strip().upper()
+        if not should_verify and clean_hint in {"GO", "RE_ESTIMATE", "NO_EFFECT", "FAIL_CLOSED", "PENDING"}:
+            created["verdict"] = clean_hint
+            if clean_hint in {"NO_EFFECT", "FAIL_CLOSED"}:
+                created["evaluation"] = {
+                    "verdict": clean_hint,
+                    "score": 0.0,
+                    "summary": str(failure_conditions or "手工/外部标记为已证伪或剪枝末梢（保留留痕，可随时补条件重激活）"),
+                    "metrics": {},
+                    "gates": [],
+                    "checks": [],
+                }
+            elif clean_hint == "GO":
+                created["evaluation"] = {
+                    "verdict": "GO",
+                    "score": 80.0,
+                    "summary": str(mechanism or hypothesis or "阶段推进有效方向"),
+                    "metrics": {},
+                    "gates": [],
+                    "checks": [],
+                }
+            with self.store._connection() as conn:
+                conn.execute(
+                    "UPDATE studio_candidates SET verdict=?, score=?, data_json=? WHERE candidate_id=?",
+                    (
+                        created["verdict"],
+                        float((created.get("evaluation") or {}).get("score") or created.get("score") or 0.0),
+                        json.dumps(created, ensure_ascii=False),
+                        created["candidate_id"],
+                    ),
+                )
+                conn.commit()
+        return {"candidate": created}
+
     def fork_or_reopen_candidate(
         self,
         quest_id: str,
@@ -3554,6 +3661,9 @@ class StudioService:
         mechanism_addendum: str = "",
         failure_conditions: str = "",
         reopen_condition: str = "",
+        trunk_id: str = "",
+        trunk_label: str = "",
+        round_index: int | None = None,
         spec: dict[str, Any] | None = None,
         spec_patch: dict[str, Any] | None = None,
         auto_verify: bool = True,
@@ -3627,6 +3737,10 @@ class StudioService:
             "cross_domain_lens": str(parent.get("cross_domain_lens") or "逆向补充演进"),
             "spec": final_spec,
         }
+        parent_prov = parent.get("provenance") or {}
+        inherited_trunk_label = str(trunk_label or parent_prov.get("trunk_label") or parent.get("cross_domain_lens") or "主干探索").strip()[:80]
+        inherited_trunk_id = str(trunk_id or parent_prov.get("trunk_id") or f"trunk_{_digest(inherited_trunk_label)[:8]}").strip()[:64]
+        next_round = max(1, int(round_index)) if round_index is not None else (max(1, int(parent_prov.get("round_index") or 1)) + 1)
         provenance = {
             "mode": "reopen_falsified" if is_falsified_parent else "supplement_fork",
             "parent_candidate_id": parent_candidate_id,
@@ -3634,6 +3748,9 @@ class StudioService:
             "parent_verdict": parent_verdict,
             "reopened_from_falsified": is_falsified_parent,
             "reopen_condition": clean_reopen,
+            "trunk_id": inherited_trunk_id,
+            "trunk_label": inherited_trunk_label,
+            "round_index": next_round,
             "source_label": f"画布{'重激活' if is_falsified_parent else '补充条件'} ({parent.get('name', '')[:28]})",
             "actor": actor,
         }

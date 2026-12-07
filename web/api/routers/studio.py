@@ -44,6 +44,9 @@ class StudioCreateQuestRequest(CollaborationRequest):
     project_title: str | None = Field(default=None, max_length=200)
     stage_index: int | None = Field(default=None, ge=1, le=99)
     stage_milestone: str | None = Field(default=None, max_length=240)
+    origin_platform: str | None = Field(default=None, max_length=80)
+    origin_title: str | None = Field(default=None, max_length=200)
+    origin_summary: str | None = Field(default=None, max_length=2000)
 
 
 class StudioUpdateQuestRequest(CollaborationRequest):
@@ -62,6 +65,9 @@ class StudioUpdateQuestRequest(CollaborationRequest):
     project_title: str | None = Field(default=None, max_length=200)
     stage_index: int | None = Field(default=None, ge=1, le=99)
     stage_milestone: str | None = Field(default=None, max_length=240)
+    origin_platform: str | None = Field(default=None, max_length=80)
+    origin_title: str | None = Field(default=None, max_length=200)
+    origin_summary: str | None = Field(default=None, max_length=2000)
     unfreeze: bool = False
     revision_reason: str | None = Field(default=None, max_length=500)
     actor: str | None = Field(default=None, max_length=80)
@@ -124,8 +130,27 @@ class StudioForkCandidateRequest(CollaborationRequest):
     mechanism_addendum: str = Field(default="", max_length=2000)
     failure_conditions: str = Field(default="", max_length=1000)
     reopen_condition: str = Field(default="", max_length=800)
+    trunk_id: str = Field(default="", max_length=64)
+    trunk_label: str = Field(default="", max_length=80)
+    round_index: int | None = Field(default=None, ge=1, le=999)
     spec: dict[str, Any] | None = None
     spec_patch: dict[str, Any] | None = None
+    auto_verify: bool = True
+
+
+class StudioCreateCandidateRequest(CollaborationRequest):
+    name: str = Field(min_length=1, max_length=160)
+    hypothesis: str = Field(default="", max_length=2000)
+    mechanism: str = Field(default="", max_length=2000)
+    failure_conditions: str = Field(default="", max_length=1000)
+    cross_domain_lens: str = Field(default="", max_length=120)
+    trunk_id: str = Field(default="", max_length=64)
+    trunk_label: str = Field(default="", max_length=80)
+    round_index: int = Field(default=1, ge=1, le=999)
+    parent_candidate_id: str = Field(default="", max_length=80)
+    source_platform: str = Field(default="", max_length=80)
+    spec: dict[str, Any] | None = None
+    verdict_hint: str = Field(default="", max_length=32)
     auto_verify: bool = True
 
 
@@ -627,6 +652,33 @@ async def select_studio_candidate(
     }
 
 
+@router.post("/quests/{quest_id}/candidates/manual")
+async def create_studio_manual_candidate(
+    quest_id: str,
+    request: StudioCreateCandidateRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.create_manual_candidate,
+        quest_id,
+        name=request.name,
+        hypothesis=request.hypothesis,
+        mechanism=request.mechanism,
+        failure_conditions=request.failure_conditions,
+        cross_domain_lens=request.cross_domain_lens,
+        trunk_id=request.trunk_id,
+        trunk_label=request.trunk_label,
+        round_index=request.round_index,
+        parent_candidate_id=request.parent_candidate_id,
+        source_platform=request.source_platform,
+        spec=request.spec,
+        verdict_hint=request.verdict_hint,
+        auto_verify=request.auto_verify,
+        actor=context.actor,
+    )
+
+
 @router.post("/quests/{quest_id}/candidates/{candidate_id}/fork")
 async def fork_studio_candidate(
     quest_id: str,
@@ -644,6 +696,9 @@ async def fork_studio_candidate(
         mechanism_addendum=request.mechanism_addendum,
         failure_conditions=request.failure_conditions,
         reopen_condition=request.reopen_condition,
+        trunk_id=request.trunk_id,
+        trunk_label=request.trunk_label,
+        round_index=request.round_index,
         spec=request.spec,
         spec_patch=request.spec_patch,
         auto_verify=request.auto_verify,

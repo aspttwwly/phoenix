@@ -97,22 +97,60 @@
       <div v-if="selectedTemplate" class="phub-custom-form">
         <div class="phub-form-row">
           <label class="phub-field">
-            <span>{{ targetProjectForStage ? '本阶段标题' : '项目名称（首阶段标题）' }}</span>
-            <input v-model="draftTitle" type="text" placeholder="输入项目或本阶段标题" />
+            <span>{{ targetProjectForStage ? '本阶段标题' : '项目名称（画布主标题）' }}</span>
+            <input v-model="draftTitle" type="text" placeholder="例如：分布式射流蒙皮可控姿态力矩机理与工程逆向" />
           </label>
           <label class="phub-field">
             <span>本阶段演进补充 / 新增机制（可选）</span>
-            <input v-model="draftMilestone" type="text" placeholder="例如：引入在役基线对抗 / 对接百慕大 Day 1 推导" />
+            <input v-model="draftMilestone" type="text" placeholder="例如：对接百慕大 Day 1-2 推导 / 引入在役基线对抗" />
           </label>
         </div>
-        <label class="phub-field">
-          <span>核心目标（Objective）</span>
-          <textarea v-model="draftObjective" rows="2" placeholder="明确最终需要满足的目标"></textarea>
-        </label>
-        <label class="phub-field">
-          <span>不可妥协硬边界（每行一条 Hard Constraint）</span>
-          <textarea v-model="draftConstraints" rows="3" placeholder="每行一条硬约束"></textarea>
-        </label>
+
+        <!-- Dual-Anchor Configuration Grid: Left Origin vs Right Target Lock -->
+        <div class="phub-anchor-grid">
+          <div class="phub-anchor-box is-origin">
+            <div class="phub-anchor-head">
+              <span class="phub-anchor-dot is-origin">◉</span>
+              <strong>左端 · 探索出发点（ORIGIN）</strong>
+            </div>
+            <label class="phub-field">
+              <span>协作推导平台</span>
+              <select v-model="draftOriginPlatform">
+                <option value="alibaba_bermuda">百慕大科研平台 (Bermuda)</option>
+                <option value="phoenix_local">Phoenix 本地逆向推演</option>
+                <option value="external_lab">外部仿真 / 实验台</option>
+              </select>
+            </label>
+            <label class="phub-field">
+              <span>出发点标题</span>
+              <input v-model="draftOriginTitle" type="text" placeholder="例如：百慕大出发点 · 分布式射流蒙皮初始命题" />
+            </label>
+            <label class="phub-field">
+              <span>出发点说明（初始问题 / 已有基线）</span>
+              <textarea v-model="draftOriginSummary" rows="3" placeholder="简述从何处出发（如百慕大的核心命题、初始模型假设或探索分支）"></textarea>
+            </label>
+          </div>
+
+          <div class="phub-anchor-box is-target">
+            <div class="phub-anchor-head">
+              <span class="phub-anchor-dot is-target">◎</span>
+              <strong>右端 · Phoenix 终极目标（TARGET LOCK）</strong>
+            </div>
+            <label class="phub-field">
+              <span>终极目标（Objective）</span>
+              <textarea v-model="draftObjective" rows="2" placeholder="明确整张画布所有主干共同冲向的终极工程/科研目标"></textarea>
+            </label>
+            <label class="phub-field">
+              <span>不可妥协硬红线（每行一条 Hard Constraint）</span>
+              <textarea v-model="draftConstraints" rows="3" placeholder="每行一条硬约束（厚度、功耗、可测推力、回撤等）"></textarea>
+            </label>
+            <label class="phub-field">
+              <span>验收通过标准（每行一条 Acceptance Criteria，可选）</span>
+              <textarea v-model="draftAcceptance" rows="2" placeholder="每行一条最终达成判据"></textarea>
+            </label>
+          </div>
+        </div>
+
         <div class="phub-form-actions">
           <button type="button" class="phub-btn phub-btn--ghost" @click="closeCreateDrawer">取消</button>
           <button
@@ -121,7 +159,7 @@
             :disabled="!!busy || !draftTitle.trim()"
             @click="submitCreate"
           >
-            {{ busy ? '创建中…' : '创建并进入逆向画布 →' }}
+            {{ busy ? '创建中…' : '创建并进入双端生长画布 →' }}
           </button>
         </div>
       </div>
@@ -265,8 +303,12 @@ const targetProjectId = ref('')
 const selectedTemplateId = ref('')
 const draftTitle = ref('')
 const draftMilestone = ref('')
+const draftOriginPlatform = ref('alibaba_bermuda')
+const draftOriginTitle = ref('')
+const draftOriginSummary = ref('')
 const draftObjective = ref('')
 const draftConstraints = ref('')
+const draftAcceptance = ref('')
 
 const DOMAIN_MAP = {
   strategy: '量化策略逆向',
@@ -381,9 +423,13 @@ function pickTemplate(tpl) {
   draftTitle.value = tpl.title || tpl.label || ''
   draftMilestone.value = targetProjectForStage.value
     ? `阶段 ${targetProjectForStage.value.latest_stage_index + 1} 演进深化`
-    : '阶段 1 · 首轮硬边界锁定与逆向验证'
+    : '阶段 1 · 首轮双端锚定与多主干生长'
+  draftOriginPlatform.value = tpl.origin_platform || (tpl.domain === 'physics' ? 'alibaba_bermuda' : 'phoenix_local')
+  draftOriginTitle.value = tpl.origin_title || (tpl.domain === 'physics' ? '百慕大出发点 · 初始科学命题' : '探索出发点 · ORIGIN')
+  draftOriginSummary.value = tpl.origin_summary || ''
   draftObjective.value = tpl.objective || ''
   draftConstraints.value = (tpl.hard_constraints || []).join('\n')
+  draftAcceptance.value = (tpl.acceptance_criteria || []).join('\n')
 }
 
 function submitCreate() {
@@ -392,11 +438,19 @@ function submitCreate() {
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean)
+  const acceptance = draftAcceptance.value
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
   const payload = {
     template_id: selectedTemplate.value.template_id,
     title: draftTitle.value.trim(),
+    origin_platform: draftOriginPlatform.value,
+    origin_title: draftOriginTitle.value.trim() || undefined,
+    origin_summary: draftOriginSummary.value.trim() || undefined,
     objective: draftObjective.value.trim(),
     hard_constraints: constraints.length ? constraints : undefined,
+    acceptance_criteria: acceptance.length ? acceptance : undefined,
     stage_milestone: draftMilestone.value.trim() || undefined,
   }
   if (targetProjectForStage.value) {
@@ -677,6 +731,51 @@ function pulsePct(part, total) {
   gap: 12px;
 }
 
+.phub-anchor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+@media (max-width: 860px) {
+  .phub-anchor-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.phub-anchor-box {
+  border-radius: 12px;
+  padding: 13px 14px;
+  background: var(--ph-surface-alt);
+  border: 1px solid var(--ph-border);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.phub-anchor-box.is-origin {
+  border-left: 3px solid #6366f1;
+}
+
+.phub-anchor-box.is-target {
+  border-left: 3px solid var(--ph-accent);
+}
+
+.phub-anchor-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.phub-anchor-dot.is-origin {
+  color: #818cf8;
+}
+
+.phub-anchor-dot.is-target {
+  color: var(--ph-accent);
+}
+
 .phub-field {
   display: flex;
   flex-direction: column;
@@ -687,6 +786,7 @@ function pulsePct(part, total) {
 }
 
 .phub-field input,
+.phub-field select,
 .phub-field textarea {
   border-radius: 9px !important;
   border: 1px solid var(--ph-border-strong) !important;

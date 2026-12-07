@@ -108,6 +108,7 @@
           </button>
 
           <button
+            v-if="quest.domain === 'strategy'"
             type="button"
             role="tab"
             class="st-nav-item"
@@ -302,6 +303,7 @@
           @select-candidate="selectedCandidateId = $event"
           @switch-stage="handleSwitchStageFromCanvas"
           @fork-candidate="handleForkCandidateFromCanvas"
+          @create-branch="handleCreateManualBranchFromCanvas"
           @open-exchange="handleOpenExchange"
           @open-contract="activeTab = 'contract'"
           @open-classic-lab="activeTab = 'lab'"
@@ -1684,9 +1686,10 @@ const handleCreateQuestFromHub = async (payload) => {
     const res = await studioApi.createQuest(payload)
     const created = res.quest
     activeQuestId.value = created.quest_id
+    canvasScope.value = 'stage'
     viewMode.value = 'workbench'
     activeTab.value = 'canvas'
-    notice.value = `已创建逆向设计项目「${created.title}」。`
+    notice.value = `已创建逆向设计项目「${created.title}」，双端生长画布已就绪。`
     await loadBootstrap({ preserveQuest: true })
   } catch (failure) {
     error.value = taskErrorText(failure)
@@ -1726,6 +1729,8 @@ const handleForkCandidateFromCanvas = async (payload) => {
   try {
     const res = await studioApi.forkCandidate(quest.value.quest_id, payload.parentCandidateId, {
       name: payload.name || '',
+      trunk_label: payload.trunk_label || '',
+      round_index: payload.round_index || undefined,
       reopen_condition: payload.reopen_condition || '',
       hypothesis_addendum: payload.hypothesis_addendum || '',
       spec: payload.spec,
@@ -1733,8 +1738,26 @@ const handleForkCandidateFromCanvas = async (payload) => {
     })
     const created = res?.candidate
     notice.value = res?.reopened_from_falsified
-      ? `已保留原证伪记录，并派生重激活节点「${created?.name || ''}」（裁决：${created?.verdict || 'PENDING'}）。`
-      : `已补充条件派生新节点「${created?.name || ''}」（裁决：${created?.verdict || 'PENDING'}）。`
+      ? `已保留枯萎灰卡留痕，并抽出重激活新芽「${created?.name || ''}」（裁决：${created?.verdict || 'PENDING'}）。`
+      : `已补充条件继续向前生长「${created?.name || ''}」（裁决：${created?.verdict || 'PENDING'}）。`
+    await loadBootstrap({ preserveQuest: true })
+    if (created?.candidate_id) selectedCandidateId.value = created.candidate_id
+  } catch (failure) {
+    error.value = taskErrorText(failure)
+  } finally {
+    busy.value = ''
+  }
+}
+
+const handleCreateManualBranchFromCanvas = async (payload) => {
+  if (!quest.value || !payload?.name) return
+  busy.value = 'branch'
+  error.value = ''
+  notice.value = ''
+  try {
+    const res = await studioApi.createManualCandidate(quest.value.quest_id, payload)
+    const created = res?.candidate
+    notice.value = `已从出发点开辟主干节点「${created?.name || payload.name}」（主干：${payload.trunk_label || '主干'} · Round ${payload.round_index || 1}）。`
     await loadBootstrap({ preserveQuest: true })
     if (created?.candidate_id) selectedCandidateId.value = created.candidate_id
   } catch (failure) {
