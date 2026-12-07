@@ -1,9 +1,9 @@
 <template>
   <section class="icanvas-root" :class="{ 'is-dark': isDark }">
-    <!-- Calm Top Filter & Scope Switcher Strip -->
+    <!-- Calm Top Filter, Topology & Inverse Direction Strip -->
     <header class="ic-toolbar">
-      <div class="ic-filters" role="group" aria-label="画布层级与节点筛选">
-        <!-- Panoramic Project vs Single Stage Switcher -->
+      <div class="ic-filters" role="group" aria-label="画布层级、方向与节点筛选">
+        <!-- Panoramic Project vs Single Stage Breadcrumb Switcher -->
         <div v-if="(projectOverview?.stages?.length || 0) > 1" class="ic-scope-switch">
           <button
             type="button"
@@ -11,7 +11,7 @@
             :class="{ 'is-active': canvasScope === 'project' }"
             @click="setCanvasScope('project')"
           >
-            ◈ 项目全景 (S1→S{{ projectOverview.stages.length }})
+            ◈ 项目全景 ({{ projectOverview.stages.length }} 方向)
           </button>
           <button
             type="button"
@@ -19,7 +19,58 @@
             :class="{ 'is-active': canvasScope === 'stage' }"
             @click="setCanvasScope('stage')"
           >
-            ⬡ 当前阶段 (S{{ quest?.stage_index || 1 }})
+            ↳ S{{ quest?.stage_index || 1 }} 下钻 ({{ candidates.length }})
+          </button>
+        </div>
+
+        <!-- Topology Switcher in Project Panoramic Mode: Radial (1 Root -> N Independent) vs Chain (S1..SN) -->
+        <div v-if="canvasScope === 'project' && (projectOverview?.stages?.length || 0) > 1" class="ic-dir-switch" title="切换全景结构：目标辐射扩散 vs 顺序阶段演进">
+          <button
+            type="button"
+            class="ic-dir-btn"
+            :class="{ 'is-active': projectTopology === 'radial' }"
+            @click="setProjectTopology('radial')"
+          >
+            ✦ 辐射扩散
+          </button>
+          <button
+            type="button"
+            class="ic-dir-btn"
+            :class="{ 'is-active': projectTopology === 'chain' }"
+            @click="setProjectTopology('chain')"
+          >
+            ⟶ 阶段演进
+          </button>
+        </div>
+
+        <!-- Inverse Layout Direction Switcher (← 右向左逆向 / ↓ 上向下漏斗 / → 左向右正向) -->
+        <div class="ic-dir-switch" role="group" aria-label="画布延伸方向">
+          <button
+            type="button"
+            class="ic-dir-btn"
+            :class="{ 'is-active': layoutDir === 'rtl' }"
+            title="逆向设计视角：锁定目标在右，从右向左逆推扩散"
+            @click="setLayoutDir('rtl')"
+          >
+            ← 逆向
+          </button>
+          <button
+            type="button"
+            class="ic-dir-btn"
+            :class="{ 'is-active': layoutDir === 'ttb' }"
+            title="漏斗视角：锁定目标在上，自上而下约束筛选"
+            @click="setLayoutDir('ttb')"
+          >
+            ↓ 漏斗
+          </button>
+          <button
+            type="button"
+            class="ic-dir-btn"
+            :class="{ 'is-active': layoutDir === 'ltr' }"
+            title="正向时间视角：从左向右顺序延展"
+            @click="setLayoutDir('ltr')"
+          >
+            → 正向
           </button>
         </div>
 
@@ -74,16 +125,34 @@
           @wheel.prevent="onWheel"
         >
           <div class="ic-world" :style="worldStyle">
-            <!-- SVG Curved Bezier Edges -->
+            <!-- SVG Curved Bezier Edges with Directional Arrowheads -->
             <svg class="ic-edges" :width="worldBounds.width" :height="worldBounds.height">
+              <defs>
+                <marker id="ic-arr-default" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1 L 9 5 L 1 9 z" class="ic-arr-fill is-default" />
+                </marker>
+                <marker id="ic-arr-go" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1 L 9 5 L 1 9 z" class="ic-arr-fill is-go" />
+                </marker>
+                <marker id="ic-arr-falsified" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1 L 9 5 L 1 9 z" class="ic-arr-fill is-falsified" />
+                </marker>
+                <marker id="ic-arr-exchange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1 L 9 5 L 1 9 z" class="ic-arr-fill is-exchange" />
+                </marker>
+                <marker id="ic-arr-target" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1 L 9 5 L 1 9 z" class="ic-arr-fill is-target" />
+                </marker>
+              </defs>
               <g v-for="edge in visibleEdges" :key="edge.id">
                 <path
                   :d="edge.path"
                   fill="none"
                   class="ic-edge-path"
                   :class="`is-${edge.tone}`"
+                  :marker-end="`url(#ic-arr-${['go','falsified','exchange','target'].includes(edge.tone) ? edge.tone : 'default'})`"
                 />
-                <g :transform="`translate(${edge.midX}, ${edge.midY})`">
+                <g v-if="edge.label" :transform="`translate(${edge.midX}, ${edge.midY})`">
                   <rect
                     :x="-edge.labelWidth / 2"
                     y="-10"
@@ -105,11 +174,16 @@
               class="ic-node"
               :class="[
                 `is-${node.tone}`,
-                { 'is-selected': selectedNodeId === node.id, 'is-target': node.kind === 'target' },
+                {
+                  'is-selected': selectedNodeId === node.id,
+                  'is-target': node.kind === 'target' || node.kind === 'project_root',
+                  'is-expanded-hub': node.kind === 'stage_milestone' && expandedStageIds.includes(node.stageData?.quest_id),
+                },
               ]"
               :style="{ left: `${node.x}px`, top: `${node.y}px`, width: `${node.w}px` }"
               @mousedown.stop
               @click.stop="selectNode(node.id)"
+              @dblclick.stop="node.kind === 'stage_milestone' && enterStageFineCanvas(node.stageData?.quest_id)"
             >
               <div class="ic-node-head">
                 <span class="ic-node-badge" :class="`is-${node.tone}`">{{ node.badge }}</span>
@@ -130,6 +204,27 @@
                 >
                   {{ chip.text }}
                 </span>
+              </div>
+
+              <!-- Inline Single-Point Expansion & Drill-Down Controls on Stage Hubs -->
+              <div v-if="node.kind === 'stage_milestone' && node.stageData" class="ic-hub-actions">
+                <button
+                  type="button"
+                  class="ic-hub-btn"
+                  :class="{ 'is-expanded': expandedStageIds.includes(node.stageData.quest_id) }"
+                  @click.stop="toggleExpandStage(node.stageData.quest_id)"
+                >
+                  {{ expandedStageIds.includes(node.stageData.quest_id)
+                    ? `⊖ 收起 (${node.stageData.candidate_count})`
+                    : `⊕ 原地扩散 (${node.stageData.candidate_count})` }}
+                </button>
+                <button
+                  type="button"
+                  class="ic-hub-btn is-drill"
+                  @click.stop="enterStageFineCanvas(node.stageData.quest_id)"
+                >
+                  ↳ 下钻画布
+                </button>
               </div>
             </article>
           </div>
@@ -326,8 +421,26 @@
         </div>
 
         <div class="ic-ins-scroll">
+          <!-- CASE 0R: PROJECT ROOT INSPECTOR (RADIAL MODE) -->
+          <template v-if="selectedNode.kind === 'project_root' && projectOverview">
+            <div class="ic-ins-banner is-target">
+              <strong>PROJECT TARGET LOCK · {{ projectOverview.stage_count }} 条逆向方向</strong>
+              <span>方向布局：{{ layoutDirLabel }} · 拓扑：{{ projectTopology === 'radial' ? '目标辐射扩散' : '阶段顺序演进' }}</span>
+            </div>
+            <div class="ic-kpi-grid">
+              <div class="ic-kpi"><span>方向/阶段</span><strong>{{ projectOverview.stage_count }}</strong></div>
+              <div class="ic-kpi"><span>累计尝试</span><strong>{{ projectOverview.total_candidates }}</strong></div>
+              <div class="ic-kpi"><span>累计放行</span><strong class="is-go">{{ projectOverview.total_go }}</strong></div>
+              <div class="ic-kpi"><span>累计证伪</span><strong class="is-bad">{{ projectOverview.total_falsified }}</strong></div>
+            </div>
+            <div class="ic-ins-sec">
+              <div class="ic-dlabel">交互提示</div>
+              <p class="ic-dtext">点击任意阶段卡上的「⊕ 原地扩散」可在总画布上直接展开该方向全部尝试节点；点击「↳ 下钻画布」或双击阶段卡可进入该阶段的专属精细画布。</p>
+            </div>
+          </template>
+
           <!-- CASE 0: PANORAMIC STAGE NODE INSPECTOR -->
-          <template v-if="selectedNode.kind === 'stage_milestone' && selectedNode.stageData">
+          <template v-else-if="selectedNode.kind === 'stage_milestone' && selectedNode.stageData">
             <div class="ic-ins-banner is-target">
               <strong>Stage {{ selectedNode.stageData.stage_index }} · {{ selectedNode.stageData.status === 'frozen' ? '契约已冻结' : '当前探索阶段' }}</strong>
               <span>验真引擎：{{ selectedNode.stageData.verifier_id }}</span>
@@ -353,10 +466,19 @@
             <div class="ic-ins-actions">
               <button
                 type="button"
+                class="ic-ins-btn"
+                @click="toggleExpandStage(selectedNode.stageData.quest_id)"
+              >
+                {{ expandedStageIds.includes(selectedNode.stageData.quest_id)
+                  ? '⊖ 收起原地扩散簇'
+                  : `⊕ 原地扩散全部 ${selectedNode.stageData.candidate_count} 次尝试` }}
+              </button>
+              <button
+                type="button"
                 class="ic-ins-btn ic-ins-btn--ex"
                 @click="enterStageFineCanvas(selectedNode.stageData.quest_id)"
               >
-                ⬡ 进入 Stage {{ selectedNode.stageData.stage_index }} 精细候选画布 →
+                ↳ 下钻至 Stage {{ selectedNode.stageData.stage_index }} 精细画布 →
               </button>
             </div>
           </template>
@@ -619,8 +741,48 @@ const panY = ref(36)
 const isPanning = ref(false)
 const panStart = ref({ x: 0, y: 0, ox: 0, oy: 0 })
 
+const readPref = (key, fallback, allowed) => {
+  try {
+    const v = globalThis.localStorage?.getItem(key)
+    return allowed.includes(v) ? v : fallback
+  } catch {
+    return fallback
+  }
+}
+
 const canvasScope = ref(props.initialCanvasScope === 'project' ? 'project' : 'stage')
+const layoutDir = ref(readPref('phoenix_canvas_dir', 'rtl', ['rtl', 'ttb', 'ltr']))
+const projectTopology = ref(readPref('phoenix_canvas_topology', 'radial', ['radial', 'chain']))
+const expandedStageIds = ref([])
 const statusFilter = ref('all')
+
+const layoutDirLabel = computed(() => ({
+  rtl: '← 逆向 (右→左)',
+  ttb: '↓ 漏斗 (上→下)',
+  ltr: '→ 正向 (左→右)',
+})[layoutDir.value] || '← 逆向')
+
+function setLayoutDir(dir) {
+  layoutDir.value = dir
+  try { globalThis.localStorage?.setItem('phoenix_canvas_dir', dir) } catch { /* ignore */ }
+  nextTick(() => fitToView())
+}
+
+function setProjectTopology(topo) {
+  projectTopology.value = topo
+  try { globalThis.localStorage?.setItem('phoenix_canvas_topology', topo) } catch { /* ignore */ }
+  nextTick(() => fitToView())
+}
+
+function toggleExpandStage(questId) {
+  if (!questId) return
+  if (expandedStageIds.value.includes(questId)) {
+    expandedStageIds.value = expandedStageIds.value.filter((id) => id !== questId)
+  } else {
+    expandedStageIds.value = [...expandedStageIds.value, questId]
+  }
+  nextTick(() => fitToView())
+}
 const selectedNodeId = ref('__target__')
 const inspectorOpen = ref(true)
 const drawerOpen = ref(false)
@@ -709,33 +871,128 @@ function chipsForCandidate(cand) {
   return chips.slice(0, 4)
 }
 
-// Build Deterministic DAG Nodes + Edges (Supports BOTH Project Panoramic 5-Stage View & Single-Stage Detail View)
+function makeBezierEdge(fromNode, toNode, { id, tone = 'pending', label = '' }) {
+  let x1, y1, x2, y2, path, midX, midY
+  const toLeft = toNode.x + toNode.w <= fromNode.x + 12
+  const toRight = toNode.x >= fromNode.x + fromNode.w - 12
+  const toBelow = toNode.y >= fromNode.y + fromNode.h - 12
+  const toAbove = toNode.y + toNode.h <= fromNode.y + 12
+
+  if (toLeft) {
+    x1 = fromNode.x
+    y1 = fromNode.y + fromNode.h / 2
+    x2 = toNode.x + toNode.w
+    y2 = toNode.y + toNode.h / 2
+    const dx = Math.max(46, Math.abs(x1 - x2) * 0.46)
+    path = `M ${x1} ${y1} C ${x1 - dx} ${y1}, ${x2 + dx} ${y2}, ${x2} ${y2}`
+    midX = (x1 + x2) / 2
+    midY = (y1 + y2) / 2
+  } else if (toRight) {
+    x1 = fromNode.x + fromNode.w
+    y1 = fromNode.y + fromNode.h / 2
+    x2 = toNode.x
+    y2 = toNode.y + toNode.h / 2
+    const dx = Math.max(46, Math.abs(x2 - x1) * 0.46)
+    path = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+    midX = (x1 + x2) / 2
+    midY = (y1 + y2) / 2
+  } else if (toBelow) {
+    x1 = fromNode.x + fromNode.w / 2
+    y1 = fromNode.y + fromNode.h
+    x2 = toNode.x + toNode.w / 2
+    y2 = toNode.y
+    const dy = Math.max(36, Math.abs(y2 - y1) * 0.48)
+    path = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`
+    midX = (x1 + x2) / 2
+    midY = (y1 + y2) / 2
+  } else if (toAbove) {
+    x1 = fromNode.x + fromNode.w / 2
+    y1 = fromNode.y
+    x2 = toNode.x + toNode.w / 2
+    y2 = toNode.y + toNode.h
+    const dy = Math.max(36, Math.abs(y1 - y2) * 0.48)
+    path = `M ${x1} ${y1} C ${x1} ${y1 - dy}, ${x2} ${y2 + dy}, ${x2} ${y2}`
+    midX = (x1 + x2) / 2
+    midY = (y1 + y2) / 2
+  } else {
+    x1 = fromNode.x + fromNode.w / 2
+    y1 = fromNode.y + fromNode.h / 2
+    x2 = toNode.x + toNode.w / 2
+    y2 = toNode.y + toNode.h / 2
+    path = `M ${x1} ${y1} L ${x2} ${y2}`
+    midX = (x1 + x2) / 2
+    midY = (y1 + y2) / 2
+  }
+  return {
+    id,
+    from: fromNode.id,
+    to: toNode.id,
+    tone,
+    path,
+    midX,
+    midY,
+    label,
+    labelWidth: label ? Math.max(62, label.length * 10 + 18) : 0,
+  }
+}
+
+function buildCompactHighlightNode(hl, st, { x, y, w, h, compact = false }) {
+  const v = String(hl.verdict || 'PENDING').toUpperCase()
+  const hlTone = v === 'GO' ? 'go' : (v === 'NO_EFFECT' || v === 'FAIL_CLOSED' ? 'falsified' : 'pending')
+  const m = hl.metrics || {}
+  const hlChips = []
+  if (m.sharpe !== undefined) hlChips.push({ text: `Sh ${fmtNum(m.sharpe)}`, tone: Number(m.sharpe) >= 0.7 ? 'go' : '' })
+  if (m.cagr_pct !== undefined) hlChips.push({ text: `CAGR ${fmtNum(m.cagr_pct, 1)}%` })
+  if (m.max_drawdown !== undefined) hlChips.push({ text: `DD ${fmtDd(m.max_drawdown)}` })
+  if (m.net_pnl !== undefined && hlChips.length < 3) hlChips.push({ text: `PnL ${fmtPnl(m.net_pnl)}` })
+  if (!hlChips.length) hlChips.push({ text: `Score ${fmtNum(hl.score, 1)}` })
+  return {
+    id: `hl_${hl.candidate_id}`,
+    kind: 'panoramic_highlight',
+    highlightData: hl,
+    stageIndex: st.stage_index,
+    stageQuestId: st.quest_id,
+    tone: hlTone,
+    badge: v === 'GO' ? `S${st.stage_index} · GO` : (hlTone === 'falsified' ? `S${st.stage_index} · 证伪` : `S${st.stage_index} · ${v}`),
+    meta: `Score ${fmtNum(hl.score, 1)}`,
+    title: hl.name,
+    subtitle: compact ? '' : (hl.summary || hl.hypothesis || ''),
+    chips: hlChips.slice(0, 3),
+    x,
+    y,
+    w,
+    h,
+  }
+}
+
+// Build Deterministic DAG Nodes + Edges
+// Supports: RTL (← 逆向), TTB (↓ 漏斗), LTR (→ 正向) × Radial/Chain Panoramic + Inline Stage Expansion + Single-Stage Drill-Down
 const graphModel = computed(() => {
   const nodes = []
   const edges = []
   if (!props.quest) return { nodes, edges }
 
-  // ── MODE A: PROJECT PANORAMIC EVOLUTION CANVAS (S1 -> S2 -> S3 -> S4 -> S5 + Key Highlights) ──
+  const dir = layoutDir.value
+
+  // ── MODE A: PROJECT PANORAMIC CANVAS ──
   if (canvasScope.value === 'project' && (props.projectOverview?.stages?.length || 0) > 1) {
     const stages = props.projectOverview.stages
     const stageW = 304
-    const stageGapX = 388
-    const baseX = 44
-    const stageY = 48
+    const stageH = 196
+    const childW = 248
+    const childHCompact = 108
+    const childHFull = 136
 
-    const stageNodes = []
-    stages.forEach((st, idx) => {
-      const x = baseX + idx * stageGapX
+    const makeStageNode = (st, x, y) => {
       const isCurrent = st.quest_id === props.quest.quest_id
       const tone = st.go_count > 0 ? (isCurrent ? 'target' : 'go') : (st.falsified_count > 0 ? 'falsified' : 'pending')
       const chips = [
-        { text: `${st.candidate_count} 候选` },
+        { text: `${st.candidate_count} 次尝试` },
         { text: `放行 ${st.go_count}`, tone: st.go_count > 0 ? 'go' : '' },
         { text: `证伪 ${st.falsified_count}`, tone: st.falsified_count > 0 ? 'bad' : '' },
       ]
       if (st.exchange_count > 0) chips.push({ text: `互证 ${st.exchange_count}`, tone: 'ex' })
-
-      const sNode = {
+      return {
         id: `stage_${st.quest_id}`,
         kind: 'stage_milestone',
         stageData: st,
@@ -746,94 +1003,227 @@ const graphModel = computed(() => {
         subtitle: st.stage_milestone || st.objective || '',
         chips,
         x,
-        y: stageY,
+        y,
         w: stageW,
-        h: 168,
+        h: stageH,
       }
+    }
+
+    // ── A1: RADIAL TOPOLOGY (1 Project Target Lock -> N Independent Directions + Inline Expansion) ──
+    if (projectTopology.value === 'radial') {
+      const rootW = 300
+      const rootH = 178
+      const rootNode = {
+        id: '__project_root__',
+        kind: 'project_root',
+        tone: 'target',
+        badge: `PROJECT TARGET · ${layoutDirLabel.value}`,
+        meta: `${stages.length} 扩散方向`,
+        title: props.projectOverview.title,
+        subtitle: `累计 ${props.projectOverview.total_candidates} 次尝试 · 🟢 ${props.projectOverview.total_go} 放行 · 🔴 ${props.projectOverview.total_falsified} 证伪`,
+        chips: [
+          { text: `${stages.length} 方向` },
+          { text: `总放行 ${props.projectOverview.total_go}`, tone: 'go' },
+          { text: `总证伪 ${props.projectOverview.total_falsified}`, tone: 'bad' },
+        ],
+        x: 40,
+        y: 40,
+        w: rootW,
+        h: rootH,
+      }
+      nodes.push(rootNode)
+
+      if (dir === 'ttb') {
+        // Top-to-Bottom Radial Funnel: Root centered on top, 5 stages spread horizontally, children cascade below
+        let cursorX = 40
+        const stageRowY = 286
+        const stageNodes = []
+        stages.forEach((st) => {
+          const isExp = expandedStageIds.value.includes(st.quest_id)
+          const items = isExp ? (st.candidates || st.highlights || []) : (st.highlights || []).slice(0, 2)
+          const subCols = isExp && items.length > 4 ? 2 : 1
+          const slotW = Math.max(stageW, subCols * (childW + 18) - 18)
+          const sx = cursorX + Math.round((slotW - stageW) / 2)
+          const sNode = makeStageNode(st, sx, stageRowY)
+          nodes.push(sNode)
+          stageNodes.push(sNode)
+          edges.push(makeBezierEdge(rootNode, sNode, { id: `rad_${sNode.id}`, tone: sNode.tone, label: `方向 S${st.stage_index}` }))
+
+          const itemH = isExp ? childHCompact : childHFull
+          items.forEach((hl, i) => {
+            const cCol = i % subCols
+            const cRow = Math.floor(i / subCols)
+            const cx = cursorX + cCol * (childW + 18) + (subCols === 1 ? Math.round((slotW - childW) / 2) : 0)
+            const cy = stageRowY + stageH + 54 + cRow * (itemH + 16)
+            const hNode = buildCompactHighlightNode(hl, st, { x: cx, y: cy, w: childW, h: itemH, compact: isExp })
+            nodes.push(hNode)
+            edges.push(makeBezierEdge(sNode, hNode, { id: `exp_${sNode.id}_${hNode.id}`, tone: hNode.tone, label: isExp ? '' : (hNode.tone === 'go' ? '突破' : '证伪') }))
+          })
+          cursorX += slotW + 52
+        })
+        const totalW = Math.max(rootW + 80, cursorX - 52 + 40)
+        rootNode.x = Math.max(40, Math.round((totalW - rootW) / 2))
+        rootNode.y = 36
+        // Recompute root->stage edges after centering root
+        edges.splice(0, edges.length)
+        for (const sNode of stageNodes) {
+          edges.push(makeBezierEdge(rootNode, sNode, { id: `rad_${sNode.id}`, tone: sNode.tone, label: `方向 S${sNode.stageData.stage_index}` }))
+        }
+        // Re-add stage->child edges
+        for (const n of nodes) {
+          if (n.kind === 'panoramic_highlight') {
+            const parentStage = stageNodes.find((s) => s.stageData.quest_id === n.stageQuestId)
+            if (parentStage) {
+              const isExp = expandedStageIds.value.includes(parentStage.stageData.quest_id)
+              edges.push(makeBezierEdge(parentStage, n, { id: `exp_${parentStage.id}_${n.id}`, tone: n.tone, label: isExp ? '' : (n.tone === 'go' ? '突破' : '证伪') }))
+            }
+          }
+        }
+        return { nodes, edges }
+      }
+
+      // Horizontal Radial: RTL (Root on RIGHT -> Stages on LEFT -> Expanded attempts further LEFT) or LTR mirror!
+      const isRtl = dir === 'rtl'
+      const maxExpandedCols = Math.max(
+        1,
+        ...stages.map((st) => {
+          const isExp = expandedStageIds.value.includes(st.quest_id)
+          const cnt = (isExp ? (st.candidates || st.highlights || []) : (st.highlights || []).slice(0, 2)).length
+          return isExp ? Math.min(3, Math.ceil(cnt / 4)) : (cnt > 0 ? 1 : 0)
+        }),
+      )
+      const childSpanW = maxExpandedCols * (childW + 22) + 64
+      const stageColX = isRtl ? (44 + childSpanW) : (44 + rootW + 120)
+      const rootColX = isRtl ? (stageColX + stageW + 120) : 44
+
+      let cursorY = 44
+      const stageNodes = []
+      stages.forEach((st) => {
+        const isExp = expandedStageIds.value.includes(st.quest_id)
+        const items = isExp ? (st.candidates || st.highlights || []) : (st.highlights || []).slice(0, 2)
+        const itemH = isExp ? childHCompact : childHFull
+        const perCol = isExp ? Math.max(3, Math.ceil(items.length / 3)) : Math.max(1, items.length)
+        const clusterH = items.length ? perCol * (itemH + 14) - 14 : stageH
+        const bandH = Math.max(stageH, clusterH)
+        const sy = cursorY + Math.round((bandH - stageH) / 2)
+
+        const sNode = makeStageNode(st, stageColX, sy)
+        nodes.push(sNode)
+        stageNodes.push(sNode)
+
+        items.forEach((hl, i) => {
+          const depthCol = Math.floor(i / perCol)
+          const rowInCol = i % perCol
+          const cx = isRtl
+            ? (stageColX - 78 - (depthCol + 1) * childW - depthCol * 22)
+            : (stageColX + stageW + 78 + depthCol * (childW + 22))
+          const cy = cursorY + rowInCol * (itemH + 14)
+          const hNode = buildCompactHighlightNode(hl, st, { x: cx, y: cy, w: childW, h: itemH, compact: isExp })
+          nodes.push(hNode)
+          edges.push(makeBezierEdge(sNode, hNode, { id: `exp_${sNode.id}_${hNode.id}`, tone: hNode.tone, label: isExp ? '' : (hNode.tone === 'go' ? '突破' : '证伪') }))
+        })
+        cursorY += bandH + 42
+      })
+
+      rootNode.x = rootColX
+      rootNode.y = Math.max(44, Math.round((cursorY - 42 - rootH) / 2))
+      for (const sNode of stageNodes) {
+        edges.push(makeBezierEdge(rootNode, sNode, { id: `rad_${sNode.id}`, tone: sNode.tone, label: `S${sNode.stageData.stage_index}` }))
+      }
+      return { nodes, edges }
+    }
+
+    // ── A2: SEQUENTIAL CHAIN TOPOLOGY (S1 <-> S2 <-> S3 <-> S4 <-> S5) ──
+    if (dir === 'ttb') {
+      // Top-down evolution chain: S5 converged target at top cascading down to S1, children fan to right
+      const ordered = [...stages].reverse()
+      let cursorY = 44
+      let prevStageNode = null
+      ordered.forEach((st) => {
+        const isExp = expandedStageIds.value.includes(st.quest_id)
+        const items = isExp ? (st.candidates || st.highlights || []) : (st.highlights || []).slice(0, 2)
+        const itemH = isExp ? childHCompact : childHFull
+        const subCols = isExp ? 3 : 2
+        const rows = Math.max(1, Math.ceil(items.length / subCols))
+        const bandH = Math.max(stageH, rows * (itemH + 14) - 14)
+
+        const sNode = makeStageNode(st, 44, cursorY)
+        nodes.push(sNode)
+        if (prevStageNode) {
+          const evoLbl = prevStageNode.stageData.stage_milestone
+            ? prevStageNode.stageData.stage_milestone.split(/[·：]/)[0].slice(0, 10)
+            : `溯源 S${st.stage_index}`
+          edges.push(makeBezierEdge(prevStageNode, sNode, { id: `evo_${prevStageNode.id}_${sNode.id}`, tone: 'go', label: evoLbl }))
+        }
+        items.forEach((hl, i) => {
+          const cCol = i % subCols
+          const cRow = Math.floor(i / subCols)
+          const hNode = buildCompactHighlightNode(hl, st, {
+            x: 44 + stageW + 84 + cCol * (childW + 18),
+            y: cursorY + cRow * (itemH + 14),
+            w: childW,
+            h: itemH,
+            compact: isExp,
+          })
+          nodes.push(hNode)
+          edges.push(makeBezierEdge(sNode, hNode, { id: `br_${sNode.id}_${hNode.id}`, tone: hNode.tone, label: isExp ? '' : '' }))
+        })
+        prevStageNode = sNode
+        cursorY += bandH + 54
+      })
+      return { nodes, edges }
+    }
+
+    // Horizontal Chain: LTR (S1 -> S5) or RTL (S1 <- S2 <- ... <- S5, latest target anchored right!)
+    const isRtl = dir === 'rtl'
+    let cursorX = 44
+    const stageY = 48
+    const stageNodes = []
+    stages.forEach((st) => {
+      const isExp = expandedStageIds.value.includes(st.quest_id)
+      const items = isExp ? (st.candidates || st.highlights || []) : (st.highlights || [])
+      const subCols = isExp && items.length > 4 ? 2 : 1
+      const slotW = Math.max(stageW, subCols * (childW + 16) - 16)
+      const sx = cursorX + Math.round((slotW - stageW) / 2)
+      const sNode = makeStageNode(st, sx, stageY)
       nodes.push(sNode)
       stageNodes.push(sNode)
 
-      // Connect Stage i-1 -> Stage i evolution backbone
-      if (idx > 0) {
-        const prev = stageNodes[idx - 1]
-        const x1 = prev.x + prev.w
-        const y1 = prev.y + prev.h / 2
-        const x2 = sNode.x
-        const y2 = sNode.y + sNode.h / 2
-        const dx = Math.max(42, (x2 - x1) * 0.45)
-        const evoLabel = st.stage_milestone ? st.stage_milestone.split(/[·：]/)[0].slice(0, 11) : `演进至 S${st.stage_index}`
-        edges.push({
-          id: `evo_${prev.id}_${sNode.id}`,
-          from: prev.id,
-          to: sNode.id,
-          tone: 'go',
-          path: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`,
-          midX: (x1 + x2) / 2,
-          midY: (y1 + y2) / 2,
-          label: evoLabel,
-          labelWidth: Math.max(76, evoLabel.length * 11 + 16),
-        })
-      }
-
-      // Branch representative highlight candidates underneath each Stage Card
-      ;(st.highlights || []).forEach((hl, hIdx) => {
-        const v = String(hl.verdict || 'PENDING').toUpperCase()
-        const hlTone = v === 'GO' ? 'go' : (v === 'NO_EFFECT' || v === 'FAIL_CLOSED' ? 'falsified' : 'pending')
-        const m = hl.metrics || {}
-        const hlChips = []
-        if (m.sharpe !== undefined) hlChips.push({ text: `Sh ${fmtNum(m.sharpe)}`, tone: Number(m.sharpe) >= 0.7 ? 'go' : '' })
-        if (m.cagr_pct !== undefined) hlChips.push({ text: `CAGR ${fmtNum(m.cagr_pct, 1)}%` })
-        if (m.max_drawdown !== undefined) hlChips.push({ text: `DD ${fmtDd(m.max_drawdown)}` })
-        if (m.net_pnl !== undefined && hlChips.length < 3) hlChips.push({ text: `PnL ${fmtPnl(m.net_pnl)}` })
-        if (!hlChips.length) hlChips.push({ text: `Score ${fmtNum(hl.score, 1)}` })
-
-        const hy = stageY + 230 + hIdx * 168
-        const hNode = {
-          id: `hl_${hl.candidate_id}`,
-          kind: 'panoramic_highlight',
-          highlightData: hl,
-          stageIndex: st.stage_index,
-          stageQuestId: st.quest_id,
-          tone: hlTone,
-          badge: v === 'GO' ? `S${st.stage_index} · GO 胜出` : (hlTone === 'falsified' ? `S${st.stage_index} · 证伪教训` : `S${st.stage_index} · ${v}`),
-          meta: `Score ${fmtNum(hl.score, 1)}`,
-          title: hl.name,
-          subtitle: hl.summary || hl.hypothesis || '',
-          chips: hlChips.slice(0, 3),
-          x: x + 12,
-          y: hy,
-          w: stageW - 24,
-          h: 142,
-        }
+      const itemH = isExp ? childHCompact : childHFull
+      items.forEach((hl, i) => {
+        const cCol = i % subCols
+        const cRow = Math.floor(i / subCols)
+        const cx = cursorX + cCol * (childW + 16) + (subCols === 1 ? Math.round((slotW - childW) / 2) : 0)
+        const cy = stageY + stageH + 52 + cRow * (itemH + 16)
+        const hNode = buildCompactHighlightNode(hl, st, { x: cx, y: cy, w: childW, h: itemH, compact: isExp })
         nodes.push(hNode)
-
-        const sx1 = sNode.x + sNode.w / 2
-        const sy1 = sNode.y + sNode.h
-        const sx2 = hNode.x + hNode.w / 2
-        const sy2 = hNode.y
-        const midY = (sy1 + sy2) / 2
-        edges.push({
-          id: `br_${sNode.id}_${hNode.id}`,
-          from: sNode.id,
-          to: hNode.id,
-          tone: hlTone,
-          path: `M ${sx1} ${sy1} C ${sx1} ${midY}, ${sx2} ${midY}, ${sx2} ${sy2}`,
-          midX: (sx1 + sx2) / 2,
-          midY: hIdx === 0 ? sy1 + 26 : sy2 - 14,
-          label: v === 'GO' ? '关键突破' : (hlTone === 'falsified' ? '证伪沉淀' : '试车节点'),
-          labelWidth: 68,
-        })
+        edges.push(makeBezierEdge(sNode, hNode, { id: `br_${sNode.id}_${hNode.id}`, tone: hNode.tone, label: isExp ? '' : (hNode.tone === 'go' ? '突破' : '证伪') }))
       })
+      cursorX += slotW + 86
     })
+
+    for (let i = 1; i < stageNodes.length; i++) {
+      const sPrev = stageNodes[i - 1]
+      const sCurr = stageNodes[i]
+      const evoLabel = sCurr.stageData.stage_milestone
+        ? sCurr.stageData.stage_milestone.split(/[·：]/)[0].slice(0, 10)
+        : `S${sPrev.stageData.stage_index}→S${sCurr.stageData.stage_index}`
+      // In RTL inverse mode, arrows trace backward from S5 (right) <- to S1 (left)
+      edges.push(
+        isRtl
+          ? makeBezierEdge(sCurr, sPrev, { id: `evo_${sCurr.id}_${sPrev.id}`, tone: 'target', label: `← ${evoLabel}` })
+          : makeBezierEdge(sPrev, sCurr, { id: `evo_${sPrev.id}_${sCurr.id}`, tone: 'go', label: evoLabel }),
+      )
+    }
     return { nodes, edges }
   }
 
-  // ── MODE B: SINGLE-STAGE FINE CANDIDATE CANVAS ──
-  const colX = [36, 412, 796, 1180]
-  const nodeW = 282
-  const targetW = 288
+  // ── MODE B: SINGLE-STAGE FINE CANDIDATE CANVAS (Supports RTL / TTB / LTR + Auto-Wrap for 25+ Candidates) ──
+  const nodeW = 276
+  const nodeH = 144
+  const targetW = 290
+  const targetH = 178
 
-  // Column 0: TARGET LOCK
   const targetChips = [
     { text: props.quest.verifier_id || 'verifier' },
     { text: `${(props.quest.hard_constraints || []).length} 条硬约束` },
@@ -841,115 +1231,102 @@ const graphModel = computed(() => {
   if (activeBaselines.value.length) {
     targetChips.push({ text: `${activeBaselines.value.length} 条在役基线` })
   }
-  nodes.push({
+  const targetNode = {
     id: '__target__',
     kind: 'target',
     tone: 'target',
-    badge: 'TARGET LOCK · 硬边界',
-    meta: `v${props.quest.revision || 1}`,
+    badge: `TARGET LOCK · ${layoutDirLabel.value}`,
+    meta: `S${props.quest.stage_index || 1} · v${props.quest.revision || 1}`,
     title: props.quest.title,
     subtitle: props.quest.objective,
     chips: targetChips,
-    x: colX[0],
-    y: 120,
+    x: 40,
+    y: 40,
     w: targetW,
-    h: 174,
-  })
+    h: targetH,
+  }
+  nodes.push(targetNode)
 
-  // Organize candidates into logical columns:
-  // Col 1: falsified / control / base proposals
-  // Col 2: external exchange imports / pending / re_estimate
-  // Col 3: GO winners & blind-tested finalists
-  const colBuckets = [[], [], []]
-  const sorted = [...props.candidates].sort((a, b) =>
-    String(a.created_at || '').localeCompare(String(b.created_at || '')),
-  )
-
+  // Group candidates into clean semantic layers, wrapping > 5 items cleanly into sub-columns
+  const buckets = { go: [], mid: [], bad: [] }
+  const sorted = [...props.candidates].sort((a, b) => floatScore(b) - floatScore(a))
   for (const c of sorted) {
     const tone = toneForCandidate(c)
     const pipe = pipeMap.value.get(c.candidate_id)
-    const isImport = c.provenance?.mode === 'research_exchange_import'
-    if (tone === 'go' || pipe?.stage3_blind || c.selected_for_delivery) {
-      colBuckets[2].push(c)
-    } else if (isImport || tone === 'pending') {
-      colBuckets[1].push(c)
-    } else {
-      colBuckets[0].push(c)
-    }
+    if (tone === 'go' || pipe?.stage3_blind || c.selected_for_delivery) buckets.go.push(c)
+    else if (tone === 'falsified') buckets.bad.push(c)
+    else buckets.mid.push(c)
   }
 
-  // If Col 1 is empty and Col 3 has items, shift nicely so there's no huge blank gap
-  const activeCols = []
-  for (let i = 0; i < 3; i++) {
-    if (colBuckets[i].length > 0) activeCols.push({ origIdx: i, items: colBuckets[i] })
-  }
+  // Layer order moving outward from TARGET LOCK:
+  // Closest to Target Lock: GO winners -> Mid / Pending / Exchange -> Falsified / Controls
+  const rawLayers = []
+  if (buckets.go.length) rawLayers.push(buckets.go)
+  if (buckets.mid.length) rawLayers.push(buckets.mid)
+  if (buckets.bad.length) rawLayers.push(buckets.bad)
 
-  const candPos = new Map()
-  const rowGap = 176
-  activeCols.forEach((col, cIdx) => {
-    const x = colX[cIdx + 1] || (colX[0] + (cIdx + 1) * 344)
-    col.items.forEach((cand, rIdx) => {
-      const y = 36 + rIdx * rowGap
-      const tone = toneForCandidate(cand)
-      const node = {
-        id: cand.candidate_id,
-        kind: 'candidate',
-        candidate: cand,
-        tone,
-        badge: badgeForCandidate(cand),
-        meta: cand.provenance?.mode === 'research_exchange_import' ? '外部导回' : `Score ${fmtNum(cand.score, 1)}`,
-        title: cand.name,
-        subtitle: cand.hypothesis || cand.evaluation?.summary || '',
-        chips: chipsForCandidate(cand),
-        x,
-        y,
-        w: nodeW,
-        h: 148,
-      }
-      nodes.push(node)
-      candPos.set(cand.candidate_id, node)
-    })
-  })
-
-  // Also add standalone inbound exchange checkpoints that didn't create a candidate
   const standaloneCps = (props.exchangeCheckpoints || [])
     .filter((cp) => cp.direction === 'FORWARD_DERIVATION_IN' && !(cp.created_candidate_ids || []).length)
     .slice(0, 6)
 
-  const cpColX = colX[Math.min(3, activeCols.length + 1)] || (36 + (activeCols.length + 1) * 344)
-  standaloneCps.forEach((cp, idx) => {
-    nodes.push({
-      id: cp.checkpoint_id,
-      kind: 'checkpoint',
-      checkpoint: cp,
-      tone: 'exchange',
-      badge: `⇄ ${cp.source_platform}`,
-      meta: cp.verdict_state,
-      title: cp.title || '外部正向推导节点',
-      subtitle: cp.summary || '',
-      chips: [
-        { text: `${(cp.claims || []).length} 条主张`, tone: 'ex' },
-        { text: cp.verdict_state === 'CONFIRMED' ? '双证一致' : '待互证', tone: cp.verdict_state === 'CONFIRMED' ? 'go' : 'ex' },
-      ],
-      x: cpColX,
-      y: 36 + idx * rowGap,
-      w: nodeW,
-      h: 146,
-    })
-  })
-
-  // Center Target Lock vertically relative to all other nodes
-  if (nodes.length > 1) {
-    const others = nodes.slice(1)
-    const minY = Math.min(...others.map((n) => n.y))
-    const maxY = Math.max(...others.map((n) => n.y + n.h))
-    nodes[0].y = Math.max(36, Math.round((minY + maxY) / 2 - nodes[0].h / 2))
+  // Chunk large layers (e.g. 25 candidates in Stage 1) into tidy 6-item columns so nothing stacks infinitely tall
+  const layers = []
+  for (const grp of rawLayers) {
+    for (let i = 0; i < grp.length; i += 6) {
+      layers.push({ kind: 'cand', items: grp.slice(i, i + 6) })
+    }
+  }
+  if (standaloneCps.length) {
+    layers.push({ kind: 'cp', items: standaloneCps })
   }
 
-  // Build Curved Bezier Edges
-  const nodeById = new Map(nodes.map((n) => [n.id, n]))
-  const targetNode = nodes[0]
+  if (dir === 'ttb') {
+    // Top-Down Inverse Constraint Funnel: Target Lock at TOP -> layers cascade DOWNWARD
+    let maxRowW = targetW
+    let cursorY = 40 + targetH + 74
+    layers.forEach((layer) => {
+      const colsPerRow = Math.min(4, layer.items.length)
+      const rowW = colsPerRow * (nodeW + 24) - 24
+      maxRowW = Math.max(maxRowW, rowW)
+      layer.items.forEach((item, idx) => {
+        const cCol = idx % colsPerRow
+        const cRow = Math.floor(idx / colsPerRow)
+        const x = 44 + cCol * (nodeW + 24)
+        const y = cursorY + cRow * (nodeH + 22)
+        nodes.push(layer.kind === 'cp' ? makeCpNode(item, x, y, nodeW, nodeH) : makeCandNode(item, x, y, nodeW, nodeH))
+      })
+      const rowsUsed = Math.ceil(layer.items.length / colsPerRow)
+      cursorY += rowsUsed * (nodeH + 22) + 46
+    })
+    targetNode.x = Math.max(44, Math.round((maxRowW - targetW) / 2 + 44))
+    targetNode.y = 36
+  } else {
+    // Horizontal: RTL (TARGET LOCK on FAR RIGHT, extending leftward!) or LTR (TARGET LOCK on FAR LEFT)
+    const isRtl = dir === 'rtl'
+    const colGap = 368
+    const rowGap = 166
+    const totalCols = layers.length
+    targetNode.x = isRtl ? (44 + totalCols * colGap) : 44
 
+    layers.forEach((layer, lIdx) => {
+      const colX = isRtl
+        ? (targetNode.x - (lIdx + 1) * colGap)
+        : (44 + targetW + 96 + lIdx * colGap)
+      layer.items.forEach((item, rIdx) => {
+        const y = 36 + rIdx * rowGap
+        nodes.push(layer.kind === 'cp' ? makeCpNode(item, colX, y, nodeW, nodeH) : makeCandNode(item, colX, y, nodeW, nodeH))
+      })
+    })
+    if (nodes.length > 1) {
+      const others = nodes.slice(1)
+      const minY = Math.min(...others.map((n) => n.y))
+      const maxY = Math.max(...others.map((n) => n.y + n.h))
+      targetNode.y = Math.max(36, Math.round((minY + maxY) / 2 - targetH / 2))
+    }
+  }
+
+  // Connect Edges cleanly with directional arrowheads
+  const nodeById = new Map(nodes.map((n) => [n.id, n]))
   for (const node of nodes.slice(1)) {
     let parent = targetNode
     let label = '逆向试车'
@@ -970,35 +1347,59 @@ const graphModel = computed(() => {
       if (pId && nodeById.has(pId)) parent = nodeById.get(pId)
       label = '⇄ 正向推导互证'
     }
-
-    const x1 = parent.x + parent.w
-    const y1 = parent.y + parent.h / 2
-    const x2 = node.x
-    const y2 = node.y + node.h / 2
-    const dx = Math.max(54, Math.abs(x2 - x1) * 0.48)
-    const path = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
-    const midX = (x1 + x2) / 2
-    const midY = (y1 + y2) / 2
-    edges.push({
-      id: `${parent.id}__${node.id}`,
-      from: parent.id,
-      to: node.id,
-      tone: node.tone,
-      path,
-      midX,
-      midY,
-      label,
-      labelWidth: Math.max(66, label.length * 10 + 18),
-    })
+    edges.push(makeBezierEdge(parent, node, { id: `${parent.id}__${node.id}`, tone: node.tone, label }))
   }
-
   return { nodes, edges }
 })
 
+function floatScore(c) {
+  return Number(c?.score || 0)
+}
+
+function makeCandNode(cand, x, y, w, h) {
+  const tone = toneForCandidate(cand)
+  return {
+    id: cand.candidate_id,
+    kind: 'candidate',
+    candidate: cand,
+    tone,
+    badge: badgeForCandidate(cand),
+    meta: cand.provenance?.mode === 'research_exchange_import' ? '外部导回' : `Score ${fmtNum(cand.score, 1)}`,
+    title: cand.name,
+    subtitle: cand.hypothesis || cand.evaluation?.summary || '',
+    chips: chipsForCandidate(cand),
+    x,
+    y,
+    w,
+    h,
+  }
+}
+
+function makeCpNode(cp, x, y, w, h) {
+  return {
+    id: cp.checkpoint_id,
+    kind: 'checkpoint',
+    checkpoint: cp,
+    tone: 'exchange',
+    badge: `⇄ ${cp.source_platform}`,
+    meta: cp.verdict_state,
+    title: cp.title || '外部正向推导节点',
+    subtitle: cp.summary || '',
+    chips: [
+      { text: `${(cp.claims || []).length} 条主张`, tone: 'ex' },
+      { text: cp.verdict_state === 'CONFIRMED' ? '双证一致' : '待互证', tone: cp.verdict_state === 'CONFIRMED' ? 'go' : 'ex' },
+    ],
+    x,
+    y,
+    w,
+    h,
+  }
+}
+
 const filterTabs = computed(() => {
-  const all = graphModel.value.nodes.filter((n) => n.kind !== 'target' && n.kind !== 'stage_milestone')
+  const all = graphModel.value.nodes.filter((n) => !['target', 'project_root', 'stage_milestone'].includes(n.kind))
   return [
-    { key: 'all', label: '全部节点', count: all.length },
+    { key: 'all', label: '全部尝试', count: all.length },
     { key: 'go', label: '🟢 放行', count: all.filter((n) => n.tone === 'go').length },
     { key: 'falsified', label: '🔴 证伪', count: all.filter((n) => n.tone === 'falsified').length },
     { key: 'exchange', label: '🟣 外部互证', count: all.filter((n) => n.tone === 'exchange').length },
@@ -1008,7 +1409,7 @@ const filterTabs = computed(() => {
 const visibleNodes = computed(() => {
   if (statusFilter.value === 'all') return graphModel.value.nodes
   return graphModel.value.nodes.filter(
-    (n) => n.kind === 'target' || n.kind === 'stage_milestone' || n.tone === statusFilter.value,
+    (n) => ['target', 'project_root', 'stage_milestone'].includes(n.kind) || n.tone === statusFilter.value,
   )
 })
 
@@ -1176,23 +1577,25 @@ function onWheel(ev) {
 }
 
 function adjustZoom(delta) {
-  scale.value = Math.max(0.45, Math.min(1.6, Number((scale.value + delta).toFixed(2))))
+  scale.value = Math.max(0.24, Math.min(1.6, Number((scale.value + delta).toFixed(2))))
 }
 
 function fitToView() {
   const el = viewportRef.value
   if (!el) {
-    scale.value = 0.88
-    panX.value = 28
-    panY.value = 28
+    scale.value = 0.8
+    panX.value = 24
+    panY.value = 24
     return
   }
-  const vw = Math.max(320, el.clientWidth - 48)
-  const vh = Math.max(260, el.clientHeight - 48)
-  const s = Math.min(1.02, Math.max(0.5, Math.min(vw / worldBounds.value.width, vh / worldBounds.value.height)))
+  const vw = Math.max(320, el.clientWidth - 40)
+  const vh = Math.max(260, el.clientHeight - 40)
+  const s = Math.min(1.0, Math.max(0.28, Math.min(vw / worldBounds.value.width, vh / worldBounds.value.height)))
   scale.value = Number(s.toFixed(2))
-  panX.value = 24
-  panY.value = 24
+  const renderedW = worldBounds.value.width * scale.value
+  const renderedH = worldBounds.value.height * scale.value
+  panX.value = Math.round((el.clientWidth - renderedW) / 2)
+  panY.value = Math.max(16, Math.round((el.clientHeight - renderedH) / 2))
 }
 
 function jumpFromMinimap(ev) {
@@ -1395,6 +1798,83 @@ onMounted(() => {
 
 .icanvas-root.is-dark .ic-scope-btn.is-active {
   color: #06101c;
+}
+
+.ic-dir-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--ic-surface-alt);
+  border: 1px solid var(--ic-border);
+}
+
+.ic-dir-btn {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--ic-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  transition: all 0.14s ease;
+}
+
+.ic-dir-btn:hover {
+  color: var(--ic-ink);
+}
+
+.ic-dir-btn.is-active {
+  background: var(--ic-ex-soft);
+  color: var(--ic-ex);
+}
+
+.ic-arr-fill.is-default { fill: var(--ic-border-strong); }
+.ic-arr-fill.is-go { fill: var(--ic-go); }
+.ic-arr-fill.is-falsified { fill: var(--ic-bad); }
+.ic-arr-fill.is-exchange { fill: var(--ic-ex); }
+.ic-arr-fill.is-target { fill: var(--ic-accent); }
+
+.ic-node.is-expanded-hub {
+  box-shadow: 0 0 0 2px var(--ic-ex-soft), 0 10px 24px rgba(124, 58, 237, 0.18);
+}
+
+.ic-hub-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ic-border);
+}
+
+.ic-hub-btn {
+  flex: 1;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ic-border-strong);
+  background: var(--ic-surface-alt);
+  color: var(--ic-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  transition: all 0.14s ease;
+}
+
+.ic-hub-btn:hover {
+  border-color: var(--ic-ex);
+  color: var(--ic-ex);
+}
+
+.ic-hub-btn.is-expanded {
+  background: var(--ic-ex-soft);
+  border-color: var(--ic-ex);
+  color: var(--ic-ex);
+}
+
+.ic-hub-btn.is-drill {
+  flex: 0 0 auto;
+  background: var(--ic-accent-soft);
+  border-color: transparent;
+  color: var(--ic-accent);
 }
 
 .ic-pill {

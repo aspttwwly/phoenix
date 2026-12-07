@@ -617,10 +617,28 @@ class StudioService:
                 go_list = sorted([c for c in scands if c.get("verdict") == "GO"], key=lambda c: float(c.get("score") or 0), reverse=True)
                 re_list = sorted([c for c in scands if c.get("verdict") == "RE_ESTIMATE"], key=lambda c: float(c.get("score") or 0), reverse=True)
                 bad_list = sorted([c for c in scands if c.get("verdict") in {"NO_EFFECT", "FAIL_CLOSED"}], key=lambda c: float(c.get("score") or 0))
+                other_list = [c for c in scands if c.get("verdict") not in {"GO", "RE_ESTIMATE", "NO_EFFECT", "FAIL_CLOSED"}]
+                ordered_scands = go_list + re_list + other_list + bad_list
                 # Pick up to 3 representative highlight nodes per stage (up to 2 winners/re_est + 1 falsified lesson)
                 highlights = (go_list[:2] if go_list else re_list[:1]) + bad_list[:1]
-                if not highlights and scands:
-                    highlights = scands[:2]
+                if not highlights and ordered_scands:
+                    highlights = ordered_scands[:2]
+
+                def _compact_cand(c: dict[str, Any]) -> dict[str, Any]:
+                    return {
+                        "candidate_id": c.get("candidate_id"),
+                        "name": c.get("name"),
+                        "verdict": c.get("verdict"),
+                        "score": c.get("score"),
+                        "hypothesis": str(c.get("hypothesis") or "")[:240],
+                        "summary": str((c.get("evaluation") or {}).get("summary") or "")[:240],
+                        "metrics": {
+                            k: v
+                            for k, v in ((c.get("evaluation") or {}).get("metrics") or {}).items()
+                            if k in {"sharpe", "cagr_pct", "max_drawdown", "net_pnl", "constraints_passed", "constraints_total", "min_margin_pct"}
+                        },
+                    }
+
                 ex_cnt = conn.execute("SELECT COUNT(*) FROM studio_exchange_checkpoints WHERE quest_id=?", (sqid,)).fetchone()[0]
                 panoramic_stages.append(
                     {
@@ -633,24 +651,11 @@ class StudioService:
                         "status": sq.get("status"),
                         "candidate_count": len(scands),
                         "go_count": len(go_list),
+                        "re_estimate_count": len(re_list),
                         "falsified_count": len(bad_list),
                         "exchange_count": int(ex_cnt or 0),
-                        "highlights": [
-                            {
-                                "candidate_id": c.get("candidate_id"),
-                                "name": c.get("name"),
-                                "verdict": c.get("verdict"),
-                                "score": c.get("score"),
-                                "hypothesis": c.get("hypothesis"),
-                                "summary": (c.get("evaluation") or {}).get("summary") or "",
-                                "metrics": {
-                                    k: v
-                                    for k, v in ((c.get("evaluation") or {}).get("metrics") or {}).items()
-                                    if k in {"sharpe", "cagr_pct", "max_drawdown", "net_pnl", "constraints_passed", "constraints_total", "min_margin_pct"}
-                                },
-                            }
-                            for c in highlights[:3]
-                        ],
+                        "highlights": [_compact_cand(c) for c in highlights[:3]],
+                        "candidates": [_compact_cand(c) for c in ordered_scands[:40]],
                     }
                 )
             project_overview = {
