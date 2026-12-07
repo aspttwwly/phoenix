@@ -658,10 +658,15 @@ class StudioService:
                         "candidates": [_compact_cand(c) for c in ordered_scands[:40]],
                     }
                 )
+            latest_stage_q = sib_quests[-1] if sib_quests else quest
             project_overview = {
                 "project_id": pid,
                 "title": quest["project_title"],
                 "domain": quest.get("domain") or "general",
+                "verifier_id": latest_stage_q.get("verifier_id") or quest.get("verifier_id") or "",
+                "objective": latest_stage_q.get("objective") or quest.get("objective") or "",
+                "hard_constraints": list(latest_stage_q.get("hard_constraints") or quest.get("hard_constraints") or []),
+                "acceptance_criteria": list(latest_stage_q.get("acceptance_criteria") or quest.get("acceptance_criteria") or []),
                 "stage_count": len(panoramic_stages),
                 "total_candidates": sum(s["candidate_count"] for s in panoramic_stages),
                 "total_go": sum(s["go_count"] for s in panoramic_stages),
@@ -3538,6 +3543,102 @@ class StudioService:
             )
             conn.commit()
         return result
+
+    def fork_or_reopen_candidate(
+        self,
+        quest_id: str,
+        parent_candidate_id: str,
+        *,
+        name: str = "",
+        hypothesis_addendum: str = "",
+        mechanism_addendum: str = "",
+        failure_conditions: str = "",
+        reopen_condition: str = "",
+        spec: dict[str, Any] | None = None,
+        spec_patch: dict[str, Any] | None = None,
+        auto_verify: bool = True,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        """Supplement conditions/spec on a node (or reactivate a falsified node with a mandatory reopen condition).
+
+        Never mutates or erases the parent's historical verdict; spawns a lineage-linked child node
+        (`provenance.parent_candidate_id`) and runs deterministic domain verification immediately.
+        """
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+            row = conn.execute(
+                "SELECT data_json FROM studio_candidates WHERE quest_id=? AND candidate_id=?",
+                (quest_id, parent_candidate_id),
+            ).fetchone()
+            if not row:
+                raise _err("candidate_not_found", f"未找到父节点候选：{parent_candidate_id}", 404)
+            parent = json.loads(row[0])
+
+        parent_verdict = str(parent.get("verdict") or "PENDING").upper()
+        is_falsified_parent = parent_verdict in {"NO_EFFECT", "FAIL_CLOSED"}
+        clean_reopen = str(reopen_condition or "").strip()[:800]
+        if is_falsified_parent and not clean_reopen:
+            raise _err(
+                "reopen_condition_required",
+                "该节点曾被硬边界证伪：重新激活必须明确填写「重开条件 / 失效解除前提」（Reopen Condition），原证伪记录将保留留痕。",
+                422,
+            )
+
+        def _deep_merge(base_d: dict[str, Any], patch_d: dict[str, Any]) -> dict[str, Any]:
+            out = dict(base_d)
+            for k, v in patch_d.items():
+                if isinstance(v, dict) and isinstance(out.get(k), dict):
+                    out[k] = _deep_merge(out[k], v)
+                else:
+                    out[k] = v
+            return out
+
+        base_spec = json.loads(json.dumps(parent.get("spec") or {}))
+        if isinstance(spec, dict):
+            final_spec = spec
+        elif isinstance(spec_patch, dict):
+            final_spec = _deep_merge(base_spec, spec_patch)
+        else:
+            final_spec = base_spec
+
+        hyp_add = str(hypothesis_addendum or "").strip()
+        mech_add = str(mechanism_addendum or "").strip()
+        parent_hyp = str(parent.get("hypothesis") or "").strip()
+        parent_mech = str(parent.get("mechanism") or "").strip()
+
+        merged_hyp = (
+            f"{parent_hyp}\n[重开条件] {clean_reopen}" if (is_falsified_parent and parent_hyp) else (f"[重开条件] {clean_reopen}" if is_falsified_parent else parent_hyp)
+        )
+        if hyp_add:
+            merged_hyp = f"{merged_hyp}\n[补充条件] {hyp_add}".strip()
+
+        merged_mech = f"{parent_mech}\n[补充机理] {mech_add}".strip() if mech_add else parent_mech
+        final_name = (
+            str(name or "").strip()[:160]
+            or (f"{parent.get('name', '候选')} · 重激活" if is_falsified_parent else f"{parent.get('name', '候选')} · 补充演进")
+        )
+
+        item = {
+            "name": final_name,
+            "hypothesis": merged_hyp,
+            "mechanism": merged_mech or merged_hyp,
+            "failure_conditions": str(failure_conditions or parent.get("failure_conditions") or "").strip(),
+            "cross_domain_lens": str(parent.get("cross_domain_lens") or "逆向补充演进"),
+            "spec": final_spec,
+        }
+        provenance = {
+            "mode": "reopen_falsified" if is_falsified_parent else "supplement_fork",
+            "parent_candidate_id": parent_candidate_id,
+            "parent_name": parent.get("name") or "",
+            "parent_verdict": parent_verdict,
+            "reopened_from_falsified": is_falsified_parent,
+            "reopen_condition": clean_reopen,
+            "source_label": f"画布{'重激活' if is_falsified_parent else '补充条件'} ({parent.get('name', '')[:28]})",
+            "actor": actor,
+        }
+        created = self._save_candidate(quest, item, provenance=provenance, auto_verify=auto_verify)
+        return {"candidate": created, "parent_candidate_id": parent_candidate_id, "reopened_from_falsified": is_falsified_parent}
 
     def update_research_exchange_verdict(
         self,

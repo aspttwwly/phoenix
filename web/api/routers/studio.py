@@ -118,6 +118,17 @@ class StudioSelectCandidateRequest(CollaborationRequest):
     selected: bool = True
 
 
+class StudioForkCandidateRequest(CollaborationRequest):
+    name: str = Field(default="", max_length=160)
+    hypothesis_addendum: str = Field(default="", max_length=2000)
+    mechanism_addendum: str = Field(default="", max_length=2000)
+    failure_conditions: str = Field(default="", max_length=1000)
+    reopen_condition: str = Field(default="", max_length=800)
+    spec: dict[str, Any] | None = None
+    spec_patch: dict[str, Any] | None = None
+    auto_verify: bool = True
+
+
 class StudioShadowLockRequest(CollaborationRequest):
     candidate_ids: list[Identifier] = Field(min_length=1, max_length=6)
     start_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -614,6 +625,30 @@ async def select_studio_candidate(
             selected=request.selected,
         )
     }
+
+
+@router.post("/quests/{quest_id}/candidates/{candidate_id}/fork")
+async def fork_studio_candidate(
+    quest_id: str,
+    candidate_id: str,
+    request: StudioForkCandidateRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.fork_or_reopen_candidate,
+        quest_id,
+        candidate_id,
+        name=request.name,
+        hypothesis_addendum=request.hypothesis_addendum,
+        mechanism_addendum=request.mechanism_addendum,
+        failure_conditions=request.failure_conditions,
+        reopen_condition=request.reopen_condition,
+        spec=request.spec,
+        spec_patch=request.spec_patch,
+        auto_verify=request.auto_verify,
+        actor=context.actor,
+    )
 
 
 @router.get("/quests/{quest_id}/blueprint")

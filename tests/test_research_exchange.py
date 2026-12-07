@@ -305,6 +305,47 @@ class ResearchExchangeRoundTripTests(unittest.TestCase):
             self.assertEqual([s["stage_index"] for s in p_match["stages"]], [1, 2])
             det = self.service.get_quest_detail(s2["quest_id"])
             self.assertEqual(det["project_overview"]["stage_count"], 2)
+            self.assertGreaterEqual(len(det["project_overview"]["hard_constraints"]), 1)
+
+            # 7) Falsified node reactivation guard: requires reopen_condition, preserves red parent, spawns GO child
+            imp_fail = self.service.import_research_exchange(
+                qid,
+                raw_text='```json\n{"name":"旧厚蒙皮方案","spec":{"metrics":{"skin_thickness_mm":3.4,"avg_thrust_uN":0.06,"power_thermal_index":0.8,"low_end_continuity":0.95}}}\n```',
+                auto_create_candidate=True,
+                auto_verify=True,
+            )
+            bad_cid = imp_fail["created_candidates"][0]["candidate_id"]
+            self.assertEqual(imp_fail["created_candidates"][0]["verdict"], "NO_EFFECT")
+
+            # Without reopen_condition -> 422 rejected
+            r_no_reopen = client.post(
+                f"/api/collaboration/studio/quests/{qid}/candidates/{bad_cid}/fork",
+                json={"name": "无理由硬重开", "spec_patch": {"metrics": {"skin_thickness_mm": 1.7}}},
+                headers=hdr(),
+            )
+            self.assertEqual(r_no_reopen.status_code, 422)
+
+            # With explicit reopen_condition + improved spec -> GO reopened child while parent stays NO_EFFECT
+            r_reopen = client.post(
+                f"/api/collaboration/studio/quests/{qid}/candidates/{bad_cid}/fork",
+                json={
+                    "name": "薄膜 MEMS 微腔重激活方案",
+                    "reopen_condition": "改用薄膜 MEMS 微腔工艺将蒙皮厚度压降至 1.70 mm",
+                    "spec_patch": {"metrics": {"skin_thickness_mm": 1.70}},
+                    "auto_verify": True,
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_reopen.status_code, 200, r_reopen.text)
+            body = r_reopen.json()
+            self.assertTrue(body["reopened_from_falsified"])
+            self.assertEqual(body["candidate"]["verdict"], "GO")
+            self.assertEqual(body["candidate"]["provenance"]["parent_candidate_id"], bad_cid)
+            self.assertTrue(body["candidate"]["provenance"]["reopened_from_falsified"])
+            # Original parent must remain untouched NO_EFFECT
+            det_q1 = self.service.get_quest_detail(qid)
+            parent_after = next(c for c in det_q1["candidates"] if c["candidate_id"] == bad_cid)
+            self.assertEqual(parent_after["verdict"], "NO_EFFECT")
 
 
 if __name__ == "__main__":

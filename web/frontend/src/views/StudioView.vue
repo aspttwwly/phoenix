@@ -301,6 +301,7 @@
           :busy="busy"
           @select-candidate="selectedCandidateId = $event"
           @switch-stage="handleSwitchStageFromCanvas"
+          @fork-candidate="handleForkCandidateFromCanvas"
           @open-exchange="handleOpenExchange"
           @open-contract="activeTab = 'contract'"
           @open-classic-lab="activeTab = 'lab'"
@@ -1715,6 +1716,32 @@ const handleRunNodeGuide = async ({ candidateId = '', candidateName = '', routeI
   const prefix = candidateName ? `[围绕节点 ${candidateName} (${candidateId}) 定向演进] ` : ''
   focusNote.value = `${prefix}${userPrompt}`.trim()
   await triggerSingleGuidance()
+}
+
+const handleForkCandidateFromCanvas = async (payload) => {
+  if (!quest.value || !payload?.parentCandidateId) return
+  busy.value = 'fork'
+  error.value = ''
+  notice.value = ''
+  try {
+    const res = await studioApi.forkCandidate(quest.value.quest_id, payload.parentCandidateId, {
+      name: payload.name || '',
+      reopen_condition: payload.reopen_condition || '',
+      hypothesis_addendum: payload.hypothesis_addendum || '',
+      spec: payload.spec,
+      auto_verify: payload.auto_verify !== false,
+    })
+    const created = res?.candidate
+    notice.value = res?.reopened_from_falsified
+      ? `已保留原证伪记录，并派生重激活节点「${created?.name || ''}」（裁决：${created?.verdict || 'PENDING'}）。`
+      : `已补充条件派生新节点「${created?.name || ''}」（裁决：${created?.verdict || 'PENDING'}）。`
+    await loadBootstrap({ preserveQuest: true })
+    if (created?.candidate_id) selectedCandidateId.value = created.candidate_id
+  } catch (failure) {
+    error.value = taskErrorText(failure)
+  } finally {
+    busy.value = ''
+  }
 }
 
 const handlePromoteExchangeMemory = async (payload) => {

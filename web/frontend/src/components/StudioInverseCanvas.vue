@@ -194,6 +194,11 @@
 
               <p v-if="node.subtitle" class="ic-node-sub">{{ node.subtitle }}</p>
 
+              <!-- Target Lock / Project Target Explicit Standards Checklist -->
+              <ul v-if="node.standards?.length" class="ic-target-standards">
+                <li v-for="(std, sIdx) in node.standards" :key="sIdx">{{ std }}</li>
+              </ul>
+
               <!-- Compact Metric Strip inside Node -->
               <div v-if="node.chips?.length" class="ic-node-chips">
                 <span
@@ -224,6 +229,29 @@
                   @click.stop="enterStageFineCanvas(node.stageData.quest_id)"
                 >
                   ↳ 下钻画布
+                </button>
+              </div>
+
+              <!-- Per-Card "+" Supplement Condition / Reopen Falsified Action -->
+              <div v-else-if="node.kind === 'candidate' && node.candidate" class="ic-hub-actions">
+                <button
+                  type="button"
+                  class="ic-hub-btn"
+                  :class="node.tone === 'falsified' ? 'is-reopen' : 'is-plus'"
+                  :title="node.tone === 'falsified' ? '补充新前提条件重新激活此证伪分支（原红卡留痕不篡改）' : '在此节点基础上补充条件/修改参数派生新分支'"
+                  @click.stop="openForkModal(node.candidate)"
+                >
+                  {{ node.tone === 'falsified' ? '+ 补条件重激活 ↻' : '+ 补充条件 / 派生' }}
+                </button>
+              </div>
+              <div v-else-if="node.kind === 'panoramic_highlight' && node.highlightData" class="ic-hub-actions">
+                <button
+                  type="button"
+                  class="ic-hub-btn"
+                  :class="node.tone === 'falsified' ? 'is-reopen' : 'is-plus'"
+                  @click.stop="enterStageAndFork(node.stageQuestId, node.highlightData.candidate_id)"
+                >
+                  {{ node.tone === 'falsified' ? '+ 补条件重激活 ↻' : '+ 补充 / 派生' }}
                 </button>
               </div>
             </article>
@@ -424,18 +452,33 @@
           <!-- CASE 0R: PROJECT ROOT INSPECTOR (RADIAL MODE) -->
           <template v-if="selectedNode.kind === 'project_root' && projectOverview">
             <div class="ic-ins-banner is-target">
-              <strong>PROJECT TARGET LOCK · {{ projectOverview.stage_count }} 条逆向方向</strong>
-              <span>方向布局：{{ layoutDirLabel }} · 拓扑：{{ projectTopology === 'radial' ? '目标辐射扩散' : '阶段顺序演进' }}</span>
+              <strong>PROJECT TARGET · 逆向发起标准</strong>
+              <span>所有向左扩散的 {{ projectOverview.stage_count }} 个方向与 {{ projectOverview.total_candidates }} 次尝试均以达成以下硬标准为终点</span>
+            </div>
+            <div v-if="(projectOverview.hard_constraints || []).length" class="ic-ins-sec">
+              <div class="ic-dlabel">不可妥协硬红线（Hard Boundaries）</div>
+              <ul class="ic-ins-list">
+                <li v-for="(hc, idx) in projectOverview.hard_constraints" :key="idx">{{ hc }}</li>
+              </ul>
+            </div>
+            <div v-if="(projectOverview.acceptance_criteria || []).length" class="ic-ins-sec">
+              <div class="ic-dlabel">验收通过标准（Acceptance Criteria）</div>
+              <ul class="ic-ins-list">
+                <li v-for="(ac, idx) in projectOverview.acceptance_criteria.slice(0, 5)" :key="idx">{{ ac }}</li>
+              </ul>
+            </div>
+            <div v-if="activeBaselines.length" class="ic-ins-sec">
+              <div class="ic-dlabel">须正面超越 / 增厚的在役基线</div>
+              <div v-for="b in activeBaselines" :key="b.baseline_id" class="ic-base-row">
+                <div><strong>{{ b.name }}</strong> <span class="ic-mono">{{ b.strategy_uid }}</span></div>
+                <div class="ic-mono">Sh {{ fmtNum(b.sharpe) }} · DD {{ fmtDd(b.max_drawdown) }}</div>
+              </div>
             </div>
             <div class="ic-kpi-grid">
               <div class="ic-kpi"><span>方向/阶段</span><strong>{{ projectOverview.stage_count }}</strong></div>
               <div class="ic-kpi"><span>累计尝试</span><strong>{{ projectOverview.total_candidates }}</strong></div>
               <div class="ic-kpi"><span>累计放行</span><strong class="is-go">{{ projectOverview.total_go }}</strong></div>
               <div class="ic-kpi"><span>累计证伪</span><strong class="is-bad">{{ projectOverview.total_falsified }}</strong></div>
-            </div>
-            <div class="ic-ins-sec">
-              <div class="ic-dlabel">交互提示</div>
-              <p class="ic-dtext">点击任意阶段卡上的「⊕ 原地扩散」可在总画布上直接展开该方向全部尝试节点；点击「↳ 下钻画布」或双击阶段卡可进入该阶段的专属精细画布。</p>
             </div>
           </template>
 
@@ -624,6 +667,15 @@
             <div class="ic-ins-actions">
               <button
                 type="button"
+                class="ic-ins-btn"
+                :class="selectedNode.tone === 'falsified' ? 'ic-ins-btn--reopen' : 'ic-ins-btn--plus'"
+                :disabled="!!busy"
+                @click="openForkModal(selectedCandidate)"
+              >
+                {{ selectedNode.tone === 'falsified' ? '+ 填写重开条件重激活此节点 ↻' : '+ 补充条件 / 修改 Spec 派生新分支' }}
+              </button>
+              <button
+                type="button"
                 class="ic-ins-btn ic-ins-btn--ex"
                 @click="$emit('open-exchange', { mode: 'export', candidateId: selectedCandidate.candidate_id })"
               >
@@ -686,6 +738,75 @@
         </div>
       </aside>
     </div>
+
+    <!-- Per-Card "+" Supplement Condition / Falsified Reactivation (↻ Reopen) Modal -->
+    <div v-if="forkTarget" class="ic-modal-backdrop" @click="closeForkModal">
+      <section class="ic-modal" role="dialog" aria-label="补充条件或重激活节点" @click.stop>
+        <header class="ic-modal-head">
+          <div>
+            <span class="ic-node-badge" :class="forkIsFalsified ? 'is-falsified' : 'is-target'">
+              {{ forkIsFalsified ? '↻ 已证伪节点重激活（保留原红卡留痕）' : '+ 补充条件与参数派生新分支' }}
+            </span>
+            <h3>基于「{{ forkTarget.name }}」派生演进</h3>
+          </div>
+          <button type="button" class="ic-close-btn" @click="closeForkModal">✕</button>
+        </header>
+
+        <div v-if="forkIsFalsified" class="ic-reopen-callout">
+          <strong>科学证伪留痕原则：</strong>
+          原证伪卡片将永久保留（证明旧条件下此路不通），系统会从原卡向左派生一张带 <code>↻ 重激活</code> 标识的新节点并重新运行领域确定性验真。
+        </div>
+
+        <p v-if="forkError" class="ic-modal-err" role="alert">{{ forkError }}</p>
+
+        <div class="ic-modal-body">
+          <label v-if="forkIsFalsified" class="ic-mfield is-required">
+            <span>重开条件 / 失效解除前提（必填 Reopen Condition）</span>
+            <textarea
+              v-model="forkForm.reopenCondition"
+              rows="2"
+              placeholder="例如：改用薄膜 MEMS 微腔工艺，将蒙皮厚度由 3.4 mm 压降至 1.75 mm，解除厚度超标证伪条件…"
+            ></textarea>
+          </label>
+
+          <label class="ic-mfield">
+            <span>新分支节点名称</span>
+            <input v-model="forkForm.name" type="text" placeholder="输入派生后的节点名称" />
+          </label>
+
+          <label class="ic-mfield">
+            <span>补充条件 / 新假设（支持 LaTeX 数学公式）</span>
+            <textarea
+              v-model="forkForm.hypothesisAddendum"
+              rows="2"
+              placeholder="补充新的边界假设、约束或机理修正…"
+            ></textarea>
+          </label>
+
+          <label class="ic-mfield">
+            <span>可执行 Spec JSON（已预填父节点参数，可直接修改测试）</span>
+            <textarea v-model="forkForm.specJson" rows="6" class="ic-mcode"></textarea>
+          </label>
+
+          <label class="ic-mcheck">
+            <input v-model="forkForm.autoVerify" type="checkbox" />
+            <span>派生后立即运行领域确定性验真（自动判定 GO / 待复测 / 证伪）</span>
+          </label>
+        </div>
+
+        <footer class="ic-modal-foot">
+          <button type="button" class="ic-action-btn" @click="closeForkModal">取消</button>
+          <button
+            type="button"
+            class="ic-send-btn ic-modal-submit"
+            :disabled="!!busy || (forkIsFalsified && !forkForm.reopenCondition.trim())"
+            @click="submitFork"
+          >
+            {{ busy ? '验真派生中…' : (forkIsFalsified ? '↻ 确认重激活并验真' : '+ 确认派生并验真') }}
+          </button>
+        </footer>
+      </section>
+    </div>
   </section>
 </template>
 
@@ -725,6 +846,7 @@ const props = defineProps({
 const emit = defineEmits([
   'select-candidate',
   'switch-stage',
+  'fork-candidate',
   'open-exchange',
   'open-contract',
   'open-classic-lab',
@@ -755,6 +877,97 @@ const layoutDir = ref(readPref('phoenix_canvas_dir', 'rtl', ['rtl', 'ttb', 'ltr'
 const projectTopology = ref(readPref('phoenix_canvas_topology', 'radial', ['radial', 'chain']))
 const expandedStageIds = ref([])
 const statusFilter = ref('all')
+
+const forkTarget = ref(null)
+const forkError = ref('')
+const forkForm = ref({
+  name: '',
+  reopenCondition: '',
+  hypothesisAddendum: '',
+  specJson: '{}',
+  autoVerify: true,
+})
+const pendingForkCandidateId = ref('')
+
+const forkIsFalsified = computed(() => {
+  const v = String(forkTarget.value?.verdict || '').toUpperCase()
+  return v === 'NO_EFFECT' || v === 'FAIL_CLOSED'
+})
+
+function openForkModal(cand) {
+  if (!cand) return
+  forkTarget.value = cand
+  forkError.value = ''
+  const isBad = ['NO_EFFECT', 'FAIL_CLOSED'].includes(String(cand.verdict || '').toUpperCase())
+  forkForm.value = {
+    name: `${cand.name}${isBad ? ' · 重激活' : ' · 补充演进'}`,
+    reopenCondition: '',
+    hypothesisAddendum: '',
+    specJson: JSON.stringify(cand.spec || {}, null, 2),
+    autoVerify: true,
+  }
+}
+
+function closeForkModal() {
+  forkTarget.value = null
+  forkError.value = ''
+}
+
+function submitFork() {
+  if (!forkTarget.value) return
+  if (forkIsFalsified.value && !forkForm.value.reopenCondition.trim()) {
+    forkError.value = '重新激活已证伪节点必须明确填写「重开条件 / 失效解除前提」。'
+    return
+  }
+  let parsedSpec = undefined
+  const raw = forkForm.value.specJson.trim()
+  if (raw) {
+    try {
+      const obj = JSON.parse(raw)
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        forkError.value = '可执行 Spec 必须是 JSON 对象（{ ... }）。'
+        return
+      }
+      parsedSpec = obj
+    } catch {
+      forkError.value = '可执行 Spec JSON 格式有误，请检查引号或逗号。'
+      return
+    }
+  }
+  emit('fork-candidate', {
+    parentCandidateId: forkTarget.value.candidate_id,
+    name: forkForm.value.name.trim(),
+    reopen_condition: forkForm.value.reopenCondition.trim(),
+    hypothesis_addendum: forkForm.value.hypothesisAddendum.trim(),
+    spec: parsedSpec,
+    auto_verify: forkForm.value.autoVerify,
+  })
+  closeForkModal()
+}
+
+function enterStageAndFork(questId, candidateId) {
+  if (questId && questId !== props.quest?.quest_id) {
+    pendingForkCandidateId.value = candidateId
+    enterStageFineCanvas(questId, candidateId)
+  } else {
+    canvasScope.value = 'stage'
+    const cand = props.candidates.find((c) => c.candidate_id === candidateId)
+    if (cand) openForkModal(cand)
+  }
+}
+
+watch(
+  () => props.candidates,
+  (list) => {
+    if (pendingForkCandidateId.value && list?.length) {
+      const found = list.find((c) => c.candidate_id === pendingForkCandidateId.value)
+      if (found) {
+        pendingForkCandidateId.value = ''
+        openForkModal(found)
+      }
+    }
+  },
+)
 
 const layoutDirLabel = computed(() => ({
   rtl: '← 逆向 (右→左)',
@@ -1011,20 +1224,25 @@ const graphModel = computed(() => {
 
     // ── A1: RADIAL TOPOLOGY (1 Project Target Lock -> N Independent Directions + Inline Expansion) ──
     if (projectTopology.value === 'radial') {
-      const rootW = 300
-      const rootH = 178
+      const rootW = 324
+      const rootStandards = [
+        ...(props.projectOverview.hard_constraints || []).slice(0, 3).map((s) => `硬红线：${s}`),
+        ...activeBaselines.value.slice(0, 1).map((b) => `基线对标：${b.name} (Sh ${fmtNum(b.sharpe)})`),
+      ].slice(0, 3)
+      const rootH = rootStandards.length ? 248 : 192
       const rootNode = {
         id: '__project_root__',
         kind: 'project_root',
         tone: 'target',
-        badge: `PROJECT TARGET · ${layoutDirLabel.value}`,
+        badge: `逆向终极目标 · TARGET LOCK`,
         meta: `${stages.length} 扩散方向`,
         title: props.projectOverview.title,
-        subtitle: `累计 ${props.projectOverview.total_candidates} 次尝试 · 🟢 ${props.projectOverview.total_go} 放行 · 🔴 ${props.projectOverview.total_falsified} 证伪`,
+        subtitle: props.projectOverview.objective || `累计 ${props.projectOverview.total_candidates} 次尝试`,
+        standards: rootStandards,
         chips: [
           { text: `${stages.length} 方向` },
-          { text: `总放行 ${props.projectOverview.total_go}`, tone: 'go' },
-          { text: `总证伪 ${props.projectOverview.total_falsified}`, tone: 'bad' },
+          { text: `放行 ${props.projectOverview.total_go}`, tone: 'go' },
+          { text: `证伪 ${props.projectOverview.total_falsified}`, tone: 'bad' },
         ],
         x: 40,
         y: 40,
@@ -1220,9 +1438,13 @@ const graphModel = computed(() => {
 
   // ── MODE B: SINGLE-STAGE FINE CANDIDATE CANVAS (Supports RTL / TTB / LTR + Auto-Wrap for 25+ Candidates) ──
   const nodeW = 278
-  const nodeH = 172
-  const targetW = 290
-  const targetH = 192
+  const nodeH = 188
+  const targetW = 324
+  const targetStandards = [
+    ...(props.quest.hard_constraints || []).slice(0, 3).map((s) => `硬红线：${s}`),
+    ...(props.quest.acceptance_criteria || []).slice(0, 1).map((s) => `验收标准：${s}`),
+  ].slice(0, 3)
+  const targetH = targetStandards.length ? 252 : 196
 
   const targetChips = [
     { text: props.quest.verifier_id || 'verifier' },
@@ -1235,10 +1457,11 @@ const graphModel = computed(() => {
     id: '__target__',
     kind: 'target',
     tone: 'target',
-    badge: `TARGET LOCK · ${layoutDirLabel.value}`,
+    badge: `TARGET LOCK · 逆向标准`,
     meta: `S${props.quest.stage_index || 1} · v${props.quest.revision || 1}`,
     title: props.quest.title,
     subtitle: props.quest.objective,
+    standards: targetStandards,
     chips: targetChips,
     x: 40,
     y: 40,
@@ -1334,7 +1557,13 @@ const graphModel = computed(() => {
       const parentCandId = node.candidate?.provenance?.parent_candidate_id
       if (parentCandId && nodeById.has(parentCandId)) {
         parent = nodeById.get(parentCandId)
-        label = node.candidate?.provenance?.mode === 'research_exchange_import' ? '⇄ 互证演进' : '迭代精炼'
+        if (node.candidate?.provenance?.reopened_from_falsified) {
+          label = '↻ 重激活'
+        } else if (node.candidate?.provenance?.mode === 'supplement_fork') {
+          label = '+ 补充演进'
+        } else {
+          label = node.candidate?.provenance?.mode === 'research_exchange_import' ? '⇄ 互证演进' : '迭代精炼'
+        }
       } else if (node.tone === 'go') {
         label = '硬边界放行'
       } else if (node.tone === 'falsified') {
@@ -1358,16 +1587,21 @@ function floatScore(c) {
 
 function makeCandNode(cand, x, y, w, h) {
   const tone = toneForCandidate(cand)
+  const isReopened = !!cand.provenance?.reopened_from_falsified
+  const chips = chipsForCandidate(cand)
+  if (isReopened && !chips.some((ch) => ch.text.includes('重激活'))) {
+    chips.unshift({ text: '↻ 重激活', tone: 'ex' })
+  }
   return {
     id: cand.candidate_id,
     kind: 'candidate',
     candidate: cand,
     tone,
     badge: badgeForCandidate(cand),
-    meta: cand.provenance?.mode === 'research_exchange_import' ? '外部导回' : `Score ${fmtNum(cand.score, 1)}`,
+    meta: isReopened ? '↻ 证伪重开' : (cand.provenance?.mode === 'research_exchange_import' ? '外部导回' : `Score ${fmtNum(cand.score, 1)}`),
     title: cand.name,
     subtitle: cand.hypothesis || cand.evaluation?.summary || '',
-    chips: chipsForCandidate(cand),
+    chips: chips.slice(0, 4),
     x,
     y,
     w,
@@ -1875,6 +2109,165 @@ onMounted(() => {
   background: var(--ic-accent-soft);
   border-color: transparent;
   color: var(--ic-accent);
+}
+
+.ic-hub-btn.is-plus {
+  background: var(--ic-accent-soft);
+  border-color: transparent;
+  color: var(--ic-accent);
+}
+
+.ic-hub-btn.is-reopen {
+  background: var(--ic-warn-soft);
+  border-color: var(--ic-warn);
+  color: var(--ic-warn);
+}
+
+.ic-target-standards {
+  margin: 7px 0 0;
+  padding: 7px 9px 7px 21px;
+  border-radius: 9px;
+  background: var(--ic-surface-alt);
+  border: 1px solid var(--ic-border);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ic-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ic-target-standards li {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ic-ins-btn--plus {
+  grid-column: 1 / -1;
+  background: var(--ic-accent-soft);
+  border-color: var(--ic-accent);
+  color: var(--ic-accent);
+}
+
+.ic-ins-btn--reopen {
+  grid-column: 1 / -1;
+  background: var(--ic-warn-soft);
+  border-color: var(--ic-warn);
+  color: var(--ic-warn);
+}
+
+/* Fork / Reopen Modal */
+.ic-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(7, 11, 18, 0.56);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.ic-modal {
+  width: min(560px, 95vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: var(--ic-surface);
+  border: 1px solid var(--ic-border-strong);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
+}
+
+.ic-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ic-modal-head h3 {
+  margin: 6px 0 0;
+  font-size: 16.5px;
+}
+
+.ic-reopen-callout {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--ic-warn-soft);
+  border: 1px solid var(--ic-warn);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ic-modal-err {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--ic-bad-soft);
+  border: 1px solid var(--ic-bad);
+  color: var(--ic-bad);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ic-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ic-mfield {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ic-muted);
+}
+
+.ic-mfield.is-required span {
+  color: var(--ic-warn);
+}
+
+.ic-mfield input,
+.ic-mfield textarea {
+  border-radius: 9px !important;
+  border: 1px solid var(--ic-border-strong) !important;
+  background: var(--ic-surface-alt) !important;
+  color: var(--ic-ink) !important;
+  padding: 8px 10px !important;
+  font-size: 13px !important;
+}
+
+.ic-mcode {
+  font-family: var(--mono) !important;
+  font-size: 12px !important;
+}
+
+.ic-mcheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ic-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ic-border);
+}
+
+.ic-modal-submit {
+  padding: 8px 16px;
 }
 
 .ic-pill {
