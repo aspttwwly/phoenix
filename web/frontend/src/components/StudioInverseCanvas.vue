@@ -978,10 +978,10 @@ const graphModel = computed(() => {
   if (canvasScope.value === 'project' && (props.projectOverview?.stages?.length || 0) > 1) {
     const stages = props.projectOverview.stages
     const stageW = 304
-    const stageH = 196
-    const childW = 248
-    const childHCompact = 108
-    const childHFull = 136
+    const stageH = 216
+    const childW = 252
+    const childHCompact = 132
+    const childHFull = 166
 
     const makeStageNode = (st, x, y) => {
       const isCurrent = st.quest_id === props.quest.quest_id
@@ -1219,10 +1219,10 @@ const graphModel = computed(() => {
   }
 
   // ── MODE B: SINGLE-STAGE FINE CANDIDATE CANVAS (Supports RTL / TTB / LTR + Auto-Wrap for 25+ Candidates) ──
-  const nodeW = 276
-  const nodeH = 144
+  const nodeW = 278
+  const nodeH = 172
   const targetW = 290
-  const targetH = 178
+  const targetH = 192
 
   const targetChips = [
     { text: props.quest.verifier_id || 'verifier' },
@@ -1304,7 +1304,7 @@ const graphModel = computed(() => {
     // Horizontal: RTL (TARGET LOCK on FAR RIGHT, extending leftward!) or LTR (TARGET LOCK on FAR LEFT)
     const isRtl = dir === 'rtl'
     const colGap = 368
-    const rowGap = 166
+    const rowGap = 196
     const totalCols = layers.length
     targetNode.x = isRtl ? (44 + totalCols * colGap) : 44
 
