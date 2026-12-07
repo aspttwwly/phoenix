@@ -35,7 +35,7 @@ from .math_engine import (
     render_verification_chart_png,
 )
 
-SUPPORTED_IMPORT_EXTENSIONS = {".md", ".markdown", ".txt", ".json", ".docx", ".xlsx", ".xlsm", ".csv", ".pptx", ".pdf"}
+SUPPORTED_IMPORT_EXTENSIONS = {".md", ".markdown", ".txt", ".py", ".log", ".json", ".docx", ".xlsx", ".xlsm", ".csv", ".pptx", ".pdf"}
 SUPPORTED_EXPORT_FORMATS = {"md", "json", "docx", "xlsx", "pptx", "pdf"}
 
 EXPORT_MIME_TYPES: dict[str, str] = {
@@ -410,9 +410,10 @@ def decode_document(raw_bytes: bytes, filename: str) -> dict[str, Any]:
     else:
         text = _safe_decode_text(raw_bytes)
         tables = _extract_markdown_tables(text)
-        eqs = extract_latex_equations(text, source="markdown")
+        eqs = extract_latex_equations(text, source="code" if ext == ".py" else "markdown")
+        fmt_tag = "py" if ext == ".py" else ("txt" if ext in {".txt", ".log"} else "md")
         decoded = {
-            "format": "md",
+            "format": fmt_tag,
             "raw_text": text,
             "equations": eqs,
             "tables": tables,

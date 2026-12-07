@@ -3251,6 +3251,7 @@ class StudioService:
         include_pitfalls: bool = True,
         include_consensus: bool = True,
         custom_question: str = "",
+        stop_directives: str = "",
         day_number: int | None = None,
         persist: bool = True,
         actor: str = "local_owner",
@@ -3273,6 +3274,7 @@ class StudioService:
                 include_pitfalls=include_pitfalls,
                 include_consensus=include_consensus,
                 custom_question=custom_question,
+                stop_directives=stop_directives,
                 day_number=day_number,
                 persist=persist,
                 actor=actor,
@@ -3291,6 +3293,7 @@ class StudioService:
         include_pitfalls: bool = True,
         include_consensus: bool = True,
         custom_question: str = "",
+        stop_directives: str = "",
         day_number: int | None = None,
         persist: bool = True,
         actor: str = "local_owner",
@@ -3304,6 +3307,7 @@ class StudioService:
             include_pitfalls=include_pitfalls,
             include_consensus=include_consensus,
             custom_question=custom_question,
+            stop_directives=stop_directives,
             day_number=day_number,
             persist=persist,
             actor=actor,
@@ -3322,6 +3326,7 @@ class StudioService:
             "day_number": packet.get("day_number", 1),
             "checkpoint": packet.get("checkpoint"),
             "markdown": packet.get("markdown"),
+            "bermuda_short_prompt": packet.get("bermuda_short_prompt"),
             "equations": packet.get("equations") or [],
             "daily_diff": packet.get("daily_diff") or {},
         }
@@ -3349,7 +3354,12 @@ class StudioService:
         )
         return {"quest_id": quest_id, "day_number": max(1, int(day_number or 1)), "parsed": parsed}
 
-    def _decode_uploaded_batch(self, files: list[dict[str, Any]], raw_text: str = "") -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    def _decode_uploaded_batch(
+        self,
+        files: list[dict[str, Any]],
+        raw_text: str = "",
+        consensus_items: list[dict[str, Any]] | None = None,
+    ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         import base64
 
         text_chunks: list[str] = []
@@ -3384,11 +3394,18 @@ class StudioService:
                 }
             )
 
+        for idx, citem in enumerate(consensus_items or [], 1):
+            if isinstance(citem, dict) and str(citem.get("text") or "").strip():
+                tag = str(citem.get("tag") or f"#{idx}").strip()
+                ctitle = str(citem.get("title") or "").strip()
+                header = f"## 共识池 {tag} {ctitle}".strip()
+                text_chunks.append(f"{header}\n\n{str(citem.get('text')).strip()}")
+
         if raw_text and raw_text.strip():
             text_chunks.append(raw_text.strip())
         merged_text = "\n\n---\n\n".join(c for c in text_chunks if c.strip())
         if not merged_text:
-            raise _err("empty_exchange_upload", "请上传至少一个受支持文档（MD/JSON/DOCX/XLSX/CSV/PPTX/PDF）或粘贴文本。", 422)
+            raise _err("empty_exchange_upload", "请上传至少一个受支持文档（MD/JSON/DOCX/XLSX/CSV/PPTX/PDF/PY）、录入共识条目或粘贴文本。", 422)
         return merged_text, all_eqs, all_tables, all_props, attachments
 
     def preview_research_exchange_upload(
@@ -3397,6 +3414,7 @@ class StudioService:
         *,
         files: list[dict[str, Any]] | None = None,
         raw_text: str = "",
+        consensus_items: list[dict[str, Any]] | None = None,
         source_platform: str = "alibaba_bermuda",
         day_number: int = 1,
     ) -> dict[str, Any]:
@@ -3406,7 +3424,11 @@ class StudioService:
             existing = list_exchange_checkpoints(conn, quest_id, limit=60)
         eff_day = max(1, int(day_number or 1))
         prev_eqs = [eq for cp in existing if int(cp.get("day_number") or 1) < eff_day for eq in (cp.get("equations") or [])]
-        merged_text, all_eqs, all_tables, all_props, attachments = self._decode_uploaded_batch(files or [], raw_text=raw_text)
+        merged_text, all_eqs, all_tables, all_props, attachments = self._decode_uploaded_batch(
+            files or [],
+            raw_text=raw_text,
+            consensus_items=consensus_items,
+        )
         primary_fname = attachments[0]["filename"] if attachments else ""
         parsed = parse_external_derivation(
             merged_text,
@@ -3415,6 +3437,7 @@ class StudioService:
             extra_equations=all_eqs,
             tables=all_tables,
             extra_proposals=all_props,
+            consensus_items=consensus_items,
             quest_contract=quest,
             prev_equations=prev_eqs,
         )
@@ -3431,6 +3454,7 @@ class StudioService:
         *,
         files: list[dict[str, Any]] | None = None,
         raw_text: str = "",
+        consensus_items: list[dict[str, Any]] | None = None,
         source_platform: str = "alibaba_bermuda",
         day_number: int = 1,
         parent_candidate_id: str = "",
@@ -3441,9 +3465,13 @@ class StudioService:
         auto_verify: bool = True,
         actor: str = "local_owner",
     ) -> dict[str, Any]:
-        merged_text, all_eqs, all_tables, all_props, attachments = self._decode_uploaded_batch(files or [], raw_text=raw_text)
+        merged_text, all_eqs, all_tables, all_props, attachments = self._decode_uploaded_batch(
+            files or [],
+            raw_text=raw_text,
+            consensus_items=consensus_items,
+        )
         primary_fname = ", ".join(a["filename"] for a in attachments[:3])
-        return self.import_research_exchange(
+        result = self.import_research_exchange(
             quest_id,
             raw_text=merged_text,
             source_platform=source_platform,
@@ -3461,6 +3489,52 @@ class StudioService:
             auto_verify=auto_verify,
             actor=actor,
         )
+        # Materialize each structured Bermuda Consensus Pool entry as its own trunk-colored canvas node!
+        from .research_exchange import extract_bermuda_consensus_and_signals
+
+        signals = extract_bermuda_consensus_and_signals(merged_text, consensus_items=consensus_items)
+        consensus_nodes: list[dict[str, Any]] = []
+        if auto_create_candidate and signals["consensus_cards"]:
+            for card in signals["consensus_cards"]:
+                card_name = f"{card['tag']} {card['title']}".strip()[:160]
+                assump_str = "；".join(card["assumptions"][:4])
+                blocker_str = "；".join(card["blockers"][:3])
+                hyp = card["summary"]
+                if assump_str:
+                    hyp = f"{hyp}\n[关键假设] {assump_str}"
+                mech = f"[百慕大共识 {card['tag']}] {card['summary']}"
+                if card.get("reopen_condition"):
+                    mech = f"[重开条件] {card['reopen_condition']}\n{mech}"
+                created_res = self.create_manual_candidate(
+                    quest_id,
+                    name=card_name,
+                    hypothesis=hyp,
+                    mechanism=mech,
+                    failure_conditions=blocker_str or assump_str,
+                    cross_domain_lens=card["trunk_label"],
+                    trunk_label=card["trunk_label"],
+                    round_index=card["round_index"],
+                    parent_candidate_id=card.get("parent_candidate_id") or parent_candidate_id,
+                    source_platform=source_platform,
+                    verdict_hint=card["verdict_hint"],
+                    auto_verify=False,
+                    actor=actor,
+                )
+                c_obj = created_res["candidate"]
+                if card.get("is_reopen"):
+                    c_obj.setdefault("provenance", {})["reopened_from_falsified"] = True
+                    if card.get("reopen_condition"):
+                        c_obj["provenance"]["reopen_condition"] = card["reopen_condition"]
+                    with self.store._connection() as conn:
+                        conn.execute(
+                            "UPDATE studio_candidates SET data_json=? WHERE candidate_id=?",
+                            (json.dumps(c_obj, ensure_ascii=False), c_obj["candidate_id"]),
+                        )
+                        conn.commit()
+                consensus_nodes.append(c_obj)
+        result["consensus_candidates"] = consensus_nodes
+        result["bermuda_signals"] = signals
+        return result
 
     def audit_research_equations(
         self,

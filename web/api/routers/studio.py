@@ -280,6 +280,7 @@ class StudioExchangeExportRequest(CollaborationRequest):
     include_pitfalls: bool = True
     include_consensus: bool = True
     custom_question: str = Field(default="", max_length=2000)
+    stop_directives: str = Field(default="", max_length=2000)
     day_number: int | None = Field(default=None, ge=1, le=365)
     persist: bool = True
 
@@ -300,9 +301,21 @@ class StudioExchangeUploadFileItem(CollaborationRequest):
     content_base64: str = Field(min_length=1, max_length=36000000)
 
 
+class StudioExchangeConsensusItem(CollaborationRequest):
+    tag: str = Field(default="", max_length=24)
+    title: str = Field(default="", max_length=160)
+    trunk_label: str = Field(default="", max_length=80)
+    round_index: int = Field(default=1, ge=1, le=999)
+    status_hint: str = Field(default="auto", max_length=24)
+    parent_candidate_id: str = Field(default="", max_length=80)
+    reopen_condition: str = Field(default="", max_length=800)
+    text: str = Field(default="", max_length=40000)
+
+
 class StudioExchangeUploadPreviewRequest(CollaborationRequest):
     files: list[StudioExchangeUploadFileItem] = Field(default_factory=list, max_length=12)
     raw_text: str = Field(default="", max_length=300000)
+    consensus_items: list[StudioExchangeConsensusItem] = Field(default_factory=list, max_length=12)
     source_platform: str = Field(default="alibaba_bermuda", max_length=80)
     day_number: int = Field(default=1, ge=1, le=365)
 
@@ -1006,6 +1019,7 @@ async def export_studio_exchange_packet(
         include_pitfalls=request.include_pitfalls,
         include_consensus=request.include_consensus,
         custom_question=request.custom_question,
+        stop_directives=request.stop_directives,
         day_number=request.day_number,
         persist=request.persist,
         actor=context.actor,
@@ -1028,6 +1042,7 @@ async def export_studio_exchange_file(
         include_pitfalls=request.include_pitfalls,
         include_consensus=request.include_consensus,
         custom_question=request.custom_question,
+        stop_directives=request.stop_directives,
         day_number=request.day_number,
         persist=request.persist,
         actor=context.actor,
@@ -1063,6 +1078,7 @@ async def preview_studio_exchange_upload(
         quest_id,
         files=[f.model_dump() for f in request.files],
         raw_text=request.raw_text,
+        consensus_items=[c.model_dump() for c in request.consensus_items],
         source_platform=request.source_platform,
         day_number=request.day_number,
     )
@@ -1080,6 +1096,7 @@ async def import_studio_exchange_upload(
         quest_id,
         files=[f.model_dump() for f in request.files],
         raw_text=request.raw_text,
+        consensus_items=[c.model_dump() for c in request.consensus_items],
         source_platform=request.source_platform,
         day_number=request.day_number,
         parent_candidate_id=request.parent_candidate_id,

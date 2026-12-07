@@ -89,16 +89,16 @@
             @drop.prevent="onDropFiles"
           >
             <label class="xch-file-label">
-              <span>📂 拖拽或批量选择文件（.md / .json / .docx / .xlsx / .csv / .pptx / .pdf）</span>
+              <span>📂 拖拽或批量选择文件（N1/N2/N3 notes.md / model-spec.md / .py / .docx / .xlsx / .pptx / .pdf / .json）</span>
               <input
                 type="file"
                 multiple
-                accept=".md,.markdown,.txt,.json,.docx,.xlsx,.xlsm,.csv,.pptx,.pdf"
+                accept=".md,.markdown,.txt,.py,.log,.json,.docx,.xlsx,.xlsm,.csv,.pptx,.pdf"
                 @change="onFilesPicked"
               />
             </label>
             <p class="xch-drop-hint">
-              支持 Word 原生公式 (OMML → LaTeX)、Excel 单元格公式与参数表、PPT 幻灯片与备注、PDF 文本与表格、Markdown LaTeX。
+              支持百慕大节点笔记（自动识别死路/分歧/待补参数）、验证脚本 (.py/.txt)、Word 原生公式 (OMML → LaTeX)、Excel 参数表、PPT、PDF。
             </p>
             <div v-if="queuedFiles.length" class="xch-file-chips">
               <span v-for="(f, idx) in queuedFiles" :key="`${f.filename}-${idx}`" class="xch-file-chip">
@@ -108,8 +108,42 @@
             </div>
           </div>
 
+          <!-- Multi-Slot Bermuda Consensus Pool Entries -->
+          <div class="xch-cons-box">
+            <div class="xch-cons-head">
+              <div>
+                <strong>百慕大共识池 · 多条单条共识分段录入（{{ consensusEntries.length }} 条）</strong>
+                <span class="xch-cons-sub">百慕大共识池无法整包下载时，点击右侧按钮逐条粘贴，每条自动生成独立彩色主干/灰末梢节点。</span>
+              </div>
+              <button type="button" class="xch-mini-btn is-accent" @click="addConsensusEntry">
+                + 添加共识条目
+              </button>
+            </div>
+
+            <div v-for="(item, idx) in consensusEntries" :key="item.uid" class="xch-cons-item">
+              <div class="xch-cons-row">
+                <input v-model="item.tag" type="text" class="xch-cons-tag" placeholder="#7" title="共识编号" />
+                <input v-model="item.trunk_label" type="text" class="xch-cons-trunk" placeholder="所属彩色主干（如：空气射流·行程约束）" />
+                <input v-model.number="item.round_index" type="number" min="1" max="999" class="xch-cons-round" title="推进轮次" />
+                <select v-model="item.status_hint" class="xch-cons-status" title="节点生命状态">
+                  <option value="auto">自动识别</option>
+                  <option value="GO">● 鲜活突破</option>
+                  <option value="PENDING">推进中</option>
+                  <option value="NO_EFFECT">× 枯萎末梢</option>
+                  <option value="REOPEN">↻ 重激活新芽</option>
+                </select>
+                <button type="button" class="xch-cons-del" title="删除此条" @click="removeConsensusEntry(idx)">×</button>
+              </div>
+              <textarea
+                v-model="item.text"
+                rows="3"
+                placeholder="直接复制粘贴百慕大共识池单条详情全文（自动抽取标题、关键假设、卡点与 LaTeX 数学公式）…"
+              ></textarea>
+            </div>
+          </div>
+
           <label class="xch-field">
-            <span>补充粘贴文本 / 数学表达式 / JSON Spec（可与上方文件合并提交）</span>
+            <span>补充粘贴文本 / 数学表达式 / JSON Spec（可与上方文件及共识条目合并提交）</span>
             <textarea
               v-model="importRawText"
               rows="4"
@@ -150,6 +184,22 @@
             <strong>解析预览：{{ importPreview.title }}</strong>
             <span class="xch-mono">
               主张 {{ (importPreview.claims || []).length }} · 公式 {{ (importPreview.equations || []).length }} · 表格 {{ (importPreview.tables || []).length }} · Spec {{ (importPreview.extracted_proposals || []).length }}
+            </span>
+          </div>
+
+          <div v-if="(importPreview.bermuda_signals?.consensus_cards || []).length || (importPreview.bermuda_signals?.dead_ends || []).length" class="xch-math-alert is-info">
+            <strong>百慕大结构化信号抽取：</strong>
+            <span v-if="importPreview.bermuda_signals?.consensus_cards?.length">
+              共识条目 {{ importPreview.bermuda_signals.consensus_cards.length }} 条（将独立上画布）
+            </span>
+            <span v-if="importPreview.bermuda_signals?.dead_ends?.length">
+              · 死路/证伪 {{ importPreview.bermuda_signals.dead_ends.length }} 条
+            </span>
+            <span v-if="importPreview.bermuda_signals?.conflicts?.length">
+              · 待裁决分歧 {{ importPreview.bermuda_signals.conflicts.length }} 条
+            </span>
+            <span v-if="importPreview.bermuda_signals?.missing_params?.length">
+              · 待补参数 {{ importPreview.bermuda_signals.missing_params.length }} 项
             </span>
           </div>
 
@@ -242,11 +292,20 @@
           </div>
 
           <label class="xch-field">
-            <span>明日（Day {{ activeDay + 1 }}）重点校正与求解指令（支持直接写 LaTeX 公式）</span>
+            <span>STOP 剪枝令（告诉百慕大明日暂停哪些低收益分支，省 1M Token，每行一条）</span>
+            <textarea
+              v-model="stopDirectives"
+              rows="2"
+              placeholder="例如：暂停 N2.s12-s14 无限行程理想平局纯数学证明；暂停 N2.s15-s16 全 ODE 解析单调证明（575 组数值验证已充分）。"
+            ></textarea>
+          </label>
+
+          <label class="xch-field">
+            <span>TARGET 明日（Day {{ activeDay + 1 }}）重点校正与求解靶点（支持直接写 LaTeX 公式）</span>
             <textarea
               v-model="customQuestion"
               rows="3"
-              placeholder="例如：请统一定义总输入功率 $P_{\text{in}}$ 为总电功率，推导双腔在厚度 $h \le 2.0\text{ mm}$ 下的平均推力上界 $F_{\max}$，并在末尾给可执行 JSON spec。"
+              placeholder="例如：请将 #7 代回真实毫米级蒙皮厚度 $h \le 2.0\text{ mm}$、解读 B 总电功率与真实微腔黏性损耗，给出绝对推力可行域与可执行 JSON spec。"
             ></textarea>
           </label>
 
@@ -258,7 +317,7 @@
               :disabled="busyExport || !quest"
               @click="generateExport"
             >
-              {{ busyExport ? '生成中…' : `生成 Day ${activeDay} 互证简报预览` }}
+              {{ busyExport ? '生成中…' : `⚡ 生成 Day ${activeDay + 1} 短引导单 + 完整归档简报` }}
             </button>
           </div>
 
@@ -282,11 +341,20 @@
           </div>
         </div>
 
-        <!-- Generated Briefing Preview (KaTeX Rendered vs Raw Markdown) -->
+        <!-- Generated Briefing Preview (Token-Saving Short Prompt / KaTeX Rendered / Raw Markdown) -->
         <div v-if="exportResult" class="xch-preview">
           <div class="xch-preview-bar">
             <span class="xch-mono">{{ exportResult.filename_md }} · SHA {{ (exportResult.content_sha256 || '').slice(0, 10) }}</span>
             <div class="xch-preview-btns">
+              <button
+                v-if="exportResult.bermuda_short_prompt"
+                type="button"
+                class="xch-mini-btn"
+                :class="{ 'is-accent': previewMode === 'short' }"
+                @click="previewMode = 'short'"
+              >
+                ⚡ 短引导单 (省Token)
+              </button>
               <button
                 type="button"
                 class="xch-mini-btn"
@@ -303,10 +371,13 @@
               >
                 MD 源码
               </button>
-              <button type="button" class="xch-mini-btn" @click="copyMarkdown">📋 复制</button>
+              <button type="button" class="xch-mini-btn" @click="copyActiveExport">
+                {{ previewMode === 'short' ? '📋 复制短引导单' : '📋 复制全文' }}
+              </button>
             </div>
           </div>
-          <div v-if="previewMode === 'rendered'" class="xch-rendered-box">
+          <pre v-if="previewMode === 'short' && exportResult.bermuda_short_prompt" class="xch-code xch-code--short">{{ exportResult.bermuda_short_prompt }}</pre>
+          <div v-else-if="previewMode === 'rendered'" class="xch-rendered-box">
             <MathText :text="exportResult.markdown" />
           </div>
           <pre v-else class="xch-code">{{ exportResult.markdown }}</pre>
@@ -448,20 +519,52 @@ const exportCandidateId = ref('')
 const targetPlatform = ref('alibaba_bermuda_shared')
 const includePitfalls = ref(true)
 const includeConsensus = ref(true)
+const stopDirectives = ref('')
 const customQuestion = ref('')
 const exportResult = ref(null)
-const previewMode = ref('rendered')
+const previewMode = ref('short')
 const busyExport = ref(false)
 const busyFormat = ref('')
 
 const sourcePlatform = ref('alibaba_bermuda')
 const parentCandidateId = ref('')
 const queuedFiles = ref([])
+const consensusEntries = ref([])
+let consUidSeq = 1
 const isDragging = ref(false)
 const importRawText = ref('')
 const autoCreateCandidate = ref(true)
 const importPreview = ref(null)
 const busyImport = ref(false)
+
+function addConsensusEntry() {
+  const n = consensusEntries.value.length + 1
+  consensusEntries.value.push({
+    uid: `ce_${consUidSeq++}`,
+    tag: `#${n}`,
+    trunk_label: '',
+    round_index: Math.max(1, activeDay.value),
+    status_hint: 'auto',
+    text: '',
+  })
+}
+
+function removeConsensusEntry(idx) {
+  consensusEntries.value.splice(idx, 1)
+  importPreview.value = null
+}
+
+const activeConsensusPayload = computed(() =>
+  consensusEntries.value
+    .filter((it) => String(it.text || '').trim().length > 0)
+    .map((it) => ({
+      tag: String(it.tag || '').trim(),
+      trunk_label: String(it.trunk_label || '').trim(),
+      round_index: Math.max(1, Number(it.round_index || 1)),
+      status_hint: it.status_hint || 'auto',
+      text: String(it.text || '').trim(),
+    })),
+)
 
 const dayFilter = ref('all')
 const dirFilter = ref('all')
@@ -493,7 +596,9 @@ const dayButtons = computed(() => {
   return out
 })
 
-const hasInboundPayload = computed(() => queuedFiles.value.length > 0 || importRawText.value.trim().length > 0)
+const hasInboundPayload = computed(
+  () => queuedFiles.value.length > 0 || importRawText.value.trim().length > 0 || activeConsensusPayload.value.length > 0,
+)
 
 watch(
   () => props.dailyRelay?.current_day,
@@ -630,11 +735,13 @@ async function previewImport() {
     const res = await studioApi.previewExchangeUpload(props.quest.quest_id, {
       files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
       raw_text: importRawText.value,
+      consensus_items: activeConsensusPayload.value,
       source_platform: sourcePlatform.value,
       day_number: activeDay.value,
     })
     importPreview.value = res.parsed || null
-    localNotice.value = `解析完成：识别 ${(res.parsed?.equations || []).length} 个数学表达式、${(res.parsed?.tables || []).length} 张数据表、${(res.parsed?.extracted_proposals || []).length} 个可执行 Spec。`
+    const cCards = (res.parsed?.bermuda_signals?.consensus_cards || []).length
+    localNotice.value = `解析完成：识别 ${(res.parsed?.equations || []).length} 个数学表达式、${(res.parsed?.tables || []).length} 张数据表${cCards ? `、${cCards} 条百慕大共识卡片` : ''}、${(res.parsed?.extracted_proposals || []).length} 个可执行 Spec。`
   } catch (err) {
     localError.value = err?.message || '解析多格式文档失败'
   } finally {
@@ -651,17 +758,19 @@ async function confirmImport() {
     const res = await studioApi.importExchangeUpload(props.quest.quest_id, {
       files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
       raw_text: importRawText.value,
+      consensus_items: activeConsensusPayload.value,
       source_platform: sourcePlatform.value,
       day_number: activeDay.value,
       parent_candidate_id: parentCandidateId.value,
       auto_create_candidate: autoCreateCandidate.value,
       auto_verify: autoCreateCandidate.value,
     })
-    const createdN = (res.created_candidates || []).length
+    const createdN = (res.created_candidates || []).length + (res.consensus_candidates || []).length
     const eqN = (res.checkpoint?.equations || []).length
-    localNotice.value = `Day ${activeDay.value} 导回成功：已记录 ${eqN} 个数学表达式${createdN ? `，并自动创建与验真 ${createdN} 个候选节点` : ''}。`
+    localNotice.value = `Day ${activeDay.value} 导回成功：已记录 ${eqN} 个数学表达式${createdN ? `，并自动向双端画布生长 ${createdN} 个节点` : ''}。`
     importRawText.value = ''
     queuedFiles.value = []
+    consensusEntries.value = []
     importPreview.value = null
     emit('updated')
   } catch (err) {
@@ -682,12 +791,14 @@ async function generateExport() {
       target_platform: targetPlatform.value,
       include_pitfalls: includePitfalls.value,
       include_consensus: includeConsensus.value,
+      stop_directives: stopDirectives.value.trim(),
       custom_question: customQuestion.value.trim(),
       day_number: activeDay.value,
       persist: true,
     })
     exportResult.value = res
-    localNotice.value = `已生成 Day ${activeDay.value} → Day ${activeDay.value + 1} 互证简报，点击下方任意格式即可一键下载。`
+    previewMode.value = res.bermuda_short_prompt ? 'short' : 'rendered'
+    localNotice.value = `已生成 Day ${activeDay.value + 1} 短引导单与完整互证简报，可直接复制贴给百慕大或点击下方 6 格式下载。`
     emit('updated')
   } catch (err) {
     localError.value = err?.message || '生成导出简报失败'
@@ -721,6 +832,7 @@ async function downloadFormattedExport(fmt) {
       target_platform: targetPlatform.value,
       include_pitfalls: includePitfalls.value,
       include_consensus: includeConsensus.value,
+      stop_directives: stopDirectives.value.trim(),
       custom_question: customQuestion.value.trim(),
       day_number: activeDay.value,
       persist: !exportResult.value,
@@ -728,6 +840,7 @@ async function downloadFormattedExport(fmt) {
     exportResult.value = {
       ...(exportResult.value || {}),
       markdown: res.markdown || exportResult.value?.markdown || '',
+      bermuda_short_prompt: res.bermuda_short_prompt || exportResult.value?.bermuda_short_prompt || '',
       filename_md: res.filename,
       content_sha256: res.sha256,
     }
@@ -741,11 +854,16 @@ async function downloadFormattedExport(fmt) {
   }
 }
 
-async function copyMarkdown() {
-  if (!exportResult.value?.markdown) return
+async function copyActiveExport() {
+  const txt = previewMode.value === 'short' && exportResult.value?.bermuda_short_prompt
+    ? exportResult.value.bermuda_short_prompt
+    : exportResult.value?.markdown
+  if (!txt) return
   try {
-    await navigator.clipboard.writeText(exportResult.value.markdown)
-    localNotice.value = 'Markdown 互证简报已复制到剪贴板。'
+    await navigator.clipboard.writeText(txt)
+    localNotice.value = previewMode.value === 'short'
+      ? '《百慕大次日短引导单》已复制到剪贴板，可直接粘贴至百慕大底部对话框。'
+      : 'Markdown 完整互证简报已复制到剪贴板。'
   } catch {
     localError.value = '剪贴板权限受限，请直接点击「⬇ Markdown (.md)」下载。'
   }
@@ -1585,5 +1703,90 @@ function promoteToMemory(cp) {
   .xch-fmt-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Bermuda Multi-Consensus Input Slots & Short Prompt Box */
+.xch-cons-box {
+  border: 1px solid var(--x-border-strong);
+  border-radius: 11px;
+  padding: 11px 12px;
+  background: var(--x-surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.xch-cons-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.xch-cons-head strong {
+  display: block;
+  font-size: 12.5px;
+}
+
+.xch-cons-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--x-muted);
+}
+
+.xch-cons-item {
+  border: 1px solid var(--x-border);
+  border-radius: 9px;
+  padding: 8px;
+  background: var(--x-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.xch-cons-row {
+  display: grid;
+  grid-template-columns: 58px 1fr 62px 116px 26px;
+  gap: 6px;
+  align-items: center;
+}
+
+.xch-cons-row input,
+.xch-cons-row select,
+.xch-cons-item textarea {
+  border-radius: 7px !important;
+  border: 1px solid var(--x-border-strong) !important;
+  background: var(--x-surface-alt) !important;
+  color: var(--x-ink) !important;
+  padding: 5px 7px !important;
+  font-size: 12px !important;
+}
+
+.xch-cons-del {
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--x-border);
+  background: transparent;
+  color: var(--x-muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.xch-cons-del:hover {
+  border-color: var(--x-bad);
+  color: var(--x-bad);
+}
+
+.xch-math-alert.is-info {
+  background: var(--x-accent-soft);
+  border-color: var(--x-accent);
+  color: var(--x-ink);
+}
+
+.xch-code--short {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  font-size: 12.5px;
 }
 </style>

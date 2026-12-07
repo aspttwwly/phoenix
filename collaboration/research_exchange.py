@@ -145,6 +145,7 @@ def build_exchange_export_packet(
     include_pitfalls: bool = True,
     include_consensus: bool = True,
     custom_question: str = "",
+    stop_directives: str = "",
     day_number: int | None = None,
     persist: bool = True,
     actor: str = "local_owner",
@@ -165,14 +166,16 @@ def build_exchange_export_packet(
     if target_cand is None and candidates:
         target_cand = sorted(candidates, key=lambda c: float(c.get("score") or 0.0), reverse=True)[0]
 
-    pipe_items = ((factory_overview or {}).get("pipeline") or {}).get("items") or []
+    is_strategy = quest.get("domain") == "strategy"
+    pipe_items = (((factory_overview or {}).get("pipeline") or {}).get("items") or []) if is_strategy else []
     pipe_item = (
         next((x for x in pipe_items if x.get("candidate_id") == (target_cand or {}).get("candidate_id")), None)
         if target_cand
         else None
     )
     raw_baselines = (factory_overview or {}).get("production_baselines") or (factory_overview or {}).get("baselines") or []
-    active_baselines = [b for b in raw_baselines if b.get("enabled")]
+    # Strict domain isolation: never leak quant production baselines into non-strategy research projects
+    active_baselines = [b for b in raw_baselines if b.get("enabled")] if is_strategy else []
 
     pitfalls = [m for m in memories if m.get("kind") == "failure"][:8] if include_pitfalls else []
     confirmed_mems = [m for m in memories if m.get("kind") in {"success", "finding", "knowledge_card"}][:6] if include_consensus else []
@@ -366,6 +369,11 @@ def build_exchange_export_packet(
         for alert in (daily_diff.get("drift_alerts") or [])[:5]:
             md_lines.append(f"- **[符号口径漂移]** {alert.get('message', '')}")
 
+    if str(stop_directives or "").strip():
+        md_lines.extend(["", f"## 5.7 明日（Day {eff_day + 1}）STOP 剪枝令（暂停低收益分支）"])
+        for ln in [x.strip() for x in str(stop_directives).splitlines() if x.strip()]:
+            md_lines.append(f"- **[STOP]** {ln}")
+
     md_lines.extend(["", f"## 6. 明日（Day {eff_day + 1}）请求百慕大 / 正向平台优先求解的问题"])
     for idx, q_txt in enumerate(questions, 1):
         md_lines.append(f"{idx}. {q_txt}")
@@ -385,6 +393,48 @@ def build_exchange_export_packet(
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str((target_cand or {}).get("candidate_id") or qid))[:36]
     filename_md = f"phoenix_to_bermuda_{slug}.md"
     filename_json = f"phoenix_exchange_{slug}.json"
+
+    # Build concise Token-Saving Steering Prompt ready to paste directly into Bermuda's bottom chat box
+    withered_cands = [c for c in candidates if str(c.get("verdict") or "").upper() in {"NO_EFFECT", "FAIL_CLOSED"}][:4]
+    short_lines = [
+        f"【Phoenix → 百慕大 Day {eff_day + 1} 定向引导单（Token 节流版）】",
+        f"项目：{quest.get('title')}",
+        "",
+    ]
+    clean_stop = str(stop_directives or "").strip()
+    if clean_stop:
+        short_lines.append("1. 【STOP 剪枝令（请立即暂停低收益分支，省出额度）】")
+        for ln in [x.strip() for x in clean_stop.splitlines() if x.strip()][:5]:
+            short_lines.append(f"   - {ln}")
+        short_lines.append("")
+    short_lines.append(f"2. 【TARGET 明日（Day {eff_day + 1}）优先攻坚靶点】")
+    if custom_question.strip():
+        for ln in [x.strip() for x in custom_question.splitlines() if x.strip()][:6]:
+            short_lines.append(f"   - {ln}")
+    else:
+        short_lines.append(f"   - 聚焦终极目标：{_compact(quest.get('objective'), 180)}")
+    if quest.get("hard_constraints"):
+        short_lines.append("   - 不可妥协硬红线：" + "；".join(_compact(hc, 64) for hc in (quest.get("hard_constraints") or [])[:4]))
+    short_lines.append("")
+    if withered_cands or pitfalls:
+        short_lines.append("3. 【已证伪/已剪枝避坑红线（勿重复踩坑）】")
+        for wc in withered_cands[:3]:
+            short_lines.append(f"   - ✕ {wc.get('name')}：{_compact((wc.get('evaluation') or {}).get('summary') or wc.get('failure_conditions'), 90)}")
+        for pf in pitfalls[:2]:
+            short_lines.append(f"   - ✕ {pf.get('title')}：{_compact(pf.get('summary') or pf.get('conclusion'), 90)}")
+        short_lines.append("")
+    short_lines.extend(
+        [
+            "4. 【收敛与交付要求】",
+            "   - 请将核心结论与边界条件沉淀至【共识池】，避免无休止新开子分支；",
+            "   - 若涉及真实物理/工程参数可行域，请在末尾附标准 ```json ... ```（含 name、hypothesis、failure_conditions 与量化 spec）便于导回 Phoenix 自动验真；",
+            f"   - 完整背景、公式与约束档案见已上传的 `shared/{filename_md}`。",
+        ]
+    )
+    bermuda_short_prompt = "\n".join(short_lines)
+    json_packet["bermuda_short_prompt"] = bermuda_short_prompt
+    if clean_stop:
+        json_packet["stop_directives"] = clean_stop
 
     record = {
         "checkpoint_id": checkpoint_id,
@@ -435,6 +485,7 @@ def build_exchange_export_packet(
         "checkpoint": record,
         "day_number": eff_day,
         "markdown": markdown,
+        "bermuda_short_prompt": bermuda_short_prompt,
         "json_packet": json_packet,
         "equations": audited_equations,
         "daily_diff": daily_diff,
@@ -482,6 +533,99 @@ def _extract_json_blocks(text: str) -> list[Any]:
     return blocks
 
 
+def extract_bermuda_consensus_and_signals(
+    body: str,
+    consensus_items: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Parse structured Bermuda consensus cards + high-signal markers from N1/N2/N3 notes.md."""
+    parsed_cards: list[dict[str, Any]] = []
+    for idx, raw_card in enumerate(consensus_items or [], 1):
+        if not isinstance(raw_card, dict):
+            continue
+        text = str(raw_card.get("text") or "").strip()
+        if not text:
+            continue
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        tag = str(raw_card.get("tag") or f"#{idx}").strip()[:24]
+        title = str(raw_card.get("title") or (lines[0][:96] if lines else f"共识条目 {tag}")).strip()[:120]
+        trunk_label = str(raw_card.get("trunk_label") or "百慕大共识主干").strip()[:80]
+        round_index = max(1, int(raw_card.get("round_index") or 1))
+        status_hint = str(raw_card.get("status_hint") or "auto").strip().upper()
+        reopen_condition = str(raw_card.get("reopen_condition") or "").strip()[:800]
+        parent_candidate_id = str(raw_card.get("parent_candidate_id") or "").strip()[:80]
+
+        # Extract "关键假设" & "卡点/边界" blocks from Bermuda consensus card format
+        assumptions: list[str] = []
+        blockers: list[str] = []
+        in_assump = False
+        for ln in lines[1:]:
+            if re.match(r"^(?:##\s*)?关键假设", ln):
+                in_assump = True
+                continue
+            if re.match(r"^(?:1\.|推导|文献|数值|引用|严格性层级)", ln):
+                in_assump = False
+            if in_assump and len(ln) >= 4:
+                assumptions.append(_compact(ln, 180))
+            if any(k in ln for k in ("卡点", "未证明", "开放", "死路", "dead_end", "证死", "不成立", "退化")):
+                blockers.append(_compact(ln, 220))
+
+        # Auto-infer living vs withered vs reopened status when status_hint == AUTO
+        inferred = status_hint
+        if inferred in {"", "AUTO"}:
+            head_txt = f"{title} {text[:360]}"
+            if any(k in head_txt for k in ("复活", "重激活", "重新激活")) or reopen_condition:
+                inferred = "GO"
+            elif any(k in head_txt for k in ("dead_end", "死路", "证死", "证伪", "已撤回", "永不使", "不可行")):
+                inferred = "NO_EFFECT"
+            elif any(k in head_txt for k in ("严格优于", "已验证", "proved", "确证", "定理", "上界", "增益")):
+                inferred = "GO"
+            else:
+                inferred = "PENDING"
+        elif inferred == "REOPEN":
+            inferred = "GO"
+
+        eqs = extract_latex_equations(text, source=f"bermuda_consensus:{tag}")
+        parsed_cards.append(
+            {
+                "tag": tag,
+                "title": title,
+                "trunk_label": trunk_label,
+                "round_index": round_index,
+                "verdict_hint": inferred,
+                "is_reopen": status_hint == "REOPEN" or bool(reopen_condition) or ("复活" in title),
+                "reopen_condition": reopen_condition,
+                "parent_candidate_id": parent_candidate_id,
+                "summary": _compact(text, 420),
+                "assumptions": assumptions[:8],
+                "blockers": blockers[:5],
+                "equations_count": len(eqs),
+                "raw_text": text,
+            }
+        )
+
+    # Lightweight signal scan for Bermuda N1/N2/N3 notes.md files
+    dead_ends: list[str] = []
+    conflicts: list[str] = []
+    missing_params: list[str] = []
+    for ln in body.splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        if any(k in s for k in ("dead_end", "证死", "已撤回", "死路")):
+            dead_ends.append(_compact(re.sub(r"^[-*•\s]+", "", s), 180))
+        if any(k in s for k in ("核心分歧", "承重分歧", "冲突点", "裁决中")):
+            conflicts.append(_compact(re.sub(r"^[-*•\s]+", "", s), 180))
+        if re.match(r"^[①②③④⑤]", s):
+            missing_params.append(_compact(s, 180))
+
+    return {
+        "consensus_cards": parsed_cards,
+        "dead_ends": dead_ends[:8],
+        "conflicts": conflicts[:6],
+        "missing_params": missing_params[:6],
+    }
+
+
 def parse_external_derivation(
     raw_text: str,
     *,
@@ -490,6 +634,7 @@ def parse_external_derivation(
     extra_equations: list[dict[str, Any]] | None = None,
     tables: list[dict[str, Any]] | None = None,
     extra_proposals: list[dict[str, Any]] | None = None,
+    consensus_items: list[dict[str, Any]] | None = None,
     quest_contract: dict[str, Any] | None = None,
     prev_equations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -613,7 +758,8 @@ def parse_external_derivation(
         prev_equations=prev_equations,
     )
 
-    confidence = "high" if (fm or extracted_proposals or len(uniq_claims) >= 2 or math_audit["parsed_count"] >= 1) else "medium"
+    bermuda_signals = extract_bermuda_consensus_and_signals(body, consensus_items=consensus_items)
+    confidence = "high" if (fm or extracted_proposals or bermuda_signals["consensus_cards"] or len(uniq_claims) >= 2 or math_audit["parsed_count"] >= 1) else "medium"
     return {
         "schema": EXCHANGE_SCHEMA,
         "title": title,
@@ -625,6 +771,7 @@ def parse_external_derivation(
         "claims": uniq_claims[:12],
         "risk_notes": risk_notes[:8],
         "extracted_proposals": extracted_proposals[:5],
+        "bermuda_signals": bermuda_signals,
         "equations": math_audit["equations"],
         "math_audit": {
             "total_equations": math_audit["total_equations"],

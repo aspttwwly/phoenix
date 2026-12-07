@@ -407,6 +407,59 @@ class ResearchExchangeRoundTripTests(unittest.TestCase):
             self.assertEqual(sp["provenance"]["trunk_label"], "空气射流·频段机制")
             self.assertEqual(sp["provenance"]["round_index"], 2)
 
+            # 9) Bermuda multi-consensus slot upload + Token-saving short steering prompt + strict domain isolation
+            r_cons = client.post(
+                f"/api/collaboration/studio/quests/{q_new['quest_id']}/exchange/upload-import",
+                json={
+                    "source_platform": "alibaba_bermuda",
+                    "day_number": 2,
+                    "consensus_items": [
+                        {
+                            "tag": "#5",
+                            "trunk_label": "空气射流·双腔与行程",
+                            "round_index": 1,
+                            "status_hint": "auto",
+                            "text": "恒Cd孔口分级降幅提效 dead_end：中间颈必引入额外耗散，永不使双腔效率超单腔。",
+                        },
+                        {
+                            "tag": "#7",
+                            "trunk_label": "空气射流·双腔与行程",
+                            "round_index": 2,
+                            "status_hint": "REOPEN",
+                            "reopen_condition": "加入行程上限 Q_0 <= chi * V_1 * omega",
+                            "text": "行程约束复活双腔低频模：$$P_{max} = \\frac{1}{2} A \\rho c^3$$\n关键假设\n理想无耗散极限\n卡点：需核查绝对推力",
+                        },
+                    ],
+                    "auto_create_candidate": True,
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_cons.status_code, 200, r_cons.text)
+            c_nodes = r_cons.json()["consensus_candidates"]
+            self.assertEqual(len(c_nodes), 2)
+            self.assertEqual(c_nodes[0]["verdict"], "NO_EFFECT")
+            self.assertEqual(c_nodes[1]["verdict"], "GO")
+            self.assertTrue(c_nodes[1]["provenance"]["reopened_from_falsified"])
+
+            r_steer = client.post(
+                f"/api/collaboration/studio/quests/{q_new['quest_id']}/exchange/export",
+                json={
+                    "target_platform": "alibaba_bermuda_shared",
+                    "stop_directives": "暂停 N2.s12-s14 无行程理想平局证明",
+                    "custom_question": "将 #7 代回真实 2.0 mm 蒙皮厚度与黏性阻尼求绝对推力。",
+                    "day_number": 2,
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_steer.status_code, 200, r_steer.text)
+            steer_body = r_steer.json()
+            self.assertIn("STOP 剪枝令", steer_body["bermuda_short_prompt"])
+            self.assertIn("暂停 N2.s12-s14", steer_body["bermuda_short_prompt"])
+            # Strict domain isolation: zero quant baseline or 6+1 gate leak in physics export!
+            self.assertNotIn("BLOCKED_BY_LIVE_BASELINE", steer_body["markdown"])
+            self.assertNotIn("STRAT-TREND", steer_body["markdown"])
+            self.assertEqual(steer_body["json_packet"]["active_baselines"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
