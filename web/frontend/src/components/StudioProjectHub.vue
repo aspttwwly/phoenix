@@ -173,8 +173,17 @@
         class="phub-proj-card"
         :class="{ 'is-current': isCurrentProject(proj) }"
       >
-        <!-- Project Top Summary Row -->
-        <div class="phub-proj-header">
+        <!-- Project Top Summary Row (click to expand/collapse stage timeline) -->
+        <div
+          class="phub-proj-header is-toggleable"
+          role="button"
+          tabindex="0"
+          :aria-expanded="isStagesExpanded(proj.project_id)"
+          title="点击展开或折叠项目演进阶段轨迹"
+          @click="toggleProjectStages(proj.project_id)"
+          @keydown.enter.prevent="toggleProjectStages(proj.project_id)"
+          @keydown.space.prevent="toggleProjectStages(proj.project_id)"
+        >
           <div class="phub-proj-head-left">
             <div class="phub-proj-badges">
               <span class="phub-domain-chip" :class="`is-${proj.domain}`">{{ domainLabel(proj.domain) }}</span>
@@ -200,10 +209,31 @@
           <span class="phub-pulse-bad" :style="{ width: pulsePct(proj.total_falsified, proj.total_candidates) }"></span>
         </div>
 
-        <!-- Multi-Stage Evolution Timeline (S1 -> S2 -> S3 -> S4 -> S5) -->
+        <!-- Collapsible Multi-Stage Evolution Timeline (Collapsed by Default) -->
         <div class="phub-timeline">
-          <div class="phub-timeline-label">项目演进轨迹（点击任意阶段直达该阶段画布，直观追踪方法论与基线升级）</div>
-          <div class="phub-stage-list">
+          <button
+            type="button"
+            class="phub-timeline-toggle"
+            :class="{ 'is-open': isStagesExpanded(proj.project_id) }"
+            :aria-expanded="isStagesExpanded(proj.project_id)"
+            @click="toggleProjectStages(proj.project_id)"
+          >
+            <span class="phub-tl-left">
+              <span class="phub-tl-caret" aria-hidden="true">{{ isStagesExpanded(proj.project_id) ? '▾' : '▸' }}</span>
+              <span>{{ isStagesExpanded(proj.project_id) ? '收起演进阶段轨迹' : `展开演进阶段轨迹（共 ${proj.stage_count} 个阶段）` }}</span>
+            </span>
+            <span class="phub-tl-mini-pills">
+              <span
+                v-for="st in proj.stages"
+                :key="`mini-${st.quest_id}`"
+                class="phub-mini-s"
+                :class="{ 'is-active': st.quest_id === activeQuestId }"
+              >
+                S{{ st.stage_index }}
+              </span>
+            </span>
+          </button>
+          <div v-if="isStagesExpanded(proj.project_id)" class="phub-stage-list">
             <button
               v-for="(st, idx) in proj.stages"
               :key="st.quest_id"
@@ -298,7 +328,21 @@ const props = defineProps({
 const emit = defineEmits(['select-quest', 'create-quest'])
 
 const activeDomain = ref('all')
+const expandedProjectIds = ref([])
 const createOpen = ref(false)
+
+function isStagesExpanded(projectId) {
+  return expandedProjectIds.value.includes(projectId)
+}
+
+function toggleProjectStages(projectId) {
+  if (!projectId) return
+  if (expandedProjectIds.value.includes(projectId)) {
+    expandedProjectIds.value = expandedProjectIds.value.filter((id) => id !== projectId)
+  } else {
+    expandedProjectIds.value = [...expandedProjectIds.value, projectId]
+  }
+}
 const targetProjectId = ref('')
 const selectedTemplateId = ref('')
 const draftTitle = ref('')
@@ -1139,5 +1183,72 @@ function pulsePct(part, total) {
   .phub { padding: 18px 14px 36px; }
   .phub-form-row { grid-template-columns: 1fr; }
   .phub-proj-kpis { grid-template-columns: repeat(3, 1fr); width: 100%; }
+}
+
+.phub-proj-header.is-toggleable {
+  cursor: pointer;
+}
+
+.phub-timeline-toggle {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-surface-alt);
+  color: var(--ph-muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.phub-timeline-toggle:hover,
+.phub-timeline-toggle.is-open {
+  border-color: var(--ph-accent);
+  color: var(--ph-accent);
+  background: var(--ph-accent-soft);
+}
+
+.phub-tl-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.phub-tl-caret {
+  font-size: 12px;
+  width: 14px;
+  text-align: center;
+}
+
+.phub-tl-mini-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.phub-mini-s {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ph-surface);
+  border: 1px solid var(--ph-border-strong);
+  color: var(--ph-muted);
+}
+
+.phub-mini-s.is-active {
+  background: var(--ph-accent);
+  border-color: var(--ph-accent);
+  color: #ffffff;
+}
+
+.phub.is-dark .phub-mini-s.is-active {
+  color: #06101c;
 }
 </style>
