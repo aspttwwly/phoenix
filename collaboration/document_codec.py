@@ -35,7 +35,25 @@ from .math_engine import (
     render_verification_chart_png,
 )
 
-SUPPORTED_IMPORT_EXTENSIONS = {".md", ".markdown", ".txt", ".py", ".log", ".json", ".docx", ".xlsx", ".xlsm", ".csv", ".pptx", ".pdf"}
+SUPPORTED_IMPORT_EXTENSIONS = {
+    ".md",
+    ".markdown",
+    ".txt",
+    ".py",
+    ".log",
+    ".json",
+    ".html",
+    ".htm",
+    ".docx",
+    ".xlsx",
+    ".xlsm",
+    ".csv",
+    ".pptx",
+    ".pdf",
+    ".jpg",
+    ".jpeg",
+    ".png",
+}
 SUPPORTED_EXPORT_FORMATS = {"md", "json", "docx", "xlsx", "pptx", "pdf"}
 
 EXPORT_MIME_TYPES: dict[str, str] = {
@@ -373,13 +391,290 @@ def _decode_pdf(raw_bytes: bytes, filename: str) -> dict[str, Any]:
     }
 
 
+def _decode_html(raw_bytes: bytes, filename: str) -> dict[str, Any]:
+    """Decode an HTML page (including saved Alibaba Bermuda consensus/report pages) into structured text & tables."""
+    from html.parser import HTMLParser
+
+    html_src = _safe_decode_text(raw_bytes)
+
+    class _StructuredHTMLParser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self._skip_depth = 0
+            self.blocks: list[str] = []
+            self._cur: list[str] = []
+            self._heading_level = 0
+            self._in_li = False
+            self.tables: list[dict[str, Any]] = []
+            self._in_table = False
+            self._cur_rows: list[list[str]] = []
+            self._cur_row: list[str] = []
+            self._in_cell = False
+            self._cur_cell: list[str] = []
+
+        def _flush_block(self) -> None:
+            txt = " ".join("".join(self._cur).split()).strip()
+            self._cur = []
+            if not txt:
+                return
+            if self._heading_level > 0:
+                self.blocks.append(f"{'#' * min(4, self._heading_level)} {txt}")
+            elif self._in_li:
+                self.blocks.append(f"- {txt}")
+            else:
+                self.blocks.append(txt)
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            t = tag.lower()
+            if t in {"script", "style", "noscript", "svg", "template"}:
+                self._skip_depth += 1
+                return
+            if self._skip_depth > 0:
+                return
+            if t == "table":
+                self._flush_block()
+                self._in_table = True
+                self._cur_rows = []
+            elif self._in_table and t == "tr":
+                self._cur_row = []
+            elif self._in_table and t in {"td", "th"}:
+                self._in_cell = True
+                self._cur_cell = []
+            elif t in {"h1", "h2", "h3", "h4"}:
+                self._flush_block()
+                self._heading_level = int(t[1])
+            elif t == "li":
+                self._flush_block()
+                self._in_li = True
+            elif t in {"p", "div", "section", "article", "header", "footer", "blockquote", "pre", "tr"}:
+                self._flush_block()
+            elif t == "br":
+                if self._in_cell:
+                    self._cur_cell.append(" ")
+                else:
+                    self._flush_block()
+
+        def handle_endtag(self, tag: str) -> None:
+            t = tag.lower()
+            if t in {"script", "style", "noscript", "svg", "template"}:
+                self._skip_depth = max(0, self._skip_depth - 1)
+                return
+            if self._skip_depth > 0:
+                return
+            if self._in_table and t in {"td", "th"}:
+                self._cur_row.append(" ".join("".join(self._cur_cell).split()).strip())
+                self._cur_cell = []
+                self._in_cell = False
+            elif self._in_table and t == "tr":
+                if any(self._cur_row):
+                    self._cur_rows.append(self._cur_row)
+                self._cur_row = []
+            elif t == "table" and self._in_table:
+                if len(self._cur_rows) >= 2:
+                    self.tables.append(
+                        {
+                            "name": f"HTML_Table_{len(self.tables) + 1}",
+                            "headers": self._cur_rows[0],
+                            "rows": self._cur_rows[1:80],
+                        }
+                    )
+                self._in_table = False
+                self._cur_rows = []
+            elif t in {"h1", "h2", "h3", "h4"}:
+                self._flush_block()
+                self._heading_level = 0
+            elif t == "li":
+                self._flush_block()
+                self._in_li = False
+            elif t in {"p", "div", "section", "article", "blockquote", "pre"}:
+                self._flush_block()
+
+        def handle_data(self, data: str) -> None:
+            if self._skip_depth > 0 or not data:
+                return
+            if self._in_cell:
+                self._cur_cell.append(data)
+            else:
+                self._cur.append(data)
+
+    parser = _StructuredHTMLParser()
+    parser.feed(html_src)
+    parser._flush_block()
+
+    # Keep KaTeX annotation LaTeX if present in exported web pages
+    annotations = [m.strip() for m in re.findall(r"<annotation[^>]*encoding=[\"']application/x-tex[\"'][^>]*>(.*?)</annotation>", html_src, flags=re.DOTALL | re.IGNORECASE) if m.strip()]
+    full_text = "\n\n".join(parser.blocks)
+    if parser.tables:
+        full_text += "\n" + _tables_to_markdown(parser.tables)
+
+    eqs = extract_latex_equations(full_text, source="html")
+    seen_eq = {re.sub(r"\s+", "", str(e.get("latex") or "")) for e in eqs}
+    for tex in annotations[:25]:
+        k = re.sub(r"\s+", "", tex)
+        if k and k not in seen_eq:
+            seen_eq.add(k)
+            eqs.append(analyze_equation(tex, source="html_katex_annotation"))
+
+    return {
+        "format": "html",
+        "raw_text": full_text or Path(filename).stem,
+        "equations": eqs[:40],
+        "tables": parser.tables[:20],
+        "extra_proposals": _infer_spec_from_kv_tables(parser.tables, filename),
+        "stats": {"blocks": len(parser.blocks), "tables": len(parser.tables), "equations": len(eqs)},
+    }
+
+
+def _clean_ocr_text(raw: str) -> str:
+    """Clean Windows zh-Hans OCR output (removes artificial spaces inserted between adjacent CJK glyphs)."""
+    lines: list[str] = []
+    for ln in str(raw or "").replace("\r\n", "\n").splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        # Collapse single spaces between adjacent CJK characters & CJK punctuation
+        for _ in range(3):
+            s = re.sub(r"(?<=[\u4e00-\u9fff，。；：、（）《》【】？！·])\s+(?=[\u4e00-\u9fff，。；：、（）《》【】？！·])", "", s)
+        s = re.sub(r"\s{2,}", " ", s)
+        lines.append(s)
+    return "\n".join(lines).strip()
+
+
+def _run_windows_native_ocr(img_bytes: bytes, suffix: str = ".png") -> tuple[str, str]:
+    """Run local offline Windows WinRT OCR (`Windows.Media.Ocr.OcrEngine`) via Windows PowerShell 5.1.
+
+    Returns (ocr_text, engine_status). Never raises; falls back gracefully on non-Windows or timeout.
+    """
+    import base64
+    import os
+    import subprocess
+    import tempfile
+
+    if os.name != "nt":
+        return "", "unavailable_non_windows"
+
+    safe_ext = suffix if suffix in {".png", ".jpg", ".jpeg", ".bmp"} else ".png"
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="phoenix_ocr_", suffix=safe_ext, delete=False) as tf:
+            tf.write(img_bytes)
+            tmp_path = Path(tf.name)
+
+        path_literal = str(tmp_path).replace("'", "''")
+        ps_script = (
+            "$ProgressPreference = 'SilentlyContinue'\n"
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+            "Add-Type -AssemblyName System.Runtime.WindowsRuntime\n"
+            "$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]\n"
+            "$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]\n"
+            "$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]\n"
+            "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]\n"
+            "function Await($WinRtTask, $ResultType) {\n"
+            "  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)\n"
+            "  $netTask = $asTask.Invoke($null, @($WinRtTask))\n"
+            "  $netTask.Wait(-1) | Out-Null\n"
+            "  $netTask.Result\n"
+            "}\n"
+            f"$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{path_literal}')) ([Windows.Storage.StorageFile])\n"
+            "$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])\n"
+            "$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])\n"
+            "$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])\n"
+            "$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()\n"
+            "if ($null -eq $engine) { exit 2 }\n"
+            "$res = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])\n"
+            "($res.Lines | ForEach-Object { $_.Text }) -join \"`n\"\n"
+        )
+        encoded = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            capture_output=True,
+            timeout=18,
+        )
+        if proc.returncode == 0:
+            raw_out = proc.stdout.decode("utf-8", errors="replace")
+            return _clean_ocr_text(raw_out), "windows_winrt_ocr"
+        return "", f"windows_ocr_rc_{proc.returncode}"
+    except Exception:
+        return "", "ocr_fallback_metadata_only"
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _decode_image(raw_bytes: bytes, filename: str) -> dict[str, Any]:
+    """Decode JPG/PNG screenshots (e.g., Bermuda Consensus Pool cards) with PIL metadata + offline Windows OCR."""
+    ext = Path(filename or "image.png").suffix.lower()
+    fmt = "jpg" if ext in {".jpg", ".jpeg"} else "png"
+    width = 0
+    height = 0
+    mode = ""
+    ocr_bytes = raw_bytes
+    ocr_ext = ".jpg" if fmt == "jpg" else ".png"
+
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw_bytes)) as im:
+            width, height = im.size
+            mode = str(im.mode or "")
+            # Upscale small screenshots gently so Windows OCR reads fine math/Chinese crisply
+            if max(width, height) > 0 and max(width, height) < 1200:
+                scale = min(2.0, 1400.0 / max(width, height))
+                im_up = im.convert("RGB").resize((int(width * scale), int(height * scale)))
+                buf = io.BytesIO()
+                im_up.save(buf, format="PNG")
+                ocr_bytes = buf.getvalue()
+                ocr_ext = ".png"
+    except Exception:
+        pass
+
+    ocr_text, ocr_engine = _run_windows_native_ocr(ocr_bytes, suffix=ocr_ext)
+    if ocr_text:
+        full_text = ocr_text
+    else:
+        full_text = (
+            f"# 图片共识截图导入：{Path(filename).stem}\n\n"
+            f"- 文件：`{filename}`（{fmt.upper()} · {width}×{height} px · OCR 状态 `{ocr_engine}`）\n"
+            f"- 提示：图片已留底，可在共识卡片中补充或校对文字摘要与公式。"
+        )
+    eqs = extract_latex_equations(full_text, source=f"image_ocr_{fmt}")
+    return {
+        "format": fmt,
+        "raw_text": full_text,
+        "equations": eqs[:30],
+        "tables": [],
+        "extra_proposals": [],
+        "image_meta": {
+            "width": width,
+            "height": height,
+            "mode": mode,
+            "ocr_engine": ocr_engine,
+            "ocr_chars": len(ocr_text),
+        },
+        "stats": {
+            "width": width,
+            "height": height,
+            "ocr_chars": len(ocr_text),
+            "ocr_engine": ocr_engine,
+            "equations": len(eqs),
+        },
+    }
+
+
 def decode_document(raw_bytes: bytes, filename: str) -> dict[str, Any]:
-    """Decode any supported file format (MD/JSON/DOCX/XLSX/CSV/PPTX/PDF) into text, tables, and math equations."""
+    """Decode any supported file format (MD/HTML/JSON/DOCX/XLSX/CSV/PPTX/PDF/JPG/PNG) into text, tables, and math equations."""
     ext = Path(filename or "document.md").suffix.lower()
     sha = hashlib.sha256(raw_bytes).hexdigest()
 
     if ext == ".docx":
         decoded = _decode_docx(raw_bytes, filename)
+    elif ext in {".html", ".htm"}:
+        decoded = _decode_html(raw_bytes, filename)
+    elif ext in {".jpg", ".jpeg", ".png"}:
+        decoded = _decode_image(raw_bytes, filename)
     elif ext in {".xlsx", ".xlsm"}:
         decoded = _decode_xlsx(raw_bytes, filename)
     elif ext == ".csv":

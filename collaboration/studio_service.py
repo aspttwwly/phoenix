@@ -118,9 +118,24 @@ CREATE TABLE IF NOT EXISTS studio_model_telemetry(
  created_at TEXT NOT NULL,
  data_json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS studio_telemetry_time ON studio_model_telemetry(created_at DESC);
+CREATE TABLE IF NOT EXISTS studio_project_states(
+ project_id TEXT PRIMARY KEY,
+ lifecycle_state TEXT NOT NULL,
+ closure_outcome TEXT NOT NULL DEFAULT '',
+ closed_at TEXT,
+ closure_reason TEXT NOT NULL DEFAULT '',
+ updated_at TEXT NOT NULL,
+ updated_by TEXT NOT NULL DEFAULT 'local_owner',
+ data_json TEXT NOT NULL);
 """
 
 _VERDICT_RANK = {"GO": 4, "RE_ESTIMATE": 3, "NO_EFFECT": 2, "FAIL_CLOSED": 1, "PENDING": 0}
+PROJECT_LIFECYCLE_STATES = ("active", "concluded")
+PROJECT_CLOSURE_OUTCOMES = ("falsified_terminated", "completed")
+PROJECT_CLOSURE_LABELS = {
+    "falsified_terminated": "证伪终止",
+    "completed": "顺利完成",
+}
 _ACTIVE_RUN_LOCK = threading.RLock()
 _ACTIVE_RUN_CANCEL: dict[str, threading.Event] = {}
 _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="phoenix-studio")
@@ -323,9 +338,60 @@ class StudioService:
                 q["origin_summary"] = str(q.get("origin_summary") or "")
             return quests
 
+    def _load_project_states(self, conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+        rows = conn.execute(
+            "SELECT project_id, lifecycle_state, closure_outcome, closed_at, closure_reason, updated_at, updated_by, data_json "
+            "FROM studio_project_states"
+        ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            pid = str(row[0])
+            raw_json: dict[str, Any] = {}
+            try:
+                raw_json = json.loads(row[7]) if row[7] else {}
+            except ValueError:
+                raw_json = {}
+            out[pid] = {
+                "project_id": pid,
+                "lifecycle_state": str(row[1] or "active"),
+                "closure_outcome": str(row[2] or ""),
+                "closed_at": row[3] or None,
+                "closure_reason": str(row[4] or ""),
+                "updated_at": row[5] or None,
+                "updated_by": str(row[6] or "local_owner"),
+                "history": list(raw_json.get("history") or []),
+            }
+        return out
+
+    @staticmethod
+    def _format_project_lifecycle(state_row: dict[str, Any] | None) -> dict[str, Any]:
+        if not state_row or state_row.get("lifecycle_state") != "concluded":
+            return {
+                "lifecycle_state": "active",
+                "is_concluded": False,
+                "closure_outcome": "",
+                "closure_label": "",
+                "closed_at": None,
+                "closure_reason": "",
+            }
+        outcome = str(state_row.get("closure_outcome") or "")
+        if outcome not in PROJECT_CLOSURE_LABELS:
+            outcome = "falsified_terminated"
+        return {
+            "lifecycle_state": "concluded",
+            "is_concluded": True,
+            "closure_outcome": outcome,
+            "closure_label": PROJECT_CLOSURE_LABELS[outcome],
+            "closed_at": state_row.get("closed_at") or state_row.get("updated_at") or None,
+            "closure_reason": str(state_row.get("closure_reason") or ""),
+        }
+
     def list_projects(self, *, quests: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """Group studio quests into top-level Research Projects with ordered evolution stages (S1 -> S2 -> SN)."""
         all_quests = quests if quests is not None else self.list_quests()
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            project_states = self._load_project_states(conn)
         groups: dict[str, list[dict[str, Any]]] = {}
         for q in all_quests:
             pid = str(q.get("project_id") or f"proj_{q['quest_id']}")
@@ -337,6 +403,7 @@ class StudioService:
             latest = ordered[-1]
             # Prefer explicit project_title from latest stage (or earliest non-default)
             proj_title = str(latest.get("project_title") or ordered[0].get("project_title") or latest.get("title") or "未命名项目")
+            lc = self._format_project_lifecycle(project_states.get(pid))
             stages = [
                 {
                     "quest_id": st["quest_id"],
@@ -355,6 +422,7 @@ class StudioService:
                 }
                 for idx, st in enumerate(ordered)
             ]
+            stage_updated = max((str(s.get("updated_at") or "") for s in stages), default="")
             projects.append(
                 {
                     "project_id": pid,
@@ -363,19 +431,126 @@ class StudioService:
                     "latest_quest_id": latest["quest_id"],
                     "latest_stage_index": stages[-1]["stage_index"],
                     "stage_count": len(stages),
-                    "status": "frozen" if latest.get("status") == "frozen" else "active",
+                    "status": "concluded" if lc["is_concluded"] else ("frozen" if latest.get("status") == "frozen" else "active"),
+                    "lifecycle_state": lc["lifecycle_state"],
+                    "is_concluded": lc["is_concluded"],
+                    "closure_outcome": lc["closure_outcome"],
+                    "closure_label": lc["closure_label"],
+                    "closed_at": lc["closed_at"],
+                    "closure_reason": lc["closure_reason"],
                     "objective": latest.get("objective") or "",
                     "verifier_id": latest.get("verifier_id") or "",
                     "total_candidates": sum(s["candidate_count"] for s in stages),
                     "total_go": sum(s["go_count"] for s in stages),
                     "total_falsified": sum(s["falsified_count"] for s in stages),
                     "total_exchange": sum(s["exchange_count"] for s in stages),
-                    "updated_at": max((str(s.get("updated_at") or "") for s in stages), default=""),
+                    "updated_at": stage_updated,
                     "stages": stages,
                 }
             )
-        projects.sort(key=lambda p: str(p.get("updated_at") or ""), reverse=True)
-        return projects
+        active_projects = [p for p in projects if not p.get("is_concluded")]
+        concluded_projects = [p for p in projects if p.get("is_concluded")]
+        active_projects.sort(key=lambda p: str(p.get("updated_at") or ""), reverse=True)
+        concluded_projects.sort(key=lambda p: str(p.get("closed_at") or p.get("updated_at") or ""), reverse=True)
+        return [*active_projects, *concluded_projects]
+
+    def update_project_lifecycle(
+        self,
+        project_id: str,
+        *,
+        lifecycle_state: str,
+        closure_outcome: str = "",
+        closed_at: str | None = None,
+        closure_reason: str = "",
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        pid = str(project_id or "").strip()
+        if not pid:
+            raise _err("project_not_found", "项目 ID 不能为空。", 404)
+        state_val = str(lifecycle_state or "").strip()
+        if state_val not in PROJECT_LIFECYCLE_STATES:
+            raise _err("invalid_lifecycle_state", f"不支持的项目状态：{state_val}", 422)
+        outcome_val = str(closure_outcome or "").strip()
+        reason_val = str(closure_reason or "").strip()[:1000]
+        actor_val = str(actor or "local_owner").strip()[:80] or "local_owner"
+        now = _now()
+
+        if state_val == "concluded":
+            if outcome_val not in PROJECT_CLOSURE_OUTCOMES:
+                raise _err("invalid_closure_outcome", "完结项目必须选择结案标签：falsified_terminated（证伪终止）或 completed（顺利完成）。", 422)
+            raw_closed = str(closed_at or "").strip()
+            if raw_closed:
+                if not re.match(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$", raw_closed):
+                    raise _err("invalid_closed_at", "结案时间格式无效，请使用 YYYY-MM-DD 或 ISO-8601 时间戳。", 422)
+                resolved_closed_at: str | None = raw_closed
+            else:
+                resolved_closed_at = now
+        else:
+            outcome_val = ""
+            resolved_closed_at = None
+
+        all_quests = self.list_quests()
+        matched_quests = [q for q in all_quests if str(q.get("project_id") or f"proj_{q['quest_id']}") == pid]
+        if not matched_quests:
+            raise _err("project_not_found", f"未找到研究项目：{pid}", 404)
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            existing = self._load_project_states(conn).get(pid)
+            history = list(existing.get("history") or []) if existing else []
+            history.append(
+                {
+                    "action": "conclude" if state_val == "concluded" else "reopen",
+                    "lifecycle_state": state_val,
+                    "closure_outcome": outcome_val,
+                    "closure_label": PROJECT_CLOSURE_LABELS.get(outcome_val, ""),
+                    "closed_at": resolved_closed_at,
+                    "closure_reason": reason_val,
+                    "actor": actor_val,
+                    "recorded_at": now,
+                }
+            )
+            payload = {
+                "project_id": pid,
+                "lifecycle_state": state_val,
+                "closure_outcome": outcome_val,
+                "closure_label": PROJECT_CLOSURE_LABELS.get(outcome_val, ""),
+                "closed_at": resolved_closed_at,
+                "closure_reason": reason_val if state_val == "concluded" else "",
+                "updated_at": now,
+                "updated_by": actor_val,
+                "history": history[-30:],
+            }
+            conn.execute(
+                """INSERT INTO studio_project_states(
+                    project_id, lifecycle_state, closure_outcome, closed_at,
+                    closure_reason, updated_at, updated_by, data_json
+                ) VALUES(?,?,?,?,?,?,?,?)
+                ON CONFLICT(project_id) DO UPDATE SET
+                    lifecycle_state=excluded.lifecycle_state,
+                    closure_outcome=excluded.closure_outcome,
+                    closed_at=excluded.closed_at,
+                    closure_reason=excluded.closure_reason,
+                    updated_at=excluded.updated_at,
+                    updated_by=excluded.updated_by,
+                    data_json=excluded.data_json""",
+                (
+                    pid,
+                    payload["lifecycle_state"],
+                    payload["closure_outcome"],
+                    payload["closed_at"],
+                    payload["closure_reason"],
+                    payload["updated_at"],
+                    payload["updated_by"],
+                    json.dumps(payload, ensure_ascii=False),
+                ),
+            )
+            conn.commit()
+
+        for proj in self.list_projects(quests=all_quests):
+            if proj["project_id"] == pid:
+                return proj
+        raise _err("project_not_found", f"未找到研究项目：{pid}", 404)
 
     def _read_quest(self, conn: sqlite3.Connection, quest_id: str) -> dict[str, Any]:
         row = conn.execute("SELECT data_json FROM studio_quests WHERE quest_id=?", (quest_id,)).fetchone()
@@ -679,6 +854,7 @@ class StudioService:
                 )
             latest_stage_q = sib_quests[-1] if sib_quests else quest
             first_stage_q = sib_quests[0] if sib_quests else quest
+            proj_lc = self._format_project_lifecycle(self._load_project_states(conn).get(pid))
             project_overview = {
                 "project_id": pid,
                 "title": quest["project_title"],
@@ -690,6 +866,12 @@ class StudioService:
                 "origin_platform": str(first_stage_q.get("origin_platform") or quest.get("origin_platform") or ""),
                 "origin_title": str(first_stage_q.get("origin_title") or quest.get("origin_title") or first_stage_q.get("title") or ""),
                 "origin_summary": str(first_stage_q.get("origin_summary") or quest.get("origin_summary") or first_stage_q.get("objective") or ""),
+                "lifecycle_state": proj_lc["lifecycle_state"],
+                "is_concluded": proj_lc["is_concluded"],
+                "closure_outcome": proj_lc["closure_outcome"],
+                "closure_label": proj_lc["closure_label"],
+                "closed_at": proj_lc["closed_at"],
+                "closure_reason": proj_lc["closure_reason"],
                 "stage_count": len(panoramic_stages),
                 "total_candidates": sum(s["candidate_count"] for s in panoramic_stages),
                 "total_go": sum(s["go_count"] for s in panoramic_stages),
@@ -1534,6 +1716,7 @@ class StudioService:
                 "source": str(raw_lineage.get("source") or "recorded")[:24],
             }
 
+        native_rob = evaluation.pop("robustness_audit", None) if isinstance(evaluation, dict) else None
         record = {
             "candidate_id": candidate_id,
             "quest_id": quest["quest_id"],
@@ -1553,6 +1736,7 @@ class StudioService:
             "lineage": lineage_block,
             "jev_sentinel": jev_sentinel if jev_sentinel.get("status") in {"ok", "error"} else None,
             "evaluation": evaluation,
+            "robustness_audit": native_rob if isinstance(native_rob, dict) and native_rob.get("label") else None,
             "definition_review": None,
             "created_at": now,
             "updated_at": now,
@@ -1738,6 +1922,7 @@ class StudioService:
             other_candidates = [json.loads(r[0]) for r in other_rows]
 
         raw_evaluation = self._verify_spec(quest, cand.get("spec") or {})
+        native_rob = raw_evaluation.pop("robustness_audit", None) if isinstance(raw_evaluation, dict) else None
         from .strategy_factory import apply_factory_gates
 
         with self.store._connection() as conn:
@@ -1752,6 +1937,8 @@ class StudioService:
             verdict = str(evaluation.get("verdict") or "RE_ESTIMATE")
             score = float(evaluation.get("score") or 0.0)
             cand["evaluation"] = evaluation
+            if isinstance(native_rob, dict) and native_rob.get("label"):
+                cand["robustness_audit"] = native_rob
             cand["verdict"] = verdict
             cand["score"] = score
             cand["status"] = "verified" if verdict == "GO" else ("shortlisted" if verdict == "RE_ESTIMATE" else "rejected")
@@ -3360,7 +3547,7 @@ class StudioService:
         files: list[dict[str, Any]],
         raw_text: str = "",
         consensus_items: list[dict[str, Any]] | None = None,
-    ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         import base64
 
         text_chunks: list[str] = []
@@ -3368,6 +3555,7 @@ class StudioService:
         all_tables: list[dict[str, Any]] = []
         all_props: list[dict[str, Any]] = []
         attachments: list[dict[str, Any]] = []
+        decoded_files: list[dict[str, Any]] = []
 
         for fobj in files or []:
             fname = str(fobj.get("filename") or "upload.md").strip()[:180]
@@ -3385,6 +3573,14 @@ class StudioService:
             all_eqs.extend(dec.get("equations") or [])
             all_tables.extend(dec.get("tables") or [])
             all_props.extend(dec.get("extra_proposals") or [])
+            decoded_files.append(
+                {
+                    "filename": dec["filename"],
+                    "format": dec["format"],
+                    "raw_text": dec["raw_text"],
+                    "image_meta": dec.get("image_meta"),
+                }
+            )
             attachments.append(
                 {
                     "filename": dec["filename"],
@@ -3406,8 +3602,76 @@ class StudioService:
             text_chunks.append(raw_text.strip())
         merged_text = "\n\n---\n\n".join(c for c in text_chunks if c.strip())
         if not merged_text:
-            raise _err("empty_exchange_upload", "请上传至少一个受支持文档（MD/JSON/DOCX/XLSX/CSV/PPTX/PDF/PY）、录入共识条目或粘贴文本。", 422)
-        return merged_text, all_eqs, all_tables, all_props, attachments
+            raise _err(
+                "empty_exchange_upload",
+                "请上传至少一个受支持文档（MD/HTML/DOCX/PDF/JPG/PNG/JSON/XLSX/PPTX/PY）、录入共识条目或粘贴文本。",
+                422,
+            )
+        return merged_text, all_eqs, all_tables, all_props, attachments, decoded_files
+
+    def parse_consensus_files(
+        self,
+        quest_id: str,
+        *,
+        files: list[dict[str, Any]],
+        day_number: int = 1,
+    ) -> dict[str, Any]:
+        """Decode & auto-split uploaded Bermuda Consensus Pool files (MD/HTML/DOCX/PDF/JPG/PNG) into editable consensus items."""
+        import base64
+        from .research_exchange import split_bermuda_consensus_cards
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            self._read_quest(conn, quest_id)
+
+        eff_day = max(1, int(day_number or 1))
+        split_items: list[dict[str, Any]] = []
+        attachments: list[dict[str, Any]] = []
+
+        for fobj in files or []:
+            fname = str(fobj.get("filename") or "consensus.md").strip()[:180]
+            b64 = str(fobj.get("content_base64") or "").strip()
+            if not b64:
+                continue
+            try:
+                raw_bytes = base64.b64decode(b64, validate=False)
+            except Exception as exc:
+                raise _err("invalid_base64_upload", f"共识文件 `{fname}` 解码失败：{exc}", 422) from exc
+            if len(raw_bytes) > 25 * 1024 * 1024:
+                raise _err("upload_too_large", f"共识文件 `{fname}` 超过 25MB 限制。", 413)
+            dec = decode_document(raw_bytes, fname)
+            att = {
+                "filename": dec["filename"],
+                "format": dec["format"],
+                "size_bytes": dec["size_bytes"],
+                "file_sha256": dec["file_sha256"][:16],
+                "stats": dec.get("stats") or {},
+            }
+            attachments.append(att)
+
+            cards = split_bermuda_consensus_cards(
+                dec["raw_text"],
+                filename=dec["filename"],
+                default_round=eff_day,
+                file_format=dec["format"],
+            )
+            for card in cards:
+                card["file_sha256"] = dec["file_sha256"][:16]
+                if dec.get("image_meta"):
+                    card["image_meta"] = dec["image_meta"]
+                split_items.append(card)
+
+        if not attachments:
+            raise _err("empty_consensus_upload", "请至少拖拽或选择一个共识文件（MD / HTML / Word / PDF / JPG / PNG）。", 422)
+
+        return {
+            "quest_id": quest_id,
+            "day_number": eff_day,
+            "total_files": len(attachments),
+            "total_items": len(split_items),
+            "attachments": attachments,
+            "items": split_items,
+        }
 
     def preview_research_exchange_upload(
         self,
@@ -3425,7 +3689,7 @@ class StudioService:
             existing = list_exchange_checkpoints(conn, quest_id, limit=60)
         eff_day = max(1, int(day_number or 1))
         prev_eqs = [eq for cp in existing if int(cp.get("day_number") or 1) < eff_day for eq in (cp.get("equations") or [])]
-        merged_text, all_eqs, all_tables, all_props, attachments = self._decode_uploaded_batch(
+        merged_text, all_eqs, all_tables, all_props, attachments, decoded_files = self._decode_uploaded_batch(
             files or [],
             raw_text=raw_text,
             consensus_items=consensus_items,
@@ -3439,6 +3703,8 @@ class StudioService:
             tables=all_tables,
             extra_proposals=all_props,
             consensus_items=consensus_items,
+            source_files=decoded_files,
+            default_round=eff_day,
             quest_contract=quest,
             prev_equations=prev_eqs,
         )
@@ -3464,9 +3730,15 @@ class StudioService:
         note: str = "",
         auto_create_candidate: bool = True,
         auto_verify: bool = True,
+        sync_consensus_memories: bool = True,
         actor: str = "local_owner",
     ) -> dict[str, Any]:
-        merged_text, all_eqs, all_tables, all_props, attachments = self._decode_uploaded_batch(
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+
+        eff_day = max(1, int(day_number or 1))
+        merged_text, all_eqs, all_tables, all_props, attachments, decoded_files = self._decode_uploaded_batch(
             files or [],
             raw_text=raw_text,
             consensus_items=consensus_items,
@@ -3477,7 +3749,7 @@ class StudioService:
             raw_text=merged_text,
             source_platform=source_platform,
             filename=primary_fname,
-            day_number=day_number,
+            day_number=eff_day,
             attachments=attachments,
             extra_equations=all_eqs,
             tables=all_tables,
@@ -3490,22 +3762,52 @@ class StudioService:
             auto_verify=auto_verify,
             actor=actor,
         )
-        # Materialize each structured Bermuda Consensus Pool entry as its own trunk-colored canvas node!
+        # Materialize each split Bermuda Consensus Pool entry into Phoenix Consensus Memories AND Canvas Nodes!
         from .research_exchange import extract_bermuda_consensus_and_signals
 
-        signals = extract_bermuda_consensus_and_signals(merged_text, consensus_items=consensus_items)
+        signals = extract_bermuda_consensus_and_signals(
+            merged_text,
+            consensus_items=consensus_items,
+            source_files=decoded_files,
+            default_round=eff_day,
+        )
         consensus_nodes: list[dict[str, Any]] = []
-        if auto_create_candidate and signals["consensus_cards"]:
-            for card in signals["consensus_cards"]:
-                card_name = f"{card['tag']} {card['title']}".strip()[:160]
-                assump_str = "；".join(card["assumptions"][:4])
-                blocker_str = "；".join(card["blockers"][:3])
-                hyp = card["summary"]
-                if assump_str:
-                    hyp = f"{hyp}\n[关键假设] {assump_str}"
-                mech = f"[百慕大共识 {card['tag']}] {card['summary']}"
-                if card.get("reopen_condition"):
-                    mech = f"[重开条件] {card['reopen_condition']}\n{mech}"
+        consensus_memories: list[dict[str, Any]] = []
+
+        for card in signals["consensus_cards"]:
+            card_name = f"{card['tag']} {card['title']}".strip()[:160]
+            assump_str = "；".join(card["assumptions"][:4])
+            blocker_str = "；".join(card["blockers"][:3])
+            hyp = card["summary"]
+            if assump_str:
+                hyp = f"{hyp}\n[关键假设] {assump_str}"
+            mech = f"[百慕大共识 {card['tag']}] {card['summary']}"
+            if card.get("reopen_condition"):
+                mech = f"[重开条件] {card['reopen_condition']}\n{mech}"
+
+            if sync_consensus_memories:
+                is_neg = card.get("verdict_hint") == "NO_EFFECT" or card.get("card_type") in {"否定性结果", "死路"}
+                mem_kind = "failure" if is_neg else "finding"
+                dedup_hash = hashlib.sha256(f"{quest_id}:{card['tag']}:{card['title']}".encode("utf-8")).hexdigest()[:12]
+                src_rec_id = f"bermuda_cons:{quest_id[:16]}:{card['tag']}:{dedup_hash}"
+                mem_tags = [t for t in ["bermuda_consensus", card["tag"], card.get("card_type") or "", card.get("node_ref") or "", card.get("source_format") or ""] if t]
+                mem_res = self.create_memory(
+                    kind=mem_kind,
+                    domain=str(quest.get("domain") or "general"),
+                    quest_id=quest_id,
+                    title=card_name[:120],
+                    summary=hyp[:1600],
+                    conclusion=f"百慕大共识池拆分入库（{card.get('card_type') or '共识'} · {card.get('node_ref') or source_platform} · Day {eff_day}）"[:120],
+                    scope=assump_str[:900],
+                    reopen_conditions=(card.get("reopen_condition") or blocker_str)[:1400],
+                    failure_boundary=blocker_str[:1400],
+                    tags=mem_tags[:10],
+                    evidence_ref=card.get("source_filename") or primary_fname,
+                    source_record_id=src_rec_id,
+                )
+                consensus_memories.append(mem_res)
+
+            if auto_create_candidate:
                 created_res = self.create_manual_candidate(
                     quest_id,
                     name=card_name,
@@ -3533,7 +3835,9 @@ class StudioService:
                         )
                         conn.commit()
                 consensus_nodes.append(c_obj)
+
         result["consensus_candidates"] = consensus_nodes
+        result["consensus_memories"] = consensus_memories
         result["bermuda_signals"] = signals
         return result
 

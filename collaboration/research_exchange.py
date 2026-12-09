@@ -22,6 +22,7 @@ import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 from .math_engine import audit_equations_against_contract, extract_latex_equations
@@ -533,75 +534,365 @@ def _extract_json_blocks(text: str) -> list[Any]:
     return blocks
 
 
+_BERMUDA_CARD_TYPES = {
+    "引理",
+    "定理",
+    "推论",
+    "命题",
+    "否定性结果",
+    "死路",
+    "结论",
+    "发现",
+    "猜想",
+    "经验规律",
+    "共识",
+    "方法",
+    "实验结论",
+    "边界条件",
+}
+
+_BERMUDA_UI_NOISE_RE = re.compile(
+    r"^(?:查看命题|容器运行中|CPU\s*[\d.]+\s*/\s*\d+\s*核|内存\s*[\d.]+\s*[GMK]?B\s*/\s*[\d.]+\s*[GMK]?B|展开全文|收起全文|复制链接|分享)$",
+    flags=re.IGNORECASE,
+)
+
+# Matches Bermuda consensus header lines like:
+#   "#2 · N2 · N2.s3 · 12/6 12:29"
+#   "## 共识池 #7 · N2 · N2.s8"
+#   "#8 · N2 · N2.s25 · 128 0529"
+_BERMUDA_HEADER_RE = re.compile(
+    r"^(?:#{1,4}\s*)?(?:\*\*)?(?:共识(?:池|条目)?\s*)?#\s*(\d+)\s*[·•\-—|/]\s*(N\d+(?:\s*[·•\-—|/]\s*N\d+\.s\d+)?)(.*)$",
+    flags=re.IGNORECASE,
+)
+
+# Matches explicit multi-consensus headings without N2 node ref, e.g. "## 共识池 #7 行程约束..."
+_GENERIC_CONSENSUS_HEAD_RE = re.compile(
+    r"^#{1,4}\s*(?:百慕大)?共识(?:池|条目)?\s*(#\s*\d+)\b(.*)$",
+    flags=re.IGNORECASE,
+)
+
+
+def _strip_bermuda_ui_noise(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    for raw in lines:
+        s = raw.strip()
+        if not s:
+            continue
+        if _BERMUDA_UI_NOISE_RE.match(s):
+            continue
+        out.append(s)
+    return out
+
+
+def _infer_consensus_trunk(node_ref: str, title: str, text: str) -> str:
+    blob = f"{node_ref} {title} {text[:360]}"
+    if "N3" in node_ref.upper() or any(k in blob for k in ("等离子体", "深空", "PPT", "µCAT", "磁喷嘴")):
+        return "深空等离子体(N3保留)"
+    if any(k in blob for k in ("M2", "多级", "N级", "N 级", "级联", "引射", "RDE", "PDE", "环形行波", "波导", "号筒", "流体二极管")):
+        if any(k in blob for k in ("无源N级", "无源 N 级", "M1", "封闭无源")):
+            return "M1备选·封闭无源多级脉冲压缩"
+        return "M2主攻·多级逐级放大(涵道+电驱)"
+    if any(k in blob for k in ("行程", "Q₀", "Q0", "双腔", "中间颈", "分级降幅", "传递函数", "模态", "交错", "低频模")):
+        return "空气射流·双腔与行程"
+    if any(k in blob for k in ("波形常数", "C_max", "C_sin", "半波对称", "占空比", "全周期", "吹出相", "δ=1")):
+        return "空气射流·标度与波形"
+    if any(k in blob for k in ("解读B", "解读 B", "阻抗匹配", "对照实验", "天平", "PIV")):
+        return "空气射流·电功与实验"
+    m_root = re.search(r"\b(N\d+)\b", node_ref, flags=re.IGNORECASE)
+    if m_root:
+        return f"百慕大共识 · {m_root.group(1).upper()}"
+    return "百慕大共识主干"
+
+
+def _parse_single_consensus_block(
+    raw_lines: list[str],
+    *,
+    tag_hint: str = "",
+    card_type_hint: str = "",
+    node_ref_hint: str = "",
+    timestamp_hint: str = "",
+    title_hint: str = "",
+    trunk_hint: str = "",
+    round_index: int = 1,
+    status_hint: str = "auto",
+    reopen_condition: str = "",
+    parent_candidate_id: str = "",
+    source_filename: str = "",
+    source_format: str = "",
+    fallback_index: int = 1,
+) -> dict[str, Any] | None:
+    lines = _strip_bermuda_ui_noise(raw_lines)
+    if not lines:
+        return None
+
+    card_type = str(card_type_hint or "").strip()
+    tag = str(tag_hint or "").strip()
+    node_ref = str(node_ref_hint or "").strip()
+    timestamp_label = str(timestamp_hint or "").strip()
+
+    # Check filename metadata fallback (e.g. "#9 · N2 · N2.s23 · 128 0649.md")
+    if source_filename:
+        stem = re.sub(r"\.[^.]+$", "", str(source_filename).strip())
+        m_fn = _BERMUDA_HEADER_RE.match(stem)
+        if m_fn:
+            if not tag:
+                tag = f"#{m_fn.group(1)}"
+            if not node_ref:
+                node_ref = re.sub(r"\s*[·•\-—|/]\s*", " · ", m_fn.group(2).strip())
+            if not timestamp_label:
+                rest_ts = m_fn.group(3).strip(" ·•-—|/")
+                if rest_ts:
+                    timestamp_label = rest_ts[:24]
+        elif not tag:
+            m_tag_fn = re.search(r"#\s*(\d+)", stem)
+            if m_tag_fn:
+                tag = f"#{m_tag_fn.group(1)}"
+
+    cursor = 0
+    # Consume leading card_type line (e.g., "引理", "否定性结果")
+    if cursor < len(lines) and lines[cursor] in _BERMUDA_CARD_TYPES:
+        card_type = card_type or lines[cursor]
+        cursor += 1
+    # Consume leading Bermuda header line (e.g., "#2 · N2 · N2.s3 · 12/6 12:29")
+    if cursor < len(lines):
+        m_hd = _BERMUDA_HEADER_RE.match(lines[cursor])
+        if m_hd:
+            tag = tag or f"#{m_hd.group(1)}"
+            node_ref = node_ref or re.sub(r"\s*[·•\-—|/]\s*", " · ", m_hd.group(2).strip())
+            rest_ts = m_hd.group(3).strip(" ·•-—|/*")
+            if rest_ts and not timestamp_label:
+                timestamp_label = rest_ts[:24]
+            cursor += 1
+        else:
+            m_gh = _GENERIC_CONSENSUS_HEAD_RE.match(lines[cursor])
+            if m_gh:
+                tag = tag or m_gh.group(1).replace(" ", "")
+                rest_t = m_gh.group(2).strip(" ·•-—:|")
+                if rest_t and not title_hint:
+                    title_hint = rest_t[:140]
+                cursor += 1
+
+    body_lines = lines[cursor:] if cursor < len(lines) else lines
+    # First substantive line is the consensus title (only strip Markdown headings '# ', never consensus refs like '#7')
+    raw_first = re.sub(r"^#{1,6}\s+", "", body_lines[0]).strip() if body_lines else ""
+    title = str(title_hint or raw_first or f"共识条目 {tag or f'#{fallback_index}'}").strip()[:140]
+    if not tag:
+        tag = f"#{fallback_index}"
+    if not card_type:
+        if any(k in f"{title} {body_lines[0] if body_lines else ''}" for k in ("dead_end", "死路", "否定", "不可达", "永不使", "不是独立增益通道")):
+            card_type = "否定性结果"
+        elif any(k in title for k in ("引理", "上界", "定理", "推导")):
+            card_type = "引理"
+        else:
+            card_type = "共识"
+
+    clean_text = "\n".join(body_lines).strip()
+    full_for_scan = "\n".join(lines).strip()
+
+    # Extract "关键假设", "卡点/边界", and "推导/数值/文献" evidence sections
+    assumptions: list[str] = []
+    blockers: list[str] = []
+    evidence: list[str] = []
+    in_assump = False
+    section_mode = ""
+    for ln in body_lines[1:]:
+        if re.match(r"^(?:##\s*)?关键假设\s*$", ln):
+            in_assump = True
+            section_mode = "assump"
+            continue
+        if ln in {"推导", "文献", "数值", "计算", "引用"}:
+            in_assump = False
+            section_mode = ln
+            continue
+        if re.match(r"^(?:\d+\.|严格性层级|完整推导)", ln):
+            in_assump = False
+        if in_assump and len(ln) >= 4:
+            # Stop assumption block once long proof paragraph starts
+            if len(ln) > 220 and any(tok in ln for tok in ("。", "⇒", "证明", "能量平衡")):
+                in_assump = False
+            else:
+                assumptions.append(_compact(ln, 180))
+                continue
+        if section_mode in {"推导", "文献", "数值", "计算"} and len(ln) >= 6 and not ln.startswith("文件:"):
+            evidence.append(f"[{section_mode}] {_compact(ln, 180)}")
+        if any(k in ln for k in ("卡点", "未证明", "开放", "死路", "dead_end", "证死", "不成立", "退化", "边界：", "限定：")):
+            blockers.append(_compact(ln, 220))
+
+    # Core summary prefers the statement paragraph immediately after the title
+    stmt_lines = [
+        ln
+        for ln in body_lines[1:6]
+        if ln not in {"关键假设", "推导", "文献", "数值", "计算", "引用"} and not ln.startswith("文件:")
+    ]
+    summary_src = stmt_lines[0] if stmt_lines else clean_text
+    summary = _compact(summary_src, 420)
+
+    trunk_label = str(trunk_hint or _infer_consensus_trunk(node_ref, title, clean_text)).strip()[:80]
+    req_status = str(status_hint or "auto").strip().upper()
+    inferred = req_status
+    title_blob = f"{card_type} {title}"
+    if inferred in {"", "AUTO"}:
+        if any(k in title_blob for k in ("复活", "重激活", "重新激活")) or reopen_condition:
+            inferred = "GO"
+        elif card_type in {"否定性结果", "死路"} or any(
+            k in title_blob
+            for k in ("dead_end", "死路", "证死", "证伪", "已撤回", "永不使", "不可行", "不是独立增益通道", "不成立", "不自动增推")
+        ):
+            inferred = "NO_EFFECT"
+        elif card_type in {"引理", "定理", "推论", "结论"} or any(
+            k in title_blob for k in ("严格优于", "已验证", "proved", "确证", "定理", "上界", "增益", "引理")
+        ):
+            inferred = "GO"
+        else:
+            inferred = "PENDING"
+    elif inferred == "REOPEN":
+        inferred = "GO"
+
+    is_reopen = req_status == "REOPEN" or bool(reopen_condition) or ("复活" in title)
+    ui_status_hint = "REOPEN" if is_reopen else inferred
+    eqs = extract_latex_equations(full_for_scan, source=f"bermuda_consensus:{tag}")
+
+    return {
+        "tag": tag[:24],
+        "card_type": card_type[:32],
+        "node_ref": node_ref[:64],
+        "timestamp_label": timestamp_label[:32],
+        "title": title,
+        "trunk_label": trunk_label,
+        "round_index": max(1, int(round_index or 1)),
+        "status_hint": ui_status_hint,
+        "verdict_hint": inferred,
+        "is_reopen": is_reopen,
+        "reopen_condition": str(reopen_condition or "").strip()[:800],
+        "parent_candidate_id": str(parent_candidate_id or "").strip()[:80],
+        "summary": summary,
+        "assumptions": assumptions[:8],
+        "blockers": blockers[:5],
+        "evidence": evidence[:6],
+        "equations_count": len(eqs),
+        "source_filename": str(source_filename or "").strip()[:180],
+        "source_format": str(source_format or "").strip()[:24],
+        "raw_text": clean_text,
+        "text": clean_text,
+    }
+
+
+def split_bermuda_consensus_cards(
+    text: str,
+    *,
+    filename: str = "",
+    default_round: int = 1,
+    file_format: str = "",
+) -> list[dict[str, Any]]:
+    """Split a single uploaded file (MD/HTML/DOCX/PDF/OCR image) into 1 or more structured Bermuda consensus cards."""
+    raw_lines = [ln.strip() for ln in str(text or "").replace("\r\n", "\n").splitlines()]
+    cleaned = _strip_bermuda_ui_noise(raw_lines)
+    if not cleaned:
+        return []
+
+    # Locate all consensus boundary start indices within the file
+    starts: list[int] = []
+    for idx, ln in enumerate(cleaned):
+        if _BERMUDA_HEADER_RE.match(ln) or _GENERIC_CONSENSUS_HEAD_RE.match(ln):
+            # Include immediately preceding card-type line (e.g., "引理" / "否定性结果") in this card
+            start_i = idx - 1 if (idx > 0 and cleaned[idx - 1] in _BERMUDA_CARD_TYPES) else idx
+            if not starts or start_i > starts[-1]:
+                starts.append(start_i)
+
+    blocks: list[list[str]] = []
+    if len(starts) >= 2:
+        for b_idx, st in enumerate(starts):
+            end = starts[b_idx + 1] if b_idx + 1 < len(starts) else len(cleaned)
+            seg = cleaned[st:end]
+            if seg:
+                blocks.append(seg)
+    elif len(starts) == 1:
+        blocks.append(cleaned[starts[0] :])
+    else:
+        # Single consensus file without inline "#k · N2" anchor (e.g., #9 or OCR screenshot)
+        blocks.append(cleaned)
+
+    cards: list[dict[str, Any]] = []
+    for b_idx, seg in enumerate(blocks, 1):
+        card = _parse_single_consensus_block(
+            seg,
+            round_index=default_round,
+            source_filename=filename,
+            source_format=file_format,
+            fallback_index=b_idx,
+        )
+        if card:
+            cards.append(card)
+    return cards
+
+
+def _looks_like_bermuda_consensus_file(filename: str, text: str) -> bool:
+    stem = Path(filename or "").stem.strip()
+    if re.match(r"^#\s*\d+\s*[·•\-—|_\s]", stem):
+        return True
+    sample_lines = [ln.strip() for ln in str(text or "").splitlines()[:12] if ln.strip()]
+    if any(_BERMUDA_HEADER_RE.match(ln) for ln in sample_lines):
+        return True
+    if sample_lines and sample_lines[0] in _BERMUDA_CARD_TYPES and any("关键假设" in ln or "推导" == ln for ln in sample_lines[:20]):
+        return True
+    return False
+
+
 def extract_bermuda_consensus_and_signals(
     body: str,
     consensus_items: list[dict[str, Any]] | None = None,
+    source_files: list[dict[str, Any]] | None = None,
+    default_round: int = 1,
 ) -> dict[str, Any]:
-    """Parse structured Bermuda consensus cards + high-signal markers from N1/N2/N3 notes.md."""
+    """Parse structured Bermuda consensus cards + high-signal markers from N1/N2/N3 notes.md and consensus pool files."""
     parsed_cards: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+
     for idx, raw_card in enumerate(consensus_items or [], 1):
         if not isinstance(raw_card, dict):
             continue
         text = str(raw_card.get("text") or "").strip()
         if not text:
             continue
-        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        tag = str(raw_card.get("tag") or f"#{idx}").strip()[:24]
-        title = str(raw_card.get("title") or (lines[0][:96] if lines else f"共识条目 {tag}")).strip()[:120]
-        trunk_label = str(raw_card.get("trunk_label") or "百慕大共识主干").strip()[:80]
-        round_index = max(1, int(raw_card.get("round_index") or 1))
-        status_hint = str(raw_card.get("status_hint") or "auto").strip().upper()
-        reopen_condition = str(raw_card.get("reopen_condition") or "").strip()[:800]
-        parent_candidate_id = str(raw_card.get("parent_candidate_id") or "").strip()[:80]
-
-        # Extract "关键假设" & "卡点/边界" blocks from Bermuda consensus card format
-        assumptions: list[str] = []
-        blockers: list[str] = []
-        in_assump = False
-        for ln in lines[1:]:
-            if re.match(r"^(?:##\s*)?关键假设", ln):
-                in_assump = True
-                continue
-            if re.match(r"^(?:1\.|推导|文献|数值|引用|严格性层级)", ln):
-                in_assump = False
-            if in_assump and len(ln) >= 4:
-                assumptions.append(_compact(ln, 180))
-            if any(k in ln for k in ("卡点", "未证明", "开放", "死路", "dead_end", "证死", "不成立", "退化")):
-                blockers.append(_compact(ln, 220))
-
-        # Auto-infer living vs withered vs reopened status when status_hint == AUTO
-        inferred = status_hint
-        if inferred in {"", "AUTO"}:
-            head_txt = f"{title} {text[:360]}"
-            if any(k in head_txt for k in ("复活", "重激活", "重新激活")) or reopen_condition:
-                inferred = "GO"
-            elif any(k in head_txt for k in ("dead_end", "死路", "证死", "证伪", "已撤回", "永不使", "不可行")):
-                inferred = "NO_EFFECT"
-            elif any(k in head_txt for k in ("严格优于", "已验证", "proved", "确证", "定理", "上界", "增益")):
-                inferred = "GO"
-            else:
-                inferred = "PENDING"
-        elif inferred == "REOPEN":
-            inferred = "GO"
-
-        eqs = extract_latex_equations(text, source=f"bermuda_consensus:{tag}")
-        parsed_cards.append(
-            {
-                "tag": tag,
-                "title": title,
-                "trunk_label": trunk_label,
-                "round_index": round_index,
-                "verdict_hint": inferred,
-                "is_reopen": status_hint == "REOPEN" or bool(reopen_condition) or ("复活" in title),
-                "reopen_condition": reopen_condition,
-                "parent_candidate_id": parent_candidate_id,
-                "summary": _compact(text, 420),
-                "assumptions": assumptions[:8],
-                "blockers": blockers[:5],
-                "equations_count": len(eqs),
-                "raw_text": text,
-            }
+        card = _parse_single_consensus_block(
+            text.splitlines(),
+            tag_hint=str(raw_card.get("tag") or "").strip(),
+            card_type_hint=str(raw_card.get("card_type") or "").strip(),
+            node_ref_hint=str(raw_card.get("node_ref") or "").strip(),
+            title_hint=str(raw_card.get("title") or "").strip(),
+            trunk_hint=str(raw_card.get("trunk_label") or "").strip(),
+            round_index=max(1, int(raw_card.get("round_index") or default_round)),
+            status_hint=str(raw_card.get("status_hint") or "auto").strip(),
+            reopen_condition=str(raw_card.get("reopen_condition") or "").strip(),
+            parent_candidate_id=str(raw_card.get("parent_candidate_id") or "").strip(),
+            source_filename=str(raw_card.get("source_filename") or "").strip(),
+            source_format=str(raw_card.get("source_format") or "").strip(),
+            fallback_index=idx,
         )
+        if card:
+            key = f"{card['tag']}:{card['title'][:40]}"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                parsed_cards.append(card)
+
+    # Auto-split uploaded Bermuda consensus files even when dropped into the general file dropzone
+    for fobj in source_files or []:
+        fname = str(fobj.get("filename") or "")
+        ftext = str(fobj.get("raw_text") or "")
+        ffmt = str(fobj.get("format") or "")
+        if not ftext.strip():
+            continue
+        if _looks_like_bermuda_consensus_file(fname, ftext):
+            for card in split_bermuda_consensus_cards(
+                ftext,
+                filename=fname,
+                default_round=default_round,
+                file_format=ffmt,
+            ):
+                key = f"{card['tag']}:{card['title'][:40]}"
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    parsed_cards.append(card)
 
     # Lightweight signal scan for Bermuda N1/N2/N3 notes.md files
     dead_ends: list[str] = []
@@ -635,6 +926,8 @@ def parse_external_derivation(
     tables: list[dict[str, Any]] | None = None,
     extra_proposals: list[dict[str, Any]] | None = None,
     consensus_items: list[dict[str, Any]] | None = None,
+    source_files: list[dict[str, Any]] | None = None,
+    default_round: int = 1,
     quest_contract: dict[str, Any] | None = None,
     prev_equations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -758,7 +1051,12 @@ def parse_external_derivation(
         prev_equations=prev_equations,
     )
 
-    bermuda_signals = extract_bermuda_consensus_and_signals(body, consensus_items=consensus_items)
+    bermuda_signals = extract_bermuda_consensus_and_signals(
+        body,
+        consensus_items=consensus_items,
+        source_files=source_files,
+        default_round=default_round,
+    )
     confidence = "high" if (fm or extracted_proposals or bermuda_signals["consensus_cards"] or len(uniq_claims) >= 2 or math_audit["parsed_count"] >= 1) else "medium"
     return {
         "schema": EXCHANGE_SCHEMA,

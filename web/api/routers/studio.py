@@ -74,6 +74,13 @@ class StudioUpdateQuestRequest(CollaborationRequest):
     lineage_stage_default: int | None = Field(default=None, ge=1, le=4)
 
 
+class StudioProjectLifecycleRequest(CollaborationRequest):
+    lifecycle_state: Literal["active", "concluded"]
+    closure_outcome: Literal["", "falsified_terminated", "completed"] = ""
+    closed_at: str | None = Field(default=None, max_length=64)
+    closure_reason: str = Field(default="", max_length=1000)
+
+
 class StudioPacketRequest(CollaborationRequest):
     role: Literal["diverge", "refine", "review", "examiner"] = "diverge"
     target_route_id: Identifier = "antigravity-gemini-4-neon"
@@ -304,18 +311,27 @@ class StudioExchangeUploadFileItem(CollaborationRequest):
 class StudioExchangeConsensusItem(CollaborationRequest):
     tag: str = Field(default="", max_length=24)
     title: str = Field(default="", max_length=160)
+    card_type: str = Field(default="", max_length=40)
+    node_ref: str = Field(default="", max_length=80)
     trunk_label: str = Field(default="", max_length=80)
     round_index: int = Field(default=1, ge=1, le=999)
     status_hint: str = Field(default="auto", max_length=24)
     parent_candidate_id: str = Field(default="", max_length=80)
     reopen_condition: str = Field(default="", max_length=800)
+    source_filename: str = Field(default="", max_length=200)
+    source_format: str = Field(default="", max_length=24)
     text: str = Field(default="", max_length=40000)
 
 
+class StudioConsensusParseFilesRequest(CollaborationRequest):
+    files: list[StudioExchangeUploadFileItem] = Field(min_length=1, max_length=30)
+    day_number: int = Field(default=1, ge=1, le=365)
+
+
 class StudioExchangeUploadPreviewRequest(CollaborationRequest):
-    files: list[StudioExchangeUploadFileItem] = Field(default_factory=list, max_length=12)
+    files: list[StudioExchangeUploadFileItem] = Field(default_factory=list, max_length=30)
     raw_text: str = Field(default="", max_length=300000)
-    consensus_items: list[StudioExchangeConsensusItem] = Field(default_factory=list, max_length=12)
+    consensus_items: list[StudioExchangeConsensusItem] = Field(default_factory=list, max_length=30)
     source_platform: str = Field(default="alibaba_bermuda", max_length=80)
     day_number: int = Field(default=1, ge=1, le=365)
 
@@ -327,6 +343,7 @@ class StudioExchangeUploadImportRequest(StudioExchangeUploadPreviewRequest):
     note: str = Field(default="", max_length=500)
     auto_create_candidate: bool = True
     auto_verify: bool = True
+    sync_consensus_memories: bool = True
 
 
 class StudioExchangeMathAuditRequest(CollaborationRequest):
@@ -392,6 +409,26 @@ async def list_studio_quests(
     quests = collaboration_call(service.list_quests)
     projects = collaboration_call(service.list_projects, quests=quests)
     return {"quests": quests, "projects": projects}
+
+
+@router.post("/projects/{project_id}/lifecycle")
+async def update_studio_project_lifecycle(
+    project_id: str,
+    request: StudioProjectLifecycleRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    project = collaboration_call(
+        service.update_project_lifecycle,
+        project_id,
+        lifecycle_state=request.lifecycle_state,
+        closure_outcome=request.closure_outcome,
+        closed_at=request.closed_at,
+        closure_reason=request.closure_reason,
+        actor=context.actor,
+    )
+    projects = collaboration_call(service.list_projects)
+    return {"project": project, "projects": projects}
 
 
 @router.post("/quests")
@@ -1082,6 +1119,21 @@ async def preview_studio_exchange_import(
     )
 
 
+@router.post("/quests/{quest_id}/exchange/parse-consensus-files")
+async def parse_studio_consensus_files(
+    quest_id: str,
+    request: StudioConsensusParseFilesRequest,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.parse_consensus_files,
+        quest_id,
+        files=[f.model_dump() for f in request.files],
+        day_number=request.day_number,
+    )
+
+
 @router.post("/quests/{quest_id}/exchange/upload-preview")
 async def preview_studio_exchange_upload(
     quest_id: str,
@@ -1121,6 +1173,7 @@ async def import_studio_exchange_upload(
         note=request.note,
         auto_create_candidate=request.auto_create_candidate,
         auto_verify=request.auto_verify,
+        sync_consensus_memories=request.sync_consensus_memories,
         actor=context.actor,
     )
 

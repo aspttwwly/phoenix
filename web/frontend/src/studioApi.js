@@ -12,6 +12,7 @@ export function createStudioApi(options = {}) {
   return {
     bootstrap: (reqOptions) => read('/bootstrap', reqOptions),
     listQuests: (reqOptions) => read('/quests', reqOptions),
+    updateProjectLifecycle: (projectId, data, reqOptions) => send('POST', `/projects/${id(projectId)}/lifecycle`, data, reqOptions),
     createQuest: (data, reqOptions) => send('POST', '/quests', data, reqOptions),
     quest: (questId, reqOptions) => read(`/quests/${id(questId)}`, reqOptions),
     updateQuest: (questId, data, reqOptions) => send('PATCH', `/quests/${id(questId)}`, data, reqOptions),
@@ -86,6 +87,7 @@ export function createStudioApi(options = {}) {
     exportExchangeFile: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/export-file`, data, reqOptions),
     previewExchangeImport: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/preview-import`, data, reqOptions),
     previewExchangeUpload: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/upload-preview`, data, reqOptions),
+    parseConsensusFiles: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/parse-consensus-files`, data, reqOptions),
     importExchange: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/import`, data, reqOptions),
     importExchangeUpload: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/upload-import`, data, reqOptions),
     auditExchangeMath: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/math-audit`, data, reqOptions),

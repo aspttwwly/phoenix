@@ -53,8 +53,8 @@
       <!-- LEFT: INBOUND MULTI-FORMAT FROM BERMUDA / EXTERNAL (PRIMARY AFTER QUOTA DEPLETED) -->
       <article class="xch-card">
         <div class="xch-card-head">
-          <span class="xch-dir-badge is-in">↙ Day {{ activeDay }} 阶段导回 · 6 格式无损解析</span>
-          <h3>导入百慕大当日产出（MD / JSON / Word / Excel / PPT / PDF）</h3>
+          <span class="xch-dir-badge is-in">↙ Day {{ activeDay }} 阶段导回 · 多格式无损解析 + 离线 OCR</span>
+          <h3>导入百慕大当日产出（MD / HTML / Word / Excel / PPT / PDF / JPG / PNG）</h3>
         </div>
 
         <div class="xch-form">
@@ -89,16 +89,16 @@
             @drop.prevent="onDropFiles"
           >
             <label class="xch-file-label">
-              <span>📂 拖拽或批量选择文件（N1/N2/N3 notes.md / model-spec.md / .py / .docx / .xlsx / .pptx / .pdf / .json）</span>
+              <span>📂 拖拽或批量选择报告/附件（.md / .html / .docx / .pdf / .jpg / .png / .py / .xlsx / .pptx / .json）</span>
               <input
                 type="file"
                 multiple
-                accept=".md,.markdown,.txt,.py,.log,.json,.docx,.xlsx,.xlsm,.csv,.pptx,.pdf"
+                accept=".md,.markdown,.txt,.py,.log,.json,.html,.htm,.docx,.xlsx,.xlsm,.csv,.pptx,.pdf,.jpg,.jpeg,.png"
                 @change="onFilesPicked"
               />
             </label>
             <p class="xch-drop-hint">
-              支持百慕大节点笔记（自动识别死路/分歧/待补参数）、验证脚本 (.py/.txt)、Word 原生公式 (OMML → LaTeX)、Excel 参数表、PPT、PDF。
+              支持百慕大状态报告与节点笔记、网页 HTML、Word 原生公式 (OMML → LaTeX)、Excel 参数表、PPT、PDF、验证脚本 (.py) 及截图 (JPG/PNG 离线 OCR)。
             </p>
             <div v-if="queuedFiles.length" class="xch-file-chips">
               <span v-for="(f, idx) in queuedFiles" :key="`${f.filename}-${idx}`" class="xch-file-chip">
@@ -108,22 +108,70 @@
             </div>
           </div>
 
-          <!-- Multi-Slot Bermuda Consensus Pool Entries -->
+          <!-- Multi-Format Drag-and-Drop Bermuda Consensus Pool Auto-Splitter -->
           <div class="xch-cons-box">
             <div class="xch-cons-head">
               <div>
-                <strong>百慕大共识池 · 多条单条共识分段录入（{{ consensusEntries.length }} 条）</strong>
-                <span class="xch-cons-sub">百慕大共识池无法整包下载时，点击右侧按钮逐条粘贴，每条自动生成独立彩色主干/灰末梢节点。</span>
+                <strong>百慕大共识池 · 多格式拖拽自动拆分（已拆分 {{ consensusEntries.length }} 条共识）</strong>
+                <span class="xch-cons-sub">直接拖拽百慕大共识文件（支持 MD / HTML / Word / PDF / JPG / PNG），Phoenix 自动识别并拆分为独立共识入池与上画布。</span>
               </div>
-              <button type="button" class="xch-mini-btn is-accent" @click="addConsensusEntry">
-                + 添加共识条目
-              </button>
+              <div class="xch-cons-head-btns">
+                <button v-if="consensusEntries.length" type="button" class="xch-mini-btn" @click="clearConsensusEntries">
+                  清空
+                </button>
+                <button type="button" class="xch-mini-btn is-accent" @click="addConsensusEntry">
+                  + 手动添加
+                </button>
+              </div>
+            </div>
+
+            <!-- Dedicated Consensus Pool Drag-and-Drop Splitter Zone -->
+            <div
+              class="xch-cons-drop"
+              :class="{ 'is-dragging': isConsensusDragging, 'is-busy': busyConsensusParse }"
+              @dragover.prevent="isConsensusDragging = true"
+              @dragleave.prevent="isConsensusDragging = false"
+              @drop.prevent="onDropConsensusFiles"
+            >
+              <label class="xch-cons-drop-label">
+                <span>
+                  {{ busyConsensusParse
+                    ? '⏳ 正在解码并自动拆分为独立共识条目（图片将调用本地离线 OCR）…'
+                    : '📥 拖拽或点击批量上传百慕大共识文件（MD / HTML / Word / PDF / JPG / PNG）' }}
+                </span>
+                <input
+                  type="file"
+                  multiple
+                  :disabled="busyConsensusParse"
+                  accept=".md,.markdown,.txt,.html,.htm,.docx,.pdf,.jpg,.jpeg,.png"
+                  @change="onConsensusFilesPicked"
+                />
+              </label>
+              <span class="xch-cons-drop-hint">
+                示例：同时拖入 <code>#1 · N2 · N2.s4 · 126 1224.md</code>、<code>#2 · N2 · N2.s3 · 126 1229.md</code>，或单份多条 HTML / Word / PDF / 截图，将即时拆解为下方独立共识卡片。
+              </span>
             </div>
 
             <div v-for="(item, idx) in consensusEntries" :key="item.uid" class="xch-cons-item">
+              <div v-if="item.source_filename || item.card_type || item.node_ref" class="xch-cons-meta">
+                <span
+                  v-if="item.card_type"
+                  class="xch-cons-type"
+                  :class="item.status_hint === 'NO_EFFECT' || item.card_type === '否定性结果' ? 'is-neg' : 'is-pos'"
+                >
+                  {{ item.card_type }}
+                </span>
+                <span v-if="item.node_ref" class="xch-mono">{{ item.node_ref }}</span>
+                <span v-if="item.source_format" class="xch-cons-fmt">{{ String(item.source_format).toUpperCase() }}</span>
+                <span v-if="item.source_filename" class="xch-cons-fname" :title="item.source_filename">{{ item.source_filename }}</span>
+                <span v-if="item.assumptions_count" class="xch-mono">· 假设 {{ item.assumptions_count }}</span>
+                <span v-if="item.equations_count" class="xch-mono">· ∑{{ item.equations_count }}</span>
+                <span v-if="item.image_meta" class="xch-mono">· OCR {{ item.image_meta.ocr_chars || 0 }} 字</span>
+              </div>
+
               <div class="xch-cons-row">
-                <input v-model="item.tag" type="text" class="xch-cons-tag" placeholder="#7" title="共识编号" />
-                <input v-model="item.trunk_label" type="text" class="xch-cons-trunk" placeholder="所属彩色主干（如：空气射流·行程约束）" />
+                <input v-model="item.tag" type="text" class="xch-cons-tag" placeholder="#1" title="共识编号" />
+                <input v-model="item.title" type="text" class="xch-cons-title" placeholder="共识核心标题（拖拽自动抽取，可微调）" />
                 <input v-model.number="item.round_index" type="number" min="1" max="999" class="xch-cons-round" title="推进轮次" />
                 <select v-model="item.status_hint" class="xch-cons-status" title="节点生命状态">
                   <option value="auto">自动识别</option>
@@ -134,11 +182,19 @@
                 </select>
                 <button type="button" class="xch-cons-del" title="删除此条" @click="removeConsensusEntry(idx)">×</button>
               </div>
-              <textarea
-                v-model="item.text"
-                rows="3"
-                placeholder="直接复制粘贴百慕大共识池单条详情全文（自动抽取标题、关键假设、卡点与 LaTeX 数学公式）…"
-              ></textarea>
+
+              <div class="xch-cons-row-sub">
+                <input v-model="item.trunk_label" type="text" class="xch-cons-trunk" placeholder="所属彩色主干（如：空气射流·标度与波形 / M2主攻·多级逐级放大）" />
+              </div>
+
+              <div class="xch-cons-body-row" :class="{ 'has-thumb': !!item.previewDataUrl }">
+                <img v-if="item.previewDataUrl" :src="item.previewDataUrl" :alt="item.source_filename || item.tag" class="xch-cons-thumb" />
+                <textarea
+                  v-model="item.text"
+                  rows="3"
+                  placeholder="共识详情全文（拖拽文件后自动填充并清理界面杂项，支持直接校对 OCR 文本或补充公式）…"
+                ></textarea>
+              </div>
             </div>
           </div>
 
@@ -153,8 +209,12 @@
 
           <div class="xch-checks-inline">
             <label>
+              <input v-model="syncConsensusMemories" type="checkbox" />
+              同步将拆分后的共识条目写入 Phoenix 共识池（❖ 共识与禁区）
+            </label>
+            <label>
               <input v-model="autoCreateCandidate" type="checkbox" />
-              自动提取可执行 Spec / Excel 参数表创建候选节点并运行确定性验真
+              自动提取共识 / Spec 创建画布节点并运行确定性验真
             </label>
           </div>
 
@@ -532,8 +592,11 @@ const queuedFiles = ref([])
 const consensusEntries = ref([])
 let consUidSeq = 1
 const isDragging = ref(false)
+const isConsensusDragging = ref(false)
+const busyConsensusParse = ref(false)
 const importRawText = ref('')
 const autoCreateCandidate = ref(true)
+const syncConsensusMemories = ref(true)
 const importPreview = ref(null)
 const busyImport = ref(false)
 
@@ -542,11 +605,25 @@ function addConsensusEntry() {
   consensusEntries.value.push({
     uid: `ce_${consUidSeq++}`,
     tag: `#${n}`,
+    title: '',
+    card_type: '',
+    node_ref: '',
     trunk_label: '',
     round_index: Math.max(1, activeDay.value),
     status_hint: 'auto',
+    source_filename: '',
+    source_format: '',
+    assumptions_count: 0,
+    equations_count: 0,
+    image_meta: null,
+    previewDataUrl: '',
     text: '',
   })
+}
+
+function clearConsensusEntries() {
+  consensusEntries.value = []
+  importPreview.value = null
 }
 
 function removeConsensusEntry(idx) {
@@ -559,9 +636,14 @@ const activeConsensusPayload = computed(() =>
     .filter((it) => String(it.text || '').trim().length > 0)
     .map((it) => ({
       tag: String(it.tag || '').trim(),
+      title: String(it.title || '').trim(),
+      card_type: String(it.card_type || '').trim(),
+      node_ref: String(it.node_ref || '').trim(),
       trunk_label: String(it.trunk_label || '').trim(),
       round_index: Math.max(1, Number(it.round_index || 1)),
       status_hint: it.status_hint || 'auto',
+      source_filename: String(it.source_filename || '').trim(),
+      source_format: String(it.source_format || '').trim(),
       text: String(it.text || '').trim(),
     })),
 )
@@ -697,7 +779,7 @@ async function enqueueFileList(fileList) {
   localError.value = ''
   const arr = Array.from(fileList || [])
   for (const file of arr) {
-    if (queuedFiles.value.length >= 12) break
+    if (queuedFiles.value.length >= 24) break
     try {
       const b64 = await fileToBase64(file)
       queuedFiles.value.push({
@@ -710,6 +792,77 @@ async function enqueueFileList(fileList) {
     }
   }
   importPreview.value = null
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error(`读取文件 ${file.name} 失败`))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function ingestConsensusFileList(fileList) {
+  if (!props.quest) return
+  const arr = Array.from(fileList || []).slice(0, 24)
+  if (!arr.length) return
+  localError.value = ''
+  localNotice.value = ''
+  busyConsensusParse.value = true
+  try {
+    const payloadFiles = []
+    const thumbByName = new Map()
+    for (const file of arr) {
+      const dataUrl = await fileToDataUrl(file)
+      const comma = dataUrl.indexOf(',')
+      const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl
+      payloadFiles.push({ filename: file.name, content_base64: b64 })
+      if (/\.(png|jpe?g)$/i.test(file.name) || String(file.type || '').startsWith('image/')) {
+        thumbByName.set(file.name, dataUrl)
+      }
+    }
+    const res = await studioApi.parseConsensusFiles(props.quest.quest_id, {
+      files: payloadFiles,
+      day_number: activeDay.value,
+    })
+    const items = Array.isArray(res?.items) ? res.items : []
+    for (const card of items) {
+      consensusEntries.value.push({
+        uid: `ce_${consUidSeq++}`,
+        tag: card.tag || `#${consensusEntries.value.length + 1}`,
+        title: card.title || '',
+        card_type: card.card_type || '',
+        node_ref: card.node_ref || '',
+        trunk_label: card.trunk_label || '',
+        round_index: Math.max(1, Number(card.round_index || activeDay.value || 1)),
+        status_hint: card.status_hint || card.verdict_hint || 'auto',
+        source_filename: card.source_filename || '',
+        source_format: card.source_format || '',
+        assumptions_count: (card.assumptions || []).length,
+        equations_count: Number(card.equations_count || 0),
+        image_meta: card.image_meta || null,
+        previewDataUrl: thumbByName.get(card.source_filename || '') || '',
+        text: card.text || card.raw_text || '',
+      })
+    }
+    importPreview.value = null
+    localNotice.value = `已从 ${res.total_files || payloadFiles.length} 份文件自动拆分为 ${items.length} 条独立共识卡片，可直接微调后入库同步至 Phoenix 共识池与画布。`
+  } catch (err) {
+    localError.value = err?.message || '解析并拆分百慕大共识文件失败'
+  } finally {
+    busyConsensusParse.value = false
+  }
+}
+
+function onConsensusFilesPicked(ev) {
+  ingestConsensusFileList(ev.target?.files)
+  if (ev.target) ev.target.value = ''
+}
+
+function onDropConsensusFiles(ev) {
+  isConsensusDragging.value = false
+  ingestConsensusFileList(ev.dataTransfer?.files)
 }
 
 function onFilesPicked(ev) {
@@ -764,10 +917,12 @@ async function confirmImport() {
       parent_candidate_id: parentCandidateId.value,
       auto_create_candidate: autoCreateCandidate.value,
       auto_verify: autoCreateCandidate.value,
+      sync_consensus_memories: syncConsensusMemories.value,
     })
     const createdN = (res.created_candidates || []).length + (res.consensus_candidates || []).length
+    const memN = (res.consensus_memories || []).length
     const eqN = (res.checkpoint?.equations || []).length
-    localNotice.value = `Day ${activeDay.value} 导回成功：已记录 ${eqN} 个数学表达式${createdN ? `，并自动向双端画布生长 ${createdN} 个节点` : ''}。`
+    localNotice.value = `Day ${activeDay.value} 导回成功：已记录 ${eqN} 个数学表达式${memN ? `，已拆分写入 ${memN} 条 Phoenix 共识（❖ 共识与禁区）` : ''}${createdN ? `，并向双端画布生长 ${createdN} 个节点` : ''}。`
     importRawText.value = ''
     queuedFiles.value = []
     consensusEntries.value = []
@@ -1721,6 +1876,123 @@ function promoteToMemory(cp) {
   justify-content: space-between;
   align-items: flex-start;
   gap: 10px;
+}
+
+.xch-cons-head-btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.xch-cons-drop {
+  border: 1.5px dashed var(--x-accent);
+  background: var(--x-accent-soft);
+  border-radius: 9px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: all 0.14s ease;
+}
+
+.xch-cons-drop.is-dragging {
+  transform: scale(1.01);
+  border-style: solid;
+}
+
+.xch-cons-drop.is-busy {
+  opacity: 0.78;
+}
+
+.xch-cons-drop-label {
+  display: inline-flex;
+  align-items: center;
+  color: var(--x-accent);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.xch-cons-drop-label input {
+  display: none;
+}
+
+.xch-cons-drop-hint {
+  font-size: 11px;
+  color: var(--x-muted);
+  line-height: 1.45;
+}
+
+.xch-cons-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--x-muted);
+}
+
+.xch-cons-type {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--x-go-soft);
+  color: var(--x-go);
+}
+
+.xch-cons-type.is-neg {
+  background: var(--x-bad-soft);
+  color: var(--x-bad);
+}
+
+.xch-cons-fmt {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--x-surface-alt);
+  border: 1px solid var(--x-border-strong);
+  color: var(--x-ink);
+}
+
+.xch-cons-fname {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xch-cons-row-sub input {
+  width: 100%;
+  border-radius: 7px !important;
+  border: 1px solid var(--x-border-strong) !important;
+  background: var(--x-surface-alt) !important;
+  color: var(--x-ink) !important;
+  padding: 5px 7px !important;
+  font-size: 12px !important;
+}
+
+.xch-cons-body-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.xch-cons-body-row textarea {
+  flex: 1;
+}
+
+.xch-cons-thumb {
+  width: 84px;
+  height: 84px;
+  object-fit: cover;
+  border-radius: 7px;
+  border: 1px solid var(--x-border-strong);
+  flex-shrink: 0;
 }
 
 .xch-cons-head strong {

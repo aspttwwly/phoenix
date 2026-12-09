@@ -10,8 +10,11 @@
       :templates="templates"
       :active-quest-id="activeQuestId"
       :busy="busy"
+      :notice="notice"
+      :error="error"
       @select-quest="handleSelectQuestFromHub"
       @create-quest="handleCreateQuestFromHub"
+      @update-project-lifecycle="handleUpdateProjectLifecycle"
     />
 
     <!-- ═══════════════════════════════════════════════════════════════ -->
@@ -34,7 +37,15 @@
         <div v-if="quest" class="st-proj-card">
           <div class="st-proj-card-head">
             <span class="st-proj-domain" :class="`is-${quest.domain}`">{{ domainBadge(quest.domain) }}</span>
-            <span class="st-proj-state" :class="quest.status === 'frozen' ? 'is-frozen' : 'is-draft'">
+            <span
+              v-if="projectOverview?.is_concluded"
+              class="st-proj-state"
+              :class="projectOverview.closure_outcome === 'completed' ? 'is-concluded-ok' : 'is-concluded-bad'"
+            >
+              <i aria-hidden="true"></i>
+              {{ projectOverview.closure_label || '已完结' }}
+            </span>
+            <span v-else class="st-proj-state" :class="quest.status === 'frozen' ? 'is-frozen' : 'is-draft'">
               <i aria-hidden="true"></i>
               {{ quest.status === 'frozen' ? '已冻结' : '探索中' }}
             </span>
@@ -68,7 +79,7 @@
             @change="switchProjectById($event.target.value)"
           >
             <option v-for="p in projects" :key="p.project_id" :value="p.project_id">
-              {{ domainBadge(p.domain) }} · {{ p.title }} (S{{ p.stage_count }})
+              {{ p.is_concluded ? `[${p.closure_label || '已完结'}] ` : '' }}{{ domainBadge(p.domain) }} · {{ p.title }} (S{{ p.stage_count }})
             </option>
           </select>
 
@@ -1316,6 +1327,9 @@
             </button>
           </div>
           <div class="st-row-gap">
+            <button type="button" class="st-link-btn" @click="activeTab = 'exchange'">
+              📥 批量导入百慕大共识
+            </button>
             <button type="button" class="st-link-btn" @click="newCardOpen = !newCardOpen">
               {{ newCardOpen ? '取消' : '+ 新建知识卡' }}
             </button>
@@ -1722,6 +1736,31 @@ const handleCreateQuestFromHub = async (payload) => {
   }
 }
 
+const handleUpdateProjectLifecycle = async ({ projectId, lifecycle_state, closure_outcome = '', closed_at = null, closure_reason = '' } = {}) => {
+  if (!projectId) return
+  busy.value = 'project-lifecycle'
+  error.value = ''
+  notice.value = ''
+  try {
+    const res = await studioApi.updateProjectLifecycle(projectId, {
+      lifecycle_state,
+      closure_outcome,
+      ...(closed_at ? { closed_at } : {}),
+      closure_reason,
+    })
+    if (res?.projects) projects.value = res.projects
+    if (activeQuestId.value) await loadQuest(activeQuestId.value)
+    const proj = res?.project
+    notice.value = lifecycle_state === 'concluded'
+      ? `项目「${proj?.title || projectId}」已归档至已完结列表（${proj?.closure_label || '已完结'}）。`
+      : `项目「${proj?.title || projectId}」已恢复为进行中。`
+  } catch (failure) {
+    error.value = taskErrorText(failure)
+  } finally {
+    busy.value = ''
+  }
+}
+
 const handleOpenExchange = ({ candidateId = '' } = {}) => {
   exchangeFocusCandidateId.value = candidateId || ''
   activeTab.value = 'exchange'
@@ -1986,9 +2025,10 @@ const loadBootstrap = async ({ preserveQuest = true } = {}) => {
     if (!loopForm.value.divergerRouteIds.length && autoIds.length) {
       loopForm.value.divergerRouteIds = autoIds.slice(0, 2)
     }
+    const preferredActiveQuestId = projects.value.find((p) => !p.is_concluded)?.latest_quest_id || ''
     const targetId = preserveQuest && activeQuestId.value && quests.value.some((q) => q.quest_id === activeQuestId.value)
       ? activeQuestId.value
-      : (quests.value[0]?.quest_id || '')
+      : (preferredActiveQuestId || quests.value[0]?.quest_id || '')
     activeQuestId.value = targetId
     if (targetId) await loadQuest(targetId)
   } catch (failure) {
@@ -2724,6 +2764,10 @@ onUnmounted(() => {
 .st-proj-state.is-frozen i { background: var(--sr-go); }
 .st-proj-state.is-draft { color: var(--sr-warn); }
 .st-proj-state.is-draft i { background: var(--sr-warn); }
+.st-proj-state.is-concluded-bad { color: var(--sr-bad); }
+.st-proj-state.is-concluded-bad i { background: var(--sr-bad); }
+.st-proj-state.is-concluded-ok { color: var(--sr-go); }
+.st-proj-state.is-concluded-ok i { background: var(--sr-go); }
 
 .st-proj-title {
   margin: 0;

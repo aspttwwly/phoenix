@@ -252,6 +252,167 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
             self.assertEqual(r_ma.status_code, 200, r_ma.text)
             self.assertEqual(r_ma.json()["verified_count"], 1)
 
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "optional FastAPI dependency")
+    def test_multiformat_bermuda_consensus_split_and_memory_sync(self) -> None:
+        from docx import Document
+        from fastapi.testclient import TestClient
+        from PIL import Image, ImageDraw
+        from reportlab.pdfgen import canvas as rl_canvas
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+
+        q = self.service.create_quest(template_id="physics_envelope_inverse")
+        qid = q["quest_id"]
+
+        # 1) Prepare MD (#1 & #2 Bermuda export format), multi-card HTML (#5 & #7), DOCX (#8), PDF (#9), PNG & JPG
+        md1 = (
+            "引理\n#1 · N2 · N2.s4 · 12/6 12:24\n"
+            "零净质量流射流波形常数普适上界 C_max 与正弦常数 C_sin\n"
+            "周期平均反作用力满足 $$F = \\kappa C (\\rho A)^{1/3} P_k^{2/3}$$，C_max ≈ 0.950441。\n"
+            "容器运行中\nCPU 2.0 / 32 核\n内存 234.8 MB / 64 GB\n"
+        ).encode("utf-8")
+
+        md2 = (
+            "查看命题\n\n引理\n#2 · N2 · N2.s3 · 12/6 12:29\n"
+            "半波对称下天花板 2^{-1/3}，正弦驱动谐振腔占空比非对称增益不可达\n"
+            "正弦驱动+奇对称非线性+周期响应唯一下，出口流半波对称。\n"
+            "关键假设\n集总近似（腔线度 << c/f_max）\n零净质量流\n"
+        ).encode("utf-8")
+
+        html_multi = (
+            "<!doctype html><html><body>"
+            "<article><p>否定性结果</p><h3>#5 · N2 · N2.s5 · 12/7 02:46</h3>"
+            "<p>恒 Cd 孔口分级降幅永不使串联双腔效率超单腔</p>"
+            "<p>中间颈必引入非负耗散 P_mid >= 0，dead_end。</p>"
+            "<annotation encoding='application/x-tex'>P_k \\le C_d^2 P</annotation></article>"
+            "<article><p>引理</p><h3>#7 · N2 · N2.s8 · 12/7 04:07</h3>"
+            "<p>解读A+行程约束 Q0<=chi*V1*omega 复活双腔低频模</p>"
+            "<p>显式域内双腔严格优于单腔，验证点增益 246.64x。</p>"
+            "<table><tr><th>metric</th><th>value</th></tr><tr><td>gain</td><td>246.64</td></tr></table>"
+            "</article></body></html>"
+        ).encode("utf-8")
+
+        # Word (.docx)
+        doc_buf = io.BytesIO()
+        wdoc = Document()
+        wdoc.add_paragraph("否定性结果")
+        wdoc.add_paragraph("#8 · N2 · N2.s25 · 12/8 05:29")
+        wdoc.add_paragraph("恒 Cd 无源 N 级级联死路：总损耗预算固定 <= 16.70%")
+        wdoc.add_paragraph("仅首级受驱时每级中间颈均引入正耗散，纯无源多级无法放大时均功率效率。")
+        wdoc.save(doc_buf)
+        docx_bytes = doc_buf.getvalue()
+
+        # PDF (.pdf)
+        pdf_buf = io.BytesIO()
+        cv = rl_canvas.Canvas(pdf_buf)
+        cv.drawString(40, 780, "#9 · N2 · N2.s23 · 12/8 06:49")
+        cv.drawString(40, 755, "RDE passive single-point ring dead_end length factor >= 4x")
+        cv.showPage()
+        cv.save()
+        pdf_bytes = pdf_buf.getvalue()
+
+        # PNG & JPG screenshots
+        img = Image.new("RGB", (640, 180), color=(255, 255, 255))
+        draw = ImageDraw.Draw(img)
+        draw.text((24, 30), "#10 - N2 - N2.s22", fill=(0, 0, 0))
+        draw.text((24, 72), "Ejector passive entrainment dead_end", fill=(0, 0, 0))
+        png_buf = io.BytesIO()
+        img.save(png_buf, format="PNG")
+        jpg_buf = io.BytesIO()
+        img.save(jpg_buf, format="JPEG", quality=92)
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+            seq = 0
+
+            def hdr() -> dict[str, str]:
+                nonlocal seq
+                seq += 1
+                return {"X-Phoenix-CSRF": csrf, "Idempotency-Key": f"cons-fmt-{seq}"}
+
+            # A) Parse & auto-split across ALL 6 consensus formats (MD, HTML, DOCX, PDF, PNG, JPG)
+            r_parse = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/parse-consensus-files",
+                json={
+                    "day_number": 4,
+                    "files": [
+                        {"filename": "#1 · N2 · N2.s4 · 126 1224.md", "content_base64": base64.b64encode(md1).decode("ascii")},
+                        {"filename": "#2 · N2 · N2.s3 · 126 1229.md", "content_base64": base64.b64encode(md2).decode("ascii")},
+                        {"filename": "bermuda_pool_export.html", "content_base64": base64.b64encode(html_multi).decode("ascii")},
+                        {"filename": "#8_passive_n_stage.docx", "content_base64": base64.b64encode(docx_bytes).decode("ascii")},
+                        {"filename": "#9_rde_ring.pdf", "content_base64": base64.b64encode(pdf_bytes).decode("ascii")},
+                        {"filename": "#10_consensus_shot.png", "content_base64": base64.b64encode(png_buf.getvalue()).decode("ascii")},
+                        {"filename": "#11_consensus_shot.jpg", "content_base64": base64.b64encode(jpg_buf.getvalue()).decode("ascii")},
+                    ],
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_parse.status_code, 200, r_parse.text)
+            parsed = r_parse.json()
+            self.assertEqual(parsed["total_files"], 7)
+            # 1 (md1) + 1 (md2) + 2 (html_multi split into #5 and #7!) + 1 (docx) + 1 (pdf) + 1 (png) + 1 (jpg) = 8 items
+            self.assertEqual(parsed["total_items"], 8)
+            items = parsed["items"]
+            by_tag = {it["tag"]: it for it in items}
+            self.assertIn("#1", by_tag)
+            self.assertIn("#2", by_tag)
+            self.assertIn("#5", by_tag)
+            self.assertIn("#7", by_tag)
+            self.assertIn("#8", by_tag)
+            self.assertIn("#9", by_tag)
+            self.assertEqual(by_tag["#1"]["verdict_hint"], "GO")
+            self.assertNotIn("容器运行中", by_tag["#1"]["text"])
+            self.assertEqual(by_tag["#2"]["node_ref"], "N2 · N2.s3")
+            self.assertGreaterEqual(len(by_tag["#2"]["assumptions"]), 2)
+            self.assertEqual(by_tag["#5"]["verdict_hint"], "NO_EFFECT")
+            self.assertEqual(by_tag["#5"]["source_format"], "html")
+            self.assertEqual(by_tag["#7"]["verdict_hint"], "GO")
+            self.assertEqual(by_tag["#8"]["source_format"], "docx")
+            self.assertEqual(by_tag["#8"]["verdict_hint"], "NO_EFFECT")
+            self.assertEqual(by_tag["#9"]["source_format"], "pdf")
+            img_items = [it for it in items if it["source_format"] in {"png", "jpg"}]
+            self.assertEqual(len(img_items), 2)
+            self.assertEqual(img_items[0]["image_meta"]["width"], 640)
+
+            # B) Import split consensus items -> persists into BOTH Phoenix Consensus Memories & Canvas Candidates
+            r_imp = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/upload-import",
+                json={
+                    "source_platform": "alibaba_bermuda",
+                    "day_number": 4,
+                    "consensus_items": [
+                        {
+                            "tag": it["tag"],
+                            "title": it["title"],
+                            "card_type": it["card_type"],
+                            "node_ref": it["node_ref"],
+                            "trunk_label": it["trunk_label"],
+                            "round_index": it["round_index"],
+                            "status_hint": it["status_hint"],
+                            "source_filename": it["source_filename"],
+                            "source_format": it["source_format"],
+                            "text": it["text"],
+                        }
+                        for it in [by_tag["#1"], by_tag["#2"], by_tag["#5"]]
+                    ],
+                    "auto_create_candidate": True,
+                    "sync_consensus_memories": True,
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_imp.status_code, 200, r_imp.text)
+            imp_body = r_imp.json()
+            self.assertEqual(len(imp_body["consensus_candidates"]), 3)
+            self.assertEqual(len(imp_body["consensus_memories"]), 3)
+            mem_kinds = {m["title"].split()[0]: m["kind"] for m in imp_body["consensus_memories"]}
+            self.assertEqual(mem_kinds["#1"], "finding")
+            self.assertEqual(mem_kinds["#2"], "finding")
+            self.assertEqual(mem_kinds["#5"], "failure")
+
 
 if __name__ == "__main__":
     unittest.main()
