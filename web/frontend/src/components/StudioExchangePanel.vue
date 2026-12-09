@@ -73,8 +73,8 @@
               <span>挂接父节点（可选）</span>
               <select v-model="parentCandidateId">
                 <option value="">直接挂接至 Target Lock</option>
-                <option v-for="c in candidates" :key="c.candidate_id" :value="c.candidate_id">
-                  {{ c.name }}
+                <option v-for="c in candidates" :key="c.candidate_id" :value="c.candidate_id" :title="c.name">
+                  {{ shortLabel(c.name, 42) }}
                 </option>
               </select>
             </label>
@@ -100,11 +100,17 @@
             <p class="xch-drop-hint">
               支持百慕大状态报告与节点笔记、网页 HTML、Word 原生公式 (OMML → LaTeX)、Excel 参数表、PPT、PDF、验证脚本 (.py) 及截图 (JPG/PNG 离线 OCR)。
             </p>
-            <div v-if="queuedFiles.length" class="xch-file-chips">
-              <span v-for="(f, idx) in queuedFiles" :key="`${f.filename}-${idx}`" class="xch-file-chip">
-                <span>{{ f.filename }} ({{ fmtBytes(f.sizeBytes) }})</span>
-                <button type="button" title="移除" @click="removeQueuedFile(idx)">×</button>
-              </span>
+            <div v-if="queuedFiles.length" class="xch-collapsible-bar">
+              <button type="button" class="xch-fold-toggle" @click="queuedFilesExpanded = !queuedFilesExpanded">
+                <span>{{ queuedFilesExpanded ? '▾' : '▸' }} 已暂存 {{ queuedFiles.length }} 份阶段报告/附件（默认折叠）</span>
+                <span class="xch-mono">{{ queuedFilesExpanded ? '收起' : '点击展开' }}</span>
+              </button>
+              <div v-if="queuedFilesExpanded" class="xch-file-chips">
+                <span v-for="(f, idx) in queuedFiles" :key="`${f.filename}-${idx}`" class="xch-file-chip">
+                  <span class="xch-chip-name" :title="f.filename">{{ f.filename }} ({{ fmtBytes(f.sizeBytes) }})</span>
+                  <button type="button" title="移除" @click="removeQueuedFile(idx)">×</button>
+                </span>
+              </div>
             </div>
           </div>
 
@@ -113,9 +119,17 @@
             <div class="xch-cons-head">
               <div>
                 <strong>百慕大共识池 · 多格式拖拽自动拆分（已拆分 {{ consensusEntries.length }} 条共识）</strong>
-                <span class="xch-cons-sub">直接拖拽百慕大共识文件（支持 MD / HTML / Word / PDF / JPG / PNG），Phoenix 自动识别并拆分为独立共识入池与上画布。</span>
+                <span class="xch-cons-sub">直接拖拽百慕大共识文件（支持 MD / HTML / Word / PDF / JPG / PNG），拆分后默认折叠，点击单条展开微调。</span>
               </div>
               <div class="xch-cons-head-btns">
+                <button
+                  v-if="consensusEntries.length"
+                  type="button"
+                  class="xch-mini-btn"
+                  @click="toggleAllConsensusExpanded"
+                >
+                  {{ allConsensusExpanded ? '全部折叠' : '展开全部' }}
+                </button>
                 <button v-if="consensusEntries.length" type="button" class="xch-mini-btn" @click="clearConsensusEntries">
                   清空
                 </button>
@@ -148,12 +162,20 @@
                 />
               </label>
               <span class="xch-cons-drop-hint">
-                示例：同时拖入 <code>#1 · N2 · N2.s4 · 126 1224.md</code>、<code>#2 · N2 · N2.s3 · 126 1229.md</code>，或单份多条 HTML / Word / PDF / 截图，将即时拆解为下方独立共识卡片。
+                示例：同时拖入 <code>#1 · N2 · N2.s4 · 126 1224.md</code>、<code>#2 · N2 · N2.s3 · 126 1229.md</code>，或单份多条 HTML / Word / PDF / 截图，自动折叠收纳。
               </span>
             </div>
 
-            <div v-for="(item, idx) in consensusEntries" :key="item.uid" class="xch-cons-item">
-              <div v-if="item.source_filename || item.card_type || item.node_ref" class="xch-cons-meta">
+            <div
+              v-for="(item, idx) in consensusEntries"
+              :key="item.uid"
+              class="xch-cons-item"
+              :class="{ 'is-collapsed': !item.expanded }"
+            >
+              <!-- Compact 1-Line Collapsible Summary Bar (Default Collapsed for Imported Cards) -->
+              <div class="xch-cons-summary" @click="item.expanded = !item.expanded">
+                <span class="xch-fold-caret">{{ item.expanded ? '▾' : '▸' }}</span>
+                <span class="xch-cons-tag-pill">{{ item.tag || `#${idx + 1}` }}</span>
                 <span
                   v-if="item.card_type"
                   class="xch-cons-type"
@@ -161,40 +183,59 @@
                 >
                   {{ item.card_type }}
                 </span>
-                <span v-if="item.node_ref" class="xch-mono">{{ item.node_ref }}</span>
-                <span v-if="item.source_format" class="xch-cons-fmt">{{ String(item.source_format).toUpperCase() }}</span>
-                <span v-if="item.source_filename" class="xch-cons-fname" :title="item.source_filename">{{ item.source_filename }}</span>
-                <span v-if="item.assumptions_count" class="xch-mono">· 假设 {{ item.assumptions_count }}</span>
-                <span v-if="item.equations_count" class="xch-mono">· ∑{{ item.equations_count }}</span>
-                <span v-if="item.image_meta" class="xch-mono">· OCR {{ item.image_meta.ocr_chars || 0 }} 字</span>
+                <span class="xch-cons-sum-title" :title="item.title || item.source_filename">
+                  {{ item.title || item.source_filename || '未命名共识条目（点击展开编辑）' }}
+                </span>
+                <span class="xch-cons-status-mini" :class="`is-${String(item.status_hint || 'auto').toLowerCase()}`">
+                  {{ consensusStatusLabel(item.status_hint) }}
+                </span>
+                <button
+                  type="button"
+                  class="xch-cons-del"
+                  title="删除此条"
+                  @click.stop="removeConsensusEntry(idx)"
+                >
+                  ×
+                </button>
               </div>
 
-              <div class="xch-cons-row">
-                <input v-model="item.tag" type="text" class="xch-cons-tag" placeholder="#1" title="共识编号" />
-                <input v-model="item.title" type="text" class="xch-cons-title" placeholder="共识核心标题（拖拽自动抽取，可微调）" />
-                <input v-model.number="item.round_index" type="number" min="1" max="999" class="xch-cons-round" title="推进轮次" />
-                <select v-model="item.status_hint" class="xch-cons-status" title="节点生命状态">
-                  <option value="auto">自动识别</option>
-                  <option value="GO">● 鲜活突破</option>
-                  <option value="PENDING">推进中</option>
-                  <option value="NO_EFFECT">× 枯萎末梢</option>
-                  <option value="REOPEN">↻ 重激活新芽</option>
-                </select>
-                <button type="button" class="xch-cons-del" title="删除此条" @click="removeConsensusEntry(idx)">×</button>
-              </div>
+              <!-- Expanded Full Editable Card Body -->
+              <template v-if="item.expanded">
+                <div v-if="item.source_filename || item.node_ref || item.assumptions_count || item.equations_count || item.image_meta" class="xch-cons-meta">
+                  <span v-if="item.node_ref" class="xch-mono">{{ item.node_ref }}</span>
+                  <span v-if="item.source_format" class="xch-cons-fmt">{{ String(item.source_format).toUpperCase() }}</span>
+                  <span v-if="item.source_filename" class="xch-cons-fname" :title="item.source_filename">{{ item.source_filename }}</span>
+                  <span v-if="item.assumptions_count" class="xch-mono">· 假设 {{ item.assumptions_count }}</span>
+                  <span v-if="item.equations_count" class="xch-mono">· ∑{{ item.equations_count }}</span>
+                  <span v-if="item.image_meta" class="xch-mono">· OCR {{ item.image_meta.ocr_chars || 0 }} 字</span>
+                </div>
 
-              <div class="xch-cons-row-sub">
-                <input v-model="item.trunk_label" type="text" class="xch-cons-trunk" placeholder="所属彩色主干（如：空气射流·标度与波形 / M2主攻·多级逐级放大）" />
-              </div>
+                <div class="xch-cons-row">
+                  <input v-model="item.tag" type="text" class="xch-cons-tag" placeholder="#1" title="共识编号" />
+                  <input v-model="item.title" type="text" class="xch-cons-title" placeholder="共识核心标题（拖拽自动抽取，可微调）" />
+                  <input v-model.number="item.round_index" type="number" min="1" max="999" class="xch-cons-round" title="推进轮次" />
+                  <select v-model="item.status_hint" class="xch-cons-status" title="节点生命状态">
+                    <option value="auto">自动识别</option>
+                    <option value="GO">● 鲜活突破</option>
+                    <option value="PENDING">推进中</option>
+                    <option value="NO_EFFECT">× 枯萎末梢</option>
+                    <option value="REOPEN">↻ 重激活新芽</option>
+                  </select>
+                </div>
 
-              <div class="xch-cons-body-row" :class="{ 'has-thumb': !!item.previewDataUrl }">
-                <img v-if="item.previewDataUrl" :src="item.previewDataUrl" :alt="item.source_filename || item.tag" class="xch-cons-thumb" />
-                <textarea
-                  v-model="item.text"
-                  rows="3"
-                  placeholder="共识详情全文（拖拽文件后自动填充并清理界面杂项，支持直接校对 OCR 文本或补充公式）…"
-                ></textarea>
-              </div>
+                <div class="xch-cons-row-sub">
+                  <input v-model="item.trunk_label" type="text" class="xch-cons-trunk" placeholder="所属彩色主干（如：空气射流·标度与波形 / M2主攻·多级逐级放大）" />
+                </div>
+
+                <div class="xch-cons-body-row" :class="{ 'has-thumb': !!item.previewDataUrl }">
+                  <img v-if="item.previewDataUrl" :src="item.previewDataUrl" :alt="item.source_filename || item.tag" class="xch-cons-thumb" />
+                  <textarea
+                    v-model="item.text"
+                    rows="3"
+                    placeholder="共识详情全文（拖拽文件后自动填充并清理界面杂项，支持直接校对 OCR 文本或补充公式）…"
+                  ></textarea>
+                </div>
+              </template>
             </div>
           </div>
 
@@ -238,14 +279,24 @@
           </div>
         </div>
 
-        <!-- Rich Parsed Preview with KaTeX Equations + SymPy Audit + Tables -->
+        <!-- Rich Parsed Preview with KaTeX Equations + SymPy Audit + Tables (Default Collapsed) -->
         <div v-if="importPreview" class="xch-parsed">
-          <div class="xch-parsed-title">
-            <strong>解析预览：{{ importPreview.title }}</strong>
-            <span class="xch-mono">
-              主张 {{ (importPreview.claims || []).length }} · 公式 {{ (importPreview.equations || []).length }} · 表格 {{ (importPreview.tables || []).length }} · Spec {{ (importPreview.extracted_proposals || []).length }}
-            </span>
+          <div class="xch-parsed-title xch-fold-head" @click="importPreviewExpanded = !importPreviewExpanded">
+            <div class="xch-fold-title">
+              <span class="xch-fold-caret">{{ importPreviewExpanded ? '▾' : '▸' }}</span>
+              <strong :title="importPreview.title">解析预览：{{ shortLabel(importPreview.title, 36) }}</strong>
+            </div>
+            <div class="xch-fold-right">
+              <span class="xch-mono">
+                主张 {{ (importPreview.claims || []).length }} · 公式 {{ (importPreview.equations || []).length }} · 表格 {{ (importPreview.tables || []).length }}
+              </span>
+              <button type="button" class="xch-mini-btn" @click.stop="importPreviewExpanded = !importPreviewExpanded">
+                {{ importPreviewExpanded ? '收起' : '展开详情' }}
+              </button>
+            </div>
           </div>
+
+          <template v-if="importPreviewExpanded">
 
           <div v-if="(importPreview.bermuda_signals?.consensus_cards || []).length || (importPreview.bermuda_signals?.dead_ends || []).length" class="xch-math-alert is-info">
             <strong>百慕大结构化信号抽取：</strong>
@@ -314,6 +365,7 @@
               <MathText :text="cl" />
             </li>
           </ul>
+          </template>
         </div>
       </article>
 
@@ -330,8 +382,8 @@
               <span>焦点节点</span>
               <select v-model="exportCandidateId">
                 <option value="">整个项目（冻结硬约束 + 基线 + 公式）</option>
-                <option v-for="c in candidates" :key="c.candidate_id" :value="c.candidate_id">
-                  [{{ c.verdict || 'PENDING' }}] {{ c.name }}
+                <option v-for="c in candidates" :key="c.candidate_id" :value="c.candidate_id" :title="c.name">
+                  [{{ c.verdict || 'PENDING' }}] {{ shortLabel(c.name, 36) }}
                 </option>
               </select>
             </label>
@@ -401,11 +453,27 @@
           </div>
         </div>
 
-        <!-- Generated Briefing Preview (Token-Saving Short Prompt / KaTeX Rendered / Raw Markdown) -->
+        <!-- Generated Briefing Preview (Default Collapsed — click header to expand full text) -->
         <div v-if="exportResult" class="xch-preview">
-          <div class="xch-preview-bar">
-            <span class="xch-mono">{{ exportResult.filename_md }} · SHA {{ (exportResult.content_sha256 || '').slice(0, 10) }}</span>
-            <div class="xch-preview-btns">
+          <div class="xch-preview-bar xch-fold-head" @click="exportPreviewExpanded = !exportPreviewExpanded">
+            <div class="xch-fold-title">
+              <span class="xch-fold-caret">{{ exportPreviewExpanded ? '▾' : '▸' }}</span>
+              <span class="xch-mono xch-preview-fname" :title="exportResult.filename_md">
+                {{ exportResult.filename_md }} · SHA {{ (exportResult.content_sha256 || '').slice(0, 8) }}
+              </span>
+            </div>
+            <div class="xch-preview-btns" @click.stop>
+              <button type="button" class="xch-mini-btn is-accent" @click="copyActiveExport">
+                {{ previewMode === 'short' ? '📋 复制短引导单' : '📋 复制全文' }}
+              </button>
+              <button type="button" class="xch-mini-btn" @click="exportPreviewExpanded = !exportPreviewExpanded">
+                {{ exportPreviewExpanded ? '收起正文' : '展开正文' }}
+              </button>
+            </div>
+          </div>
+
+          <template v-if="exportPreviewExpanded">
+            <div class="xch-preview-mode-row">
               <button
                 v-if="exportResult.bermuda_short_prompt"
                 type="button"
@@ -431,28 +499,33 @@
               >
                 MD 源码
               </button>
-              <button type="button" class="xch-mini-btn" @click="copyActiveExport">
-                {{ previewMode === 'short' ? '📋 复制短引导单' : '📋 复制全文' }}
-              </button>
             </div>
-          </div>
-          <pre v-if="previewMode === 'short' && exportResult.bermuda_short_prompt" class="xch-code xch-code--short">{{ exportResult.bermuda_short_prompt }}</pre>
-          <div v-else-if="previewMode === 'rendered'" class="xch-rendered-box">
-            <MathText :text="exportResult.markdown" />
-          </div>
-          <pre v-else class="xch-code">{{ exportResult.markdown }}</pre>
+            <pre v-if="previewMode === 'short' && exportResult.bermuda_short_prompt" class="xch-code xch-code--short">{{ exportResult.bermuda_short_prompt }}</pre>
+            <div v-else-if="previewMode === 'rendered'" class="xch-rendered-box">
+              <MathText :text="exportResult.markdown" />
+            </div>
+            <pre v-else class="xch-code">{{ exportResult.markdown }}</pre>
+          </template>
         </div>
       </article>
     </div>
 
-    <!-- Bottom: 4-State Daily Cross-Verification Ledger -->
+    <!-- Bottom: 4-State Daily Cross-Verification Ledger (Both Bermuda IN & Phoenix OUT Default Collapsed) -->
     <section class="xch-ledger">
       <div class="xch-ledger-head">
         <div>
           <h3>日频双向互证台账（{{ filteredCheckpoints.length }} 条检查点）</h3>
-          <p class="xch-mini">每条导入与导出均绑定 Day 轮次、SHA-256 指纹、SymPy 数学表达式列表与四态裁决。</p>
+          <p class="xch-mini">每条导入与导出阶段报告默认折叠收纳，点击任意记录展开附件、公式与四态裁决。</p>
         </div>
         <div class="xch-ledger-filters">
+          <button
+            v-if="filteredCheckpoints.length"
+            type="button"
+            class="xch-fpill"
+            @click="toggleAllCheckpointsExpanded"
+          >
+            {{ allCheckpointsExpanded ? '全部折叠' : '展开全部' }}
+          </button>
           <button type="button" class="xch-fpill" :class="{ 'is-active': dayFilter === 'all' }" @click="dayFilter = 'all'">全部天数</button>
           <button type="button" class="xch-fpill" :class="{ 'is-active': dayFilter === 'active' }" @click="dayFilter = 'active'">仅 Day {{ activeDay }}</button>
           <button type="button" class="xch-fpill" :class="{ 'is-active': dirFilter === 'all' }" @click="dirFilter = 'all'">双向</button>
@@ -462,9 +535,15 @@
       </div>
 
       <div v-if="filteredCheckpoints.length" class="xch-ledger-list">
-        <article v-for="cp in filteredCheckpoints" :key="cp.checkpoint_id" class="xch-cp">
-          <div class="xch-cp-top">
+        <article
+          v-for="cp in filteredCheckpoints"
+          :key="cp.checkpoint_id"
+          class="xch-cp"
+          :class="{ 'is-collapsed': !isCheckpointExpanded(cp.checkpoint_id) }"
+        >
+          <div class="xch-cp-top xch-fold-head" @click="toggleCheckpointExpanded(cp.checkpoint_id)">
             <div class="xch-cp-left">
+              <span class="xch-fold-caret">{{ isCheckpointExpanded(cp.checkpoint_id) ? '▾' : '▸' }}</span>
               <span class="xch-day-tag">Day {{ cp.day_number || 1 }}</span>
               <span class="xch-dir-badge" :class="cp.direction === 'REVERSE_DIAGNOSIS_OUT' ? 'is-out' : 'is-in'">
                 {{ cp.direction === 'REVERSE_DIAGNOSIS_OUT' ? '↗ 导出校正' : '↙ 外部导回' }}
@@ -472,11 +551,16 @@
               <span class="xch-verdict-pill" :class="`is-${(cp.verdict_state || '').toLowerCase()}`">
                 {{ verdictShortLabel(cp.verdict_state) }}
               </span>
-              <strong>{{ cp.title }}</strong>
+              <strong class="xch-cp-title" :title="cp.title">{{ cp.title }}</strong>
             </div>
-            <span class="xch-mono">{{ cp.source_platform }} → {{ cp.target_platform }} · {{ (cp.content_sha256 || '').slice(0, 8) }}</span>
+            <span class="xch-mono xch-cp-meta-right">
+              <template v-if="cp.attachments?.length">📎{{ cp.attachments.length }} · </template>
+              <template v-if="(cp.equations || []).length">∑{{ cp.equations.length }} · </template>
+              {{ (cp.content_sha256 || '').slice(0, 8) }}
+            </span>
           </div>
 
+          <template v-if="isCheckpointExpanded(cp.checkpoint_id)">
           <div v-if="cp.attachments?.length" class="xch-att-row">
             <span v-for="(att, ai) in cp.attachments" :key="ai" class="xch-att-chip">
               📎 {{ att.filename }} [{{ String(att.format || '').toUpperCase() }}]
@@ -535,6 +619,7 @@
               </button>
             </div>
           </div>
+          </template>
         </article>
       </div>
 
@@ -598,7 +683,61 @@ const importRawText = ref('')
 const autoCreateCandidate = ref(true)
 const syncConsensusMemories = ref(true)
 const importPreview = ref(null)
+const importPreviewExpanded = ref(false)
+const exportPreviewExpanded = ref(false)
+const queuedFilesExpanded = ref(false)
+const expandedCheckpointIds = ref(new Set())
 const busyImport = ref(false)
+
+function shortLabel(raw, maxLen = 40) {
+  const s = String(raw || '').trim()
+  return s.length > maxLen ? `${s.slice(0, maxLen - 1)}…` : s
+}
+
+function consensusStatusLabel(hint) {
+  const map = {
+    GO: '● 鲜活突破',
+    NO_EFFECT: '× 枯萎末梢',
+    REOPEN: '↻ 重激活',
+    PENDING: '推进中',
+    auto: '自动识别',
+  }
+  return map[hint] || map[String(hint || '').toUpperCase()] || '自动识别'
+}
+
+const allConsensusExpanded = computed(
+  () => consensusEntries.value.length > 0 && consensusEntries.value.every((it) => Boolean(it.expanded)),
+)
+
+function toggleAllConsensusExpanded() {
+  const next = !allConsensusExpanded.value
+  for (const it of consensusEntries.value) {
+    it.expanded = next
+  }
+}
+
+function isCheckpointExpanded(cpId) {
+  return expandedCheckpointIds.value.has(cpId)
+}
+
+function toggleCheckpointExpanded(cpId) {
+  const next = new Set(expandedCheckpointIds.value)
+  if (next.has(cpId)) next.delete(cpId)
+  else next.add(cpId)
+  expandedCheckpointIds.value = next
+}
+
+const allCheckpointsExpanded = computed(
+  () => filteredCheckpoints.value.length > 0 && filteredCheckpoints.value.every((c) => expandedCheckpointIds.value.has(c.checkpoint_id)),
+)
+
+function toggleAllCheckpointsExpanded() {
+  if (allCheckpointsExpanded.value) {
+    expandedCheckpointIds.value = new Set()
+  } else {
+    expandedCheckpointIds.value = new Set(filteredCheckpoints.value.map((c) => c.checkpoint_id))
+  }
+}
 
 function addConsensusEntry() {
   const n = consensusEntries.value.length + 1
@@ -617,6 +756,7 @@ function addConsensusEntry() {
     equations_count: 0,
     image_meta: null,
     previewDataUrl: '',
+    expanded: true,
     text: '',
   })
 }
@@ -843,11 +983,13 @@ async function ingestConsensusFileList(fileList) {
         equations_count: Number(card.equations_count || 0),
         image_meta: card.image_meta || null,
         previewDataUrl: thumbByName.get(card.source_filename || '') || '',
+        expanded: false,
         text: card.text || card.raw_text || '',
       })
     }
     importPreview.value = null
-    localNotice.value = `已从 ${res.total_files || payloadFiles.length} 份文件自动拆分为 ${items.length} 条独立共识卡片，可直接微调后入库同步至 Phoenix 共识池与画布。`
+    importPreviewExpanded.value = false
+    localNotice.value = `已从 ${res.total_files || payloadFiles.length} 份文件自动拆分为 ${items.length} 条独立共识（默认折叠，点击单条可展开微调），确认后入库同步至 Phoenix 共识池与画布。`
   } catch (err) {
     localError.value = err?.message || '解析并拆分百慕大共识文件失败'
   } finally {
@@ -893,8 +1035,9 @@ async function previewImport() {
       day_number: activeDay.value,
     })
     importPreview.value = res.parsed || null
+    importPreviewExpanded.value = false
     const cCards = (res.parsed?.bermuda_signals?.consensus_cards || []).length
-    localNotice.value = `解析完成：识别 ${(res.parsed?.equations || []).length} 个数学表达式、${(res.parsed?.tables || []).length} 张数据表${cCards ? `、${cCards} 条百慕大共识卡片` : ''}、${(res.parsed?.extracted_proposals || []).length} 个可执行 Spec。`
+    localNotice.value = `解析完成（默认折叠，点下方解析预览栏展开）：识别 ${(res.parsed?.equations || []).length} 个数学表达式、${(res.parsed?.tables || []).length} 张数据表${cCards ? `、${cCards} 条百慕大共识卡片` : ''}、${(res.parsed?.extracted_proposals || []).length} 个可执行 Spec。`
   } catch (err) {
     localError.value = err?.message || '解析多格式文档失败'
   } finally {
@@ -952,8 +1095,9 @@ async function generateExport() {
       persist: true,
     })
     exportResult.value = res
+    exportPreviewExpanded.value = false
     previewMode.value = res.bermuda_short_prompt ? 'short' : 'rendered'
-    localNotice.value = `已生成 Day ${activeDay.value + 1} 短引导单与完整互证简报，可直接复制贴给百慕大或点击下方 6 格式下载。`
+    localNotice.value = `已生成 Day ${activeDay.value + 1} 短引导单与完整归档简报（默认折叠，可直接一键复制或点击展开正文）。`
     emit('updated')
   } catch (err) {
     localError.value = err?.message || '生成导出简报失败'
@@ -1069,7 +1213,10 @@ function promoteToMemory(cp) {
   --x-warn: #d97706;
   --x-warn-soft: rgba(217, 119, 6, 0.12);
   padding: 22px 26px 44px;
+  width: 100%;
   max-width: 1400px;
+  min-width: 0;
+  box-sizing: border-box;
   margin: 0 auto;
   color: var(--x-ink);
   display: flex;
@@ -1232,8 +1379,11 @@ function promoteToMemory(cp) {
 
 .xch-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
   gap: 16px;
+  width: 100%;
+  min-width: 0;
 }
 
 .xch-card {
@@ -1244,6 +1394,10 @@ function promoteToMemory(cp) {
   display: flex;
   flex-direction: column;
   gap: 13px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .xch-card-head h3 {
@@ -1275,12 +1429,14 @@ function promoteToMemory(cp) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 .xch-row-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
+  min-width: 0;
 }
 
 .xch-field {
@@ -1290,16 +1446,26 @@ function promoteToMemory(cp) {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--x-muted);
+  min-width: 0;
 }
 
 .xch-field select,
 .xch-field textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   border-radius: 9px !important;
   border: 1px solid var(--x-border-strong) !important;
   background: var(--x-surface-alt) !important;
   color: var(--x-ink) !important;
   padding: 8px 10px !important;
   font-size: 13px !important;
+}
+
+.xch-field select {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .xch-dropzone {
@@ -1421,8 +1587,9 @@ function promoteToMemory(cp) {
 
 .xch-fmt-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px;
+  min-width: 0;
 }
 
 .xch-fmt-btn {
@@ -1437,6 +1604,8 @@ function promoteToMemory(cp) {
   color: var(--x-ink);
   text-align: left;
   transition: all 0.14s ease;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .xch-fmt-btn strong {
@@ -1517,6 +1686,10 @@ function promoteToMemory(cp) {
   font-family: var(--mono);
   font-size: 12px;
   max-height: 240px;
+  max-width: 100%;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
   overflow: auto;
 }
 
@@ -1696,6 +1869,9 @@ function promoteToMemory(cp) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .xch-cp-top {
@@ -1703,14 +1879,20 @@ function promoteToMemory(cp) {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .xch-cp-left {
   display: flex;
   align-items: center;
   gap: 7px;
-  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.xch-cp-left > span {
+  flex-shrink: 0;
 }
 
 .xch-day-tag {
@@ -2019,9 +2201,163 @@ function promoteToMemory(cp) {
 
 .xch-cons-row {
   display: grid;
-  grid-template-columns: 58px 1fr 62px 116px 26px;
+  grid-template-columns: 56px minmax(0, 1fr) 58px 112px;
   gap: 6px;
   align-items: center;
+  min-width: 0;
+}
+
+.xch-collapsible-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.xch-fold-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface);
+  color: var(--x-ink);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.xch-fold-head {
+  cursor: pointer;
+  user-select: none;
+}
+
+.xch-fold-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.xch-fold-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.xch-fold-caret {
+  display: inline-block;
+  width: 12px;
+  text-align: center;
+  color: var(--x-accent);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.xch-cons-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.xch-cons-item.is-collapsed {
+  padding: 6px 8px;
+}
+
+.xch-cons-item.is-collapsed:hover {
+  border-color: var(--x-accent);
+}
+
+.xch-cons-tag-pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--x-surface-alt);
+  border: 1px solid var(--x-border-strong);
+  color: var(--x-ink);
+  flex-shrink: 0;
+}
+
+.xch-cons-sum-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--x-ink);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xch-cons-status-mini {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--x-surface-alt);
+  color: var(--x-muted);
+  flex-shrink: 0;
+}
+
+.xch-cons-status-mini.is-go,
+.xch-cons-status-mini.is-reopen {
+  background: var(--x-go-soft);
+  color: var(--x-go);
+}
+
+.xch-cons-status-mini.is-no_effect {
+  background: var(--x-bad-soft);
+  color: var(--x-bad);
+}
+
+.xch-preview-fname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.xch-preview-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.xch-chip-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xch-cp.is-collapsed {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.xch-cp.is-collapsed:hover {
+  border-color: var(--x-accent);
+}
+
+.xch-cp-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xch-cp-meta-right {
+  flex-shrink: 0;
 }
 
 .xch-cons-row input,
