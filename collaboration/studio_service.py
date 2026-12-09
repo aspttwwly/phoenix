@@ -4163,6 +4163,404 @@ class StudioService:
             conn.commit()
         return {"checkpoint": updated}
 
+    @staticmethod
+    def _build_exchange_ai_review_prompt(
+        *,
+        quest: dict[str, Any],
+        day_number: int,
+        candidates: list[dict[str, Any]],
+        memories: list[dict[str, Any]],
+        checkpoints: list[dict[str, Any]],
+        focus_candidate: dict[str, Any] | None,
+        draft_text: str,
+        draft_consensus: list[dict[str, Any]],
+        draft_filenames: list[str],
+        extra_instruction: str,
+    ) -> str:
+        rev = quest.get("revision") or 1
+        title = quest.get("title") or quest.get("project_title") or "未命名课题"
+        objective = str(quest.get("objective") or "").strip()
+        hard_constraints = [str(x).strip() for x in (quest.get("hard_constraints") or []) if str(x).strip()]
+        vcfg = quest.get("verifier_config") or {}
+        v_constraints = [c for c in (vcfg.get("constraints") or []) if isinstance(c, dict)]
+        min_margin = float((quest.get("gates") or {}).get("min_margin_pct", vcfg.get("min_margin_pct", 5.0)))
+
+        lines: list[str] = [
+            "你是 Phoenix Research Studio 的资深跨学科红队审稿与物理/工程第一性原理核验专家。",
+            "请深度审阅以下外部科研平台（如阿里百慕大）的阶段性产出、共识条目与数学推导，执行严格红队挑刺与核验，",
+            f"并直接起草面向 Day {day_number + 1} 的「STOP 剪枝令」与「TARGET 次日求解靶点」反馈草稿。",
+            "",
+            "【审核铁律】",
+            "1. 零盲信：绝不轻信报告自报结论，优先审查量纲一致、能量/动量/质量守恒、隐含假设、工艺容差裕度与遗漏的硬边界。",
+            "2. 紧扣契约：每条质疑尽量指明受影响的契约硬约束字段名（metrics.*）与数量级差距。",
+            "3. 节省 Token：STOP 剪枝令必须果断叫停已证伪、低收益或越界方向；TARGET 必须具体、可计算、给出算力分配与必填 JSON spec 指标。",
+            "",
+            f"## 一、课题目标与冻结契约（Contract v{rev}）",
+            f"- 课题：{title}",
+            f"- 目标：{objective}",
+            f"- 最小工程安全裕度要求：>= {min_margin:.1f}%",
+        ]
+        if hard_constraints:
+            lines.append("- 硬约束条款：")
+            for idx, hc in enumerate(hard_constraints[:10], 1):
+                lines.append(f"  {idx}. {hc}")
+        if v_constraints:
+            lines.append("- Phoenix 确定性验真器指标红线：")
+            for c in v_constraints[:16]:
+                op = c.get("op") or "<="
+                lim = c.get("limit", f"[{c.get('low')}, {c.get('high')}]")
+                unit = c.get("unit") or ""
+                hard_tag = "硬红线" if c.get("hard", True) else "软目标"
+                lines.append(f"  - `{c.get('metric')}`（{c.get('label') or c.get('metric')}）：{op} {lim} {unit} [{hard_tag}]".strip())
+
+        if focus_candidate:
+            lines.extend([
+                "",
+                "## 二、当前选定焦点节点",
+                f"- 名称：{focus_candidate.get('name')} | 裁决：{focus_candidate.get('verdict')} | 得分：{focus_candidate.get('score')}",
+                f"- 摘要：{str(focus_candidate.get('hypothesis') or focus_candidate.get('summary') or '')[:600]}",
+            ])
+
+        if candidates:
+            lines.extend(["", "## 三、画布最新候选验真快照（Top 8）"])
+            for c in candidates[:8]:
+                vr = c.get("verifier_result") or {}
+                fails = "; ".join((vr.get("failure_reasons") or [])[:2])
+                lines.append(
+                    f"- [{c.get('verdict') or 'PENDING'} · {c.get('score', 0)}] {str(c.get('name') or '')[:90]}"
+                    + (f" | 拦截/问题：{fails[:180]}" if fails else "")
+                )
+
+        pitfalls = [m for m in memories if str(m.get("kind") or "").lower() in {"pitfall", "falsified", "dead_end", "anti_pattern"}]
+        cons_mems = [m for m in memories if m not in pitfalls]
+        if pitfalls:
+            lines.extend(["", "## 四、已证伪禁区 / 历史避坑（Top 8）"])
+            for m in pitfalls[:8]:
+                lines.append(f"- × {str(m.get('title') or m.get('memory_key') or '')[:90]}：{str(m.get('content') or '')[:220]}")
+        if cons_mems:
+            lines.extend(["", "## 五、已沉淀共识记忆（Top 10）"])
+            for m in cons_mems[:10]:
+                lines.append(f"- ✓ {str(m.get('title') or m.get('memory_key') or '')[:90]}：{str(m.get('content') or '')[:220]}")
+
+        lines.extend(["", f"## 六、本轮待审阅的外部产出（Day {day_number}）"])
+        budget_chars = 16000
+        used_chars = 0
+
+        if draft_consensus:
+            lines.append(f"### 6.1 暂存共识池条目（{len(draft_consensus)} 条）")
+            for idx, item in enumerate(draft_consensus[:20], 1):
+                tag = str(item.get("tag") or f"#{idx}").strip()
+                ctitle = str(item.get("title") or "").strip()
+                ctype = str(item.get("card_type") or "").strip()
+                body = str(item.get("text") or "").strip()[:800]
+                block = f"- {tag} [{ctype or '共识'}] {ctitle}\n  {body}"
+                if used_chars + len(block) > budget_chars:
+                    break
+                lines.append(block)
+                used_chars += len(block)
+
+        if draft_text.strip():
+            rem = max(1200, min(6500, budget_chars - used_chars))
+            fnames = ", ".join(draft_filenames[:8]) if draft_filenames else "粘贴文本"
+            lines.append(f"### 6.2 暂存报告 / 上传文件正文（{fnames}）")
+            snippet = draft_text.strip()[:rem]
+            lines.append(snippet)
+            used_chars += len(snippet)
+
+        if checkpoints:
+            lines.append(f"### 6.3 互证台账已入库记录（{len(checkpoints)} 条）")
+            for cp in checkpoints[:6]:
+                rem = budget_chars - used_chars
+                if rem < 400:
+                    break
+                cp_title = str(cp.get("title") or cp.get("checkpoint_id") or "")
+                cp_day = cp.get("day_number") or day_number
+                cp_verdict = cp.get("verdict_state") or "PENDING"
+                claims = [str(x).strip() for x in (cp.get("claims") or [])[:6] if str(x).strip()]
+                eqs = [str(e.get("latex") or "").strip() for e in (cp.get("equations") or [])[:6] if isinstance(e, dict) and str(e.get("latex") or "").strip()]
+                raw_excerpt = str(cp.get("content") or cp.get("summary") or "").strip()[: min(2400, rem)]
+                chunk_lines = [f"#### [Day {cp_day} · {cp_verdict}] {cp_title}"]
+                if claims:
+                    chunk_lines.append("核心主张：" + " | ".join(claims))
+                if eqs:
+                    chunk_lines.append("关键公式：" + " ; ".join(eqs))
+                if raw_excerpt:
+                    chunk_lines.append("原文摘录：\n" + raw_excerpt)
+                block = "\n".join(chunk_lines)
+                lines.append(block)
+                used_chars += len(block)
+
+        if extra_instruction.strip():
+            lines.extend(["", "## 七、科学家特别关注的审核重点", extra_instruction.strip()])
+
+        lines.extend([
+            "",
+            "## 八、严格输出格式（必须输出单个 ```json ... ``` 代码块）",
+            "请只输出严格合法的 JSON（用 ```json ... ``` 包裹），字段定义如下：",
+            "```json",
+            "{",
+            '  "executive_summary": "2-4句精炼总评：本轮核心进展、已证实部分、最致命的红队隐患与整体方向判断",',
+            '  "consensus_comprehension": [',
+            '    {"tag": "#10", "title": "共识短标题", "meaning": "第一性原理物理/逻辑实质解读", "trust_level": "verified|conditional|disputed|falsified", "evidence_note": "适用条件或边界约束"}',
+            "  ],",
+            '  "redteam_findings": [',
+            '    {"severity": "critical|warning|info", "title": "抓出的具体漏洞/隐藏假设/量纲风险", "detail": "定量推导或工程核验依据", "affected_metric": "对应契约字段名或空串"}',
+            "  ],",
+            '  "verdict_recommendations": [',
+            '    {"target": "方案或报告名", "recommended_verdict": "GO|RE_ESTIMATE|FAIL_CLOSED|NO_EFFECT|CONFIRMED|DISPUTED", "reason": "简明裁决理由"}',
+            "  ],",
+            '  "stop_directives": [',
+            '    "STOP 具体叫停项1（注明为何停以节省明日 Token）",',
+            '    "STOP 具体叫停项2"',
+            "  ],",
+            f'  "target_question": "面向 Day {day_number + 1} 的完整 TARGET 校正与求解指令（分 TARGET 1/2/3、含算力占比、支持 LaTeX 公式并明确要求输出契约全部必填 JSON spec 指标）",',
+            '  "suggested_focus_title": "建议明日聚焦的主干方向标题"',
+            "}",
+            "```",
+        ])
+        return "\n".join(lines)
+
+    @staticmethod
+    def _parse_exchange_ai_review_output(raw_text: str) -> tuple[dict[str, Any], str]:
+        cleaned = str(raw_text or "").strip()
+        try:
+            obj = _extract_json_object(cleaned)
+            parse_mode = "json"
+        except CollaborationError:
+            # Graceful Markdown fallback so model prose still yields usable STOP/TARGET drafts
+            parse_mode = "markdown_fallback"
+            stop_lines: list[str] = []
+            target_chunks: list[str] = []
+            mode = ""
+            for ln in cleaned.splitlines():
+                s = ln.strip()
+                if re.search(r"(^#+\s*.*STOP|【STOP|STOP\s*剪枝)", s, flags=re.IGNORECASE):
+                    mode = "stop"
+                    continue
+                if re.search(r"(^#+\s*.*TARGET|【TARGET|TARGET\s*明日|次日靶点)", s, flags=re.IGNORECASE):
+                    mode = "target"
+                    continue
+                if mode == "stop" and s:
+                    if s.startswith("#"):
+                        mode = ""
+                    else:
+                        stop_lines.append(re.sub(r"^[-*•\d.)、\s]+", "", s))
+                elif mode == "target" and s:
+                    target_chunks.append(s)
+            obj = {
+                "executive_summary": cleaned[:700],
+                "consensus_comprehension": [],
+                "redteam_findings": [],
+                "verdict_recommendations": [],
+                "stop_directives": stop_lines[:8],
+                "target_question": "\n".join(target_chunks).strip() or cleaned[-1200:],
+                "suggested_focus_title": "",
+            }
+
+        def _norm_trust(val: Any) -> str:
+            s = str(val or "conditional").strip().lower()
+            return s if s in {"verified", "conditional", "disputed", "falsified"} else "conditional"
+
+        def _norm_sev(val: Any) -> str:
+            s = str(val or "warning").strip().lower()
+            if s in {"high", "blocker", "fatal", "error"}:
+                return "critical"
+            return s if s in {"critical", "warning", "info"} else "warning"
+
+        raw_cons = obj.get("consensus_comprehension")
+        cons_list: list[dict[str, Any]] = []
+        if isinstance(raw_cons, list):
+            for it in raw_cons[:20]:
+                if isinstance(it, dict):
+                    cons_list.append({
+                        "tag": str(it.get("tag") or "").strip()[:32],
+                        "title": str(it.get("title") or "").strip()[:160],
+                        "meaning": str(it.get("meaning") or it.get("summary") or "").strip()[:1200],
+                        "trust_level": _norm_trust(it.get("trust_level")),
+                        "evidence_note": str(it.get("evidence_note") or "").strip()[:600],
+                    })
+                elif isinstance(it, str) and it.strip():
+                    cons_list.append({"tag": "", "title": it.strip()[:80], "meaning": it.strip()[:800], "trust_level": "conditional", "evidence_note": ""})
+
+        raw_findings = obj.get("redteam_findings")
+        findings_list: list[dict[str, Any]] = []
+        if isinstance(raw_findings, list):
+            for it in raw_findings[:20]:
+                if isinstance(it, dict):
+                    findings_list.append({
+                        "severity": _norm_sev(it.get("severity")),
+                        "title": str(it.get("title") or "").strip()[:180],
+                        "detail": str(it.get("detail") or it.get("description") or "").strip()[:1600],
+                        "affected_metric": str(it.get("affected_metric") or "").strip()[:80],
+                    })
+                elif isinstance(it, str) and it.strip():
+                    findings_list.append({"severity": "warning", "title": it.strip()[:120], "detail": it.strip()[:1000], "affected_metric": ""})
+
+        raw_verdicts = obj.get("verdict_recommendations")
+        verdicts_list: list[dict[str, Any]] = []
+        if isinstance(raw_verdicts, list):
+            for it in raw_verdicts[:12]:
+                if isinstance(it, dict):
+                    verdicts_list.append({
+                        "target": str(it.get("target") or "").strip()[:160],
+                        "recommended_verdict": str(it.get("recommended_verdict") or it.get("verdict") or "RE_ESTIMATE").strip().upper()[:32],
+                        "reason": str(it.get("reason") or "").strip()[:600],
+                    })
+
+        raw_stops = obj.get("stop_directives")
+        stops_list: list[str] = []
+        if isinstance(raw_stops, list):
+            stops_list = [str(x).strip() for x in raw_stops if str(x).strip()][:12]
+        elif isinstance(raw_stops, str) and raw_stops.strip():
+            stops_list = [ln.strip() for ln in raw_stops.splitlines() if ln.strip()][:12]
+
+        target_q = obj.get("target_question")
+        if isinstance(target_q, list):
+            target_q_str = "\n".join(str(x).strip() for x in target_q if str(x).strip())
+        else:
+            target_q_str = str(target_q or "").strip()
+
+        normalized = {
+            "executive_summary": str(obj.get("executive_summary") or "").strip()[:2400],
+            "consensus_comprehension": cons_list,
+            "redteam_findings": findings_list,
+            "verdict_recommendations": verdicts_list,
+            "stop_directives": stops_list,
+            "stop_directives_text": "\n".join(stops_list),
+            "target_question": target_q_str[:6000],
+            "suggested_focus_title": str(obj.get("suggested_focus_title") or "").strip()[:160],
+            "raw_response": cleaned,
+        }
+        return normalized, parse_mode
+
+    def review_research_exchange_with_model(
+        self,
+        quest_id: str,
+        *,
+        route_id: str,
+        day_number: int = 1,
+        scope: str = "both",
+        checkpoint_ids: list[str] | None = None,
+        candidate_id: str | None = None,
+        raw_text: str = "",
+        consensus_items: list[dict[str, Any]] | None = None,
+        files: list[dict[str, Any]] | None = None,
+        extra_instruction: str = "",
+        timeout_seconds: int = 180,
+        actor: str = "local_owner",
+    ) -> dict[str, Any]:
+        """Use any configured Studio model route (GPT/DeepSeek/Qwen/manual Gemini) to red-team review
+        imported Bermuda logs & consensus points and auto-draft right-column STOP/TARGET feedback."""
+        route = self._find_route(route_id)
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        candidates = detail["candidates"]
+        memories = detail["memories"]
+        eff_day = max(1, int(day_number or 1))
+        eff_scope = scope if scope in {"ledger", "draft", "both"} else "both"
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            all_checkpoints = list_exchange_checkpoints(conn, quest_id, limit=80)
+
+        selected_checkpoints: list[dict[str, Any]] = []
+        if checkpoint_ids:
+            wanted = {str(x).strip() for x in checkpoint_ids if str(x).strip()}
+            selected_checkpoints = [cp for cp in all_checkpoints if cp.get("checkpoint_id") in wanted]
+        elif eff_scope in {"ledger", "both"}:
+            inbound = [cp for cp in all_checkpoints if cp.get("direction") == "FORWARD_DERIVATION_IN"]
+            day_hits = [cp for cp in inbound if int(cp.get("day_number") or 0) == eff_day]
+            selected_checkpoints = day_hits if day_hits else inbound[:3]
+
+        draft_text = ""
+        draft_filenames: list[str] = []
+        draft_consensus = [it for it in (consensus_items or []) if isinstance(it, dict) and (str(it.get("text") or "").strip() or str(it.get("title") or "").strip())]
+        if eff_scope in {"draft", "both"} and (files or str(raw_text or "").strip() or draft_consensus):
+            merged_text, _eqs, _tbls, _props, attachments, _decoded = self._decode_uploaded_batch(
+                files or [],
+                raw_text=str(raw_text or ""),
+                consensus_items=draft_consensus,
+            )
+            draft_text = merged_text
+            draft_filenames = [str(a.get("filename") or "") for a in attachments if a.get("filename")]
+
+        if not selected_checkpoints and not draft_text.strip() and not draft_consensus:
+            raise _err(
+                "empty_review_context",
+                "当前没有可供模型审阅的材料：请先在左侧拖入报告/共识文件，或切换至已有入库记录的 Day 轮次。",
+                422,
+            )
+
+        focus_candidate = next((c for c in candidates if c.get("candidate_id") == candidate_id), None) if candidate_id else None
+        prompt = self._build_exchange_ai_review_prompt(
+            quest=quest,
+            day_number=eff_day,
+            candidates=candidates,
+            memories=memories,
+            checkpoints=selected_checkpoints,
+            focus_candidate=focus_candidate,
+            draft_text=draft_text,
+            draft_consensus=draft_consensus,
+            draft_filenames=draft_filenames,
+            extra_instruction=str(extra_instruction or ""),
+        )
+        context_stats = {
+            "day_number": eff_day,
+            "scope": eff_scope,
+            "contract_revision": quest.get("revision") or 1,
+            "checkpoints_reviewed": len(selected_checkpoints),
+            "checkpoint_titles": [str(cp.get("title") or cp.get("checkpoint_id") or "") for cp in selected_checkpoints[:6]],
+            "draft_files_count": len(draft_filenames),
+            "draft_filenames": draft_filenames[:8],
+            "consensus_items_count": len(draft_consensus),
+            "prompt_chars": len(prompt),
+        }
+
+        if route["dispatch_mode"] == "manual_handoff":
+            return {
+                "quest_id": quest_id,
+                "mode": "manual_packet",
+                "dispatch_mode": "manual_handoff",
+                "day_number": eff_day,
+                "route": {
+                    "route_id": route["route_id"],
+                    "route_label": f"{route['display_model']} · {route['client_name']}",
+                    "requested_model": route.get("requested_model"),
+                    "actual_model_display": "人工接手",
+                },
+                "context_stats": context_stats,
+                "manual_prompt": prompt,
+                "review": None,
+            }
+
+        receipt = self._invoke_route(
+            route_id,
+            prompt,
+            quest_id=quest_id,
+            role="reviewer",
+            timeout_seconds=max(30, min(420, int(timeout_seconds or 180))),
+        )
+        review_obj, parse_mode = self._parse_exchange_ai_review_output(receipt.get("text") or "")
+        return {
+            "quest_id": quest_id,
+            "mode": "automatic_review",
+            "dispatch_mode": "automatic",
+            "parse_mode": parse_mode,
+            "day_number": eff_day,
+            "route": {
+                "route_id": receipt["route_id"],
+                "route_label": receipt["route_label"],
+                "requested_model": receipt.get("requested_model"),
+                "actual_model": receipt.get("actual_model"),
+                "actual_model_display": receipt.get("actual_model_display") or "未确认",
+                "elapsed_seconds": receipt.get("elapsed_seconds"),
+                "cost_usd": receipt.get("cost_usd"),
+                "receipt_id": receipt.get("receipt_id"),
+            },
+            "context_stats": context_stats,
+            "review": review_obj,
+        }
+
     # ── Embedded Project Research Diary (Markdown + KaTeX + Auto-Snapshot) ──
 
     def _diary_dir(self) -> Path:

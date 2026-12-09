@@ -346,6 +346,7 @@
           :candidates="candidates"
           :checkpoints="exchangeCheckpoints"
           :daily-relay="dailyRelay"
+          :routes="routes"
           :focus-candidate-id="exchangeFocusCandidateId"
           @updated="refreshAll"
           @locate-candidate="jumpToCandidate"

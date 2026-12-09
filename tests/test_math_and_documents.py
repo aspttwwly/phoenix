@@ -413,6 +413,161 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
             self.assertEqual(mem_kinds["#2"], "finding")
             self.assertEqual(mem_kinds["#5"], "failure")
 
+    def test_exchange_multi_model_ai_redteam_review(self):
+        from fastapi.testclient import TestClient
+        from collaboration.studio_service import StudioService
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+        from web.api.routers.studio import get_studio_service
+
+        calls: list[dict] = []
+
+        def fake_invoker(**kwargs):
+            calls.append(kwargs)
+            rid = kwargs["route_id"]
+            if rid == "codex-astra-discussion":
+                payload = {
+                    "executive_summary": "G.2 海平面 1kPa 引气存在严重内部拥塞陷阱，建议切换 11km 冷外涵道 PR=2.2–3.0。",
+                    "consensus_comprehension": [
+                        {
+                            "tag": "#13",
+                            "title": "ZNMF 热流封顶",
+                            "meaning": "500 W/m² 下纯 ZNMF 上限仅 8.31 Pa，无法触及 Tier-2。",
+                            "trust_level": "verified",
+                            "evidence_note": "能量守恒 + P_e ~ C_mu^(3/2)",
+                        }
+                    ],
+                    "redteam_findings": [
+                        {
+                            "severity": "critical",
+                            "title": "1 kPa 低压头导致内部风道 Ma=0.90 拥塞",
+                            "detail": "3.72 kg/(s·m²) 在 10mm 蒙皮输运 1m 处流速 310 m/s。",
+                            "affected_metric": "internal_duct_mach",
+                        }
+                    ],
+                    "verdict_recommendations": [
+                        {"target": "G.2", "recommended_verdict": "FAIL_CLOSED", "reason": "缺 low_end 且内部拥塞"}
+                    ],
+                    "stop_directives": ["STOP 海平面 1kPa 不可压缩鼓风机建模", "STOP 纯封闭 ZNMF 冲 Tier-2"],
+                    "target_question": "TARGET 1: 切换至 11km 冷涵道 PR=2.2–3.0 并校验 Fanno 摩阻；TARGET 2: 证成 low_end >= 0.95。",
+                    "suggested_focus_title": "11km 冷涵道引气 × Coanda 先导比例阀",
+                }
+                return {
+                    "receipt_id": "sturun_gpt_1",
+                    "route_id": rid,
+                    "route_label": "GPT 6.2 Astra · Codex",
+                    "requested_model": "gpt-6.2-astra",
+                    "actual_model": "gpt-6.2-astra",
+                    "actual_model_display": "gpt-6.2-astra",
+                    "elapsed_seconds": 4.2,
+                    "cost_usd": 0.0,
+                    "text": f"```json\n{json.dumps(payload, ensure_ascii=False)}\n```",
+                }
+            # Fallback Markdown prose response for DeepSeek route
+            return {
+                "receipt_id": "sturun_ds_2",
+                "route_id": rid,
+                "route_label": "DeepSeek V4.1 Flash · DeepSeek Harness",
+                "requested_model": "deepseek-flash",
+                "actual_model": "deepseek-flash",
+                "actual_model_display": "deepseek-flash",
+                "elapsed_seconds": 2.1,
+                "cost_usd": 0.001,
+                "text": (
+                    "### 总评\n已审阅材料，发现海平面模型越界。\n\n"
+                    "### STOP 剪枝令\n- 停止海平面 1kPa 建模\n- 停止无源多级引射\n\n"
+                    "### TARGET 明日靶点\n1. 在 11km/Ma0.85 下验证 PR=2.2 可压缩引气。\n2. 补齐 low_end_continuity。"
+                ),
+            }
+
+        svc = StudioService(self.store, Path(__file__).resolve().parents[1], route_invoker=fake_invoker)
+        q = svc.create_quest(title="AI 红队审阅测试", domain="physics", template_id="physics_envelope_inverse")
+        qid = q["quest_id"]
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        app.dependency_overrides[get_studio_service] = lambda: svc
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_studio_service, None))
+
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+            seq = 0
+
+            def hdr() -> dict[str, str]:
+                nonlocal seq
+                seq += 1
+                return {"X-Phoenix-CSRF": csrf, "Idempotency-Key": f"ai-rev-{seq}"}
+
+            # 1) Empty context -> 422 Fail-Closed
+            r_empty = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/ai-review",
+                json={"route_id": "codex-astra-discussion", "day_number": 4, "scope": "both"},
+                headers=hdr(),
+            )
+            self.assertEqual(r_empty.status_code, 422)
+
+            # 2) Automatic JSON review via GPT 6.2 Astra with draft consensus + raw text
+            r_gpt = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/ai-review",
+                json={
+                    "route_id": "codex-astra-discussion",
+                    "day_number": 4,
+                    "scope": "draft",
+                    "raw_text": "G.2 开放引气案：海平面 Δp_b=1 kPa，引气率 3.72 kg/(s·m²)，σ_F=144.2 Pa。",
+                    "consensus_items": [
+                        {"tag": "#13", "title": "ZNMF 热流上限", "card_type": "否定性结果", "text": "500 W/m² 下纯 ZNMF <= 8.31 Pa。"}
+                    ],
+                    "extra_instruction": "重点核查内部导气是否拥塞",
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_gpt.status_code, 200, r_gpt.text)
+            body = r_gpt.json()
+            self.assertEqual(body["mode"], "automatic_review")
+            self.assertEqual(body["parse_mode"], "json")
+            self.assertEqual(body["route"]["route_id"], "codex-astra-discussion")
+            self.assertEqual(body["review"]["redteam_findings"][0]["severity"], "critical")
+            self.assertIn("STOP 海平面 1kPa", body["review"]["stop_directives_text"])
+            self.assertIn("PR=2.2", body["review"]["target_question"])
+            self.assertIn("重点核查内部导气是否拥塞", calls[-1]["prompt"])
+
+            # 3) Switch route to DeepSeek Flash + test graceful Markdown prose fallback
+            r_ds = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/ai-review",
+                json={
+                    "route_id": "dsh-deepseek-flash",
+                    "day_number": 4,
+                    "scope": "draft",
+                    "raw_text": "Day 4 报告摘要",
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_ds.status_code, 200, r_ds.text)
+            ds_body = r_ds.json()
+            self.assertEqual(ds_body["parse_mode"], "markdown_fallback")
+            self.assertIn("停止海平面 1kPa 建模", ds_body["review"]["stop_directives_text"])
+            self.assertIn("PR=2.2", ds_body["review"]["target_question"])
+
+            # 4) Manual handoff route (Gemini 4 Neon) -> returns copyable prompt packet without calling invoker
+            prev_calls = len(calls)
+            r_manual = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/ai-review",
+                json={
+                    "route_id": "antigravity-gemini-4-neon",
+                    "day_number": 4,
+                    "scope": "draft",
+                    "raw_text": "Day 4 报告摘要",
+                },
+                headers=hdr(),
+            )
+            self.assertEqual(r_manual.status_code, 200, r_manual.text)
+            m_body = r_manual.json()
+            self.assertEqual(m_body["mode"], "manual_packet")
+            self.assertEqual(len(calls), prev_calls)
+            self.assertIn("审核铁律", m_body["manual_prompt"])
+
 
 if __name__ == "__main__":
     unittest.main()

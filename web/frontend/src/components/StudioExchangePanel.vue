@@ -403,6 +403,188 @@
             <label><input v-model="includeConsensus" type="checkbox" /> 附已证实共识机理</label>
           </div>
 
+          <!-- Multi-Model AI Red-Team Review & Auto-Draft Box (GPT / DeepSeek / Qwen / Manual Gemini) -->
+          <div class="xch-ai-box">
+            <div class="xch-ai-head">
+              <div>
+                <strong>🧠 多模型红队审阅与反馈草拟（指定审核模型）</strong>
+                <span class="xch-ai-sub">
+                  选定模型深度理解百慕大日志与共识点 → 对照契约 v{{ quest?.revision || 1 }} 红队抓漏核验 → 自动填好下方 STOP / TARGET 草稿。
+                </span>
+              </div>
+              <span v-if="selectedReviewRoute" class="xch-ai-badge" :class="reviewRouteBadgeClass">
+                {{ reviewRouteStatusText }}
+              </span>
+            </div>
+
+            <div class="xch-row-2">
+              <label class="xch-field">
+                <span>指定审阅模型</span>
+                <select v-model="reviewRouteId" :disabled="busyAiReview || !selectableReviewRoutes.length">
+                  <option v-if="!selectableReviewRoutes.length" value="">暂无可用模型路由</option>
+                  <option
+                    v-for="rt in selectableReviewRoutes"
+                    :key="rt.route_id"
+                    :value="rt.route_id"
+                    :title="rt.label"
+                  >
+                    {{ formatReviewRouteOption(rt) }}
+                  </option>
+                </select>
+              </label>
+
+              <label class="xch-field">
+                <span>审阅范围</span>
+                <select v-model="reviewScope" :disabled="busyAiReview">
+                  <option value="both">合并审阅：Day {{ activeDay }} 台账 + 左侧暂存（推荐）</option>
+                  <option value="ledger">仅审阅 Day {{ activeDay }} 已入库台账</option>
+                  <option value="draft">仅审阅左侧暂存报告与共识池</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="xch-field">
+              <span>可选：给模型的额外红队核查指令</span>
+              <input
+                v-model="reviewExtraHint"
+                type="text"
+                class="xch-ai-input"
+                :disabled="busyAiReview"
+                placeholder="例如：重点核查 11km 可压缩引气是否拥塞、Coanda 迟滞与待机漏气，检查 8 项硬约束裕度…"
+              />
+            </label>
+
+            <div class="xch-ai-actions">
+              <button
+                type="button"
+                class="xch-btn xch-btn--ai"
+                :disabled="busyAiReview || !quest || !reviewRouteId"
+                @click="runExchangeAiReview"
+              >
+                <template v-if="busyAiReview">
+                  ⏳ {{ selectedReviewRoute?.display_model || '模型' }} 深度红队审阅中（{{ aiReviewElapsedSec }}s）…
+                </template>
+                <template v-else-if="selectedReviewRoute?.dispatch_mode === 'manual_handoff'">
+                  📋 生成 {{ selectedReviewRoute?.display_model }} 红队审阅指令包
+                </template>
+                <template v-else>
+                  🧠 调用 {{ selectedReviewRoute?.display_model || '指定模型' }} 红队审阅并自动填好 STOP / TARGET
+                </template>
+              </button>
+            </div>
+
+            <!-- Collapsible AI Red-Team Review Result Drawer -->
+            <div v-if="aiReviewResult" class="xch-ai-result">
+              <div class="xch-fold-head xch-ai-res-head" @click="aiReviewExpanded = !aiReviewExpanded">
+                <div class="xch-fold-title">
+                  <span class="xch-fold-caret">{{ aiReviewExpanded ? '▾' : '▸' }}</span>
+                  <strong>
+                    {{ aiReviewResult.mode === 'manual_packet'
+                      ? `人工接手提示词 · ${aiReviewResult.route?.route_label || ''}`
+                      : `红队审阅完成 · ${aiReviewResult.route?.route_label || ''}` }}
+                  </strong>
+                </div>
+                <div class="xch-fold-right" @click.stop>
+                  <span v-if="aiReviewResult.route?.elapsed_seconds != null" class="xch-mono">
+                    {{ aiReviewResult.route.elapsed_seconds }}s
+                  </span>
+                  <span v-if="aiReviewResult.review?.redteam_findings?.length" class="xch-ai-count">
+                    质疑 {{ aiReviewResult.review.redteam_findings.length }}
+                  </span>
+                  <button type="button" class="xch-mini-btn" @click="aiReviewExpanded = !aiReviewExpanded">
+                    {{ aiReviewExpanded ? '折叠' : '展开' }}
+                  </button>
+                </div>
+              </div>
+
+              <template v-if="aiReviewExpanded">
+                <div class="xch-ai-meta">
+                  <span>契约 v{{ aiReviewResult.context_stats?.contract_revision }}</span>
+                  <span>· 台账 {{ aiReviewResult.context_stats?.checkpoints_reviewed || 0 }} 条</span>
+                  <span v-if="aiReviewResult.context_stats?.draft_files_count">· 暂存文件 {{ aiReviewResult.context_stats.draft_files_count }} 份</span>
+                  <span v-if="aiReviewResult.context_stats?.consensus_items_count">· 共识 {{ aiReviewResult.context_stats.consensus_items_count }} 条</span>
+                  <span v-if="aiReviewResult.route?.actual_model_display">· 回执模型：{{ aiReviewResult.route.actual_model_display }}</span>
+                </div>
+
+                <!-- Manual handoff prompt view -->
+                <template v-if="aiReviewResult.mode === 'manual_packet'">
+                  <div class="xch-ai-toolbar">
+                    <button type="button" class="xch-mini-btn is-accent" @click="copyManualReviewPrompt">
+                      📋 复制完整红队审阅提示词
+                    </button>
+                  </div>
+                  <pre class="xch-code xch-code--short">{{ aiReviewResult.manual_prompt }}</pre>
+                </template>
+
+                <!-- Automatic structured review view -->
+                <template v-else-if="aiReviewResult.review">
+                  <div class="xch-ai-toolbar">
+                    <button type="button" class="xch-mini-btn is-accent" @click="applyAiReviewToForm">
+                      ↻ 重新回填下方 STOP / TARGET
+                    </button>
+                    <button type="button" class="xch-mini-btn" @click="promoteAiReviewToMemory">
+                      📌 存入共识与禁区
+                    </button>
+                    <button type="button" class="xch-mini-btn" @click="copyAiReviewRaw">
+                      📋 复制审阅原文
+                    </button>
+                  </div>
+
+                  <div v-if="aiReviewResult.review.executive_summary" class="xch-ai-sec">
+                    <div class="xch-sec-mini">一、核心总评与方向裁决</div>
+                    <div class="xch-ai-summary">
+                      <MathText :text="aiReviewResult.review.executive_summary" />
+                    </div>
+                  </div>
+
+                  <div v-if="(aiReviewResult.review.redteam_findings || []).length" class="xch-ai-sec">
+                    <div class="xch-sec-mini">二、红队质疑与物理隐患（{{ aiReviewResult.review.redteam_findings.length }} 项）</div>
+                    <div
+                      v-for="(fd, idx) in aiReviewResult.review.redteam_findings"
+                      :key="idx"
+                      class="xch-ai-item"
+                      :class="`is-sev-${fd.severity || 'warning'}`"
+                    >
+                      <div class="xch-ai-item-top">
+                        <span class="xch-ai-sev" :class="`is-${fd.severity || 'warning'}`">{{ severityLabel(fd.severity) }}</span>
+                        <strong>{{ fd.title }}</strong>
+                        <code v-if="fd.affected_metric">{{ fd.affected_metric }}</code>
+                      </div>
+                      <p v-if="fd.detail"><MathText :text="fd.detail" /></p>
+                    </div>
+                  </div>
+
+                  <div v-if="(aiReviewResult.review.consensus_comprehension || []).length" class="xch-ai-sec">
+                    <div class="xch-sec-mini">三、共识点第一性原理理解（{{ aiReviewResult.review.consensus_comprehension.length }} 条）</div>
+                    <div
+                      v-for="(cc, idx) in aiReviewResult.review.consensus_comprehension"
+                      :key="idx"
+                      class="xch-ai-cons"
+                    >
+                      <div class="xch-ai-item-top">
+                        <span v-if="cc.tag" class="xch-cons-tag-pill">{{ cc.tag }}</span>
+                        <span class="xch-ai-trust" :class="`is-${cc.trust_level || 'conditional'}`">{{ trustLabel(cc.trust_level) }}</span>
+                        <strong>{{ cc.title }}</strong>
+                      </div>
+                      <p v-if="cc.meaning"><MathText :text="cc.meaning" /></p>
+                      <span v-if="cc.evidence_note" class="xch-ai-ev">边界前提：{{ cc.evidence_note }}</span>
+                    </div>
+                  </div>
+
+                  <div v-if="(aiReviewResult.review.verdict_recommendations || []).length" class="xch-ai-sec">
+                    <div class="xch-sec-mini">四、台账 / 方案裁决建议</div>
+                    <ul class="xch-ai-vlist">
+                      <li v-for="(vr, idx) in aiReviewResult.review.verdict_recommendations" :key="idx">
+                        <span class="xch-ai-vtag">{{ vr.recommended_verdict }}</span>
+                        <strong>{{ vr.target }}</strong>：{{ vr.reason }}
+                      </li>
+                    </ul>
+                  </div>
+                </template>
+              </template>
+            </div>
+          </div>
+
           <label class="xch-field">
             <span>STOP 剪枝令（告诉百慕大明日暂停哪些低收益分支，省 1M Token，每行一条）</span>
             <textarea
@@ -631,7 +813,7 @@
 </template>
 
 <script setup>
-import { computed, inject, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import studioApi from '../studioApi.js'
 import MathText from './MathText.vue'
 
@@ -643,6 +825,7 @@ const props = defineProps({
   candidates: { type: Array, default: () => [] },
   checkpoints: { type: Array, default: () => [] },
   dailyRelay: { type: Object, default: null },
+  routes: { type: Object, default: () => ({ primary_routes: [], alternate_routes: [] }) },
   focusCandidateId: { type: String, default: '' },
 })
 
@@ -688,6 +871,185 @@ const exportPreviewExpanded = ref(false)
 const queuedFilesExpanded = ref(false)
 const expandedCheckpointIds = ref(new Set())
 const busyImport = ref(false)
+
+// Multi-Model AI Red-Team Review & Feedback Auto-Draft State
+const reviewRouteId = ref('')
+const reviewScope = ref('both')
+const reviewExtraHint = ref('')
+const busyAiReview = ref(false)
+const aiReviewElapsedSec = ref(0)
+let aiReviewTimer = null
+const aiReviewResult = ref(null)
+const aiReviewExpanded = ref(false)
+
+const selectableReviewRoutes = computed(() => {
+  const seen = new Set()
+  const merged = [
+    ...(props.routes?.primary_routes || []),
+    ...(props.routes?.alternate_routes || []),
+  ]
+  const usable = []
+  for (const rt of merged) {
+    if (!rt?.route_id || seen.has(rt.route_id)) continue
+    seen.add(rt.route_id)
+    if (rt.enabled || rt.dispatch_mode === 'manual_handoff') {
+      usable.push(rt)
+    }
+  }
+  const rank = (rt) => {
+    if (rt.dispatch_mode !== 'manual_handoff' && rt.verification_valid) return 0
+    if (rt.dispatch_mode !== 'manual_handoff' && rt.route_group === 'primary_four') return 1
+    if (rt.dispatch_mode !== 'manual_handoff') return 2
+    return 3
+  }
+  return usable.sort((a, b) => rank(a) - rank(b))
+})
+
+watch(
+  selectableReviewRoutes,
+  (list) => {
+    if (!list.length) return
+    if (!reviewRouteId.value || !list.some((r) => r.route_id === reviewRouteId.value)) {
+      reviewRouteId.value = list[0].route_id
+    }
+  },
+  { immediate: true },
+)
+
+const selectedReviewRoute = computed(
+  () => selectableReviewRoutes.value.find((r) => r.route_id === reviewRouteId.value) || null,
+)
+
+const reviewRouteStatusText = computed(() => {
+  const rt = selectedReviewRoute.value
+  if (!rt) return ''
+  if (rt.dispatch_mode === 'manual_handoff') return '人工接手提示词'
+  return rt.verification_valid ? '✓ 已验收自动派发' : '○ 自动派发'
+})
+
+const reviewRouteBadgeClass = computed(() => {
+  const rt = selectedReviewRoute.value
+  if (!rt) return ''
+  if (rt.dispatch_mode === 'manual_handoff') return 'is-manual'
+  return rt.verification_valid ? 'is-verified' : 'is-ready'
+})
+
+function formatReviewRouteOption(rt) {
+  if (!rt) return ''
+  if (rt.dispatch_mode === 'manual_handoff') return `✎ ${rt.label}（人工接手）`
+  const prefix = rt.verification_valid ? '✓' : '○'
+  const tag = rt.verification_valid ? '已验收' : '自动'
+  return `${prefix} ${rt.label}（${tag}）`
+}
+
+function severityLabel(sev) {
+  return { critical: '高危漏洞', warning: '警惕隐患', info: '提示建议' }[sev] || '警惕'
+}
+
+function trustLabel(tl) {
+  return { verified: '已证实', conditional: '有条件成立', disputed: '存疑待核', falsified: '已证伪' }[tl] || '有条件'
+}
+
+function stopAiReviewTimer() {
+  if (aiReviewTimer) {
+    clearInterval(aiReviewTimer)
+    aiReviewTimer = null
+  }
+}
+
+onBeforeUnmount(() => {
+  stopAiReviewTimer()
+})
+
+function applyAiReviewToForm() {
+  const rev = aiReviewResult.value?.review
+  if (!rev) return
+  if (rev.stop_directives_text) {
+    stopDirectives.value = rev.stop_directives_text
+  }
+  if (rev.target_question) {
+    customQuestion.value = rev.target_question
+  }
+  localNotice.value = '已将模型红队审阅产出的 STOP 剪枝令与 TARGET 靶点回填到右侧导出表单，可直接微调并导出 6 格式指令包。'
+}
+
+async function runExchangeAiReview() {
+  if (!props.quest || !reviewRouteId.value) return
+  localError.value = ''
+  localNotice.value = ''
+  busyAiReview.value = true
+  aiReviewElapsedSec.value = 0
+  stopAiReviewTimer()
+  aiReviewTimer = setInterval(() => {
+    aiReviewElapsedSec.value += 1
+  }, 1000)
+  try {
+    const res = await studioApi.aiReviewExchange(props.quest.quest_id, {
+      route_id: reviewRouteId.value,
+      day_number: activeDay.value,
+      scope: reviewScope.value,
+      candidate_id: exportCandidateId.value || null,
+      raw_text: importRawText.value,
+      consensus_items: activeConsensusPayload.value,
+      files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
+      extra_instruction: reviewExtraHint.value.trim(),
+      timeout_seconds: 180,
+    })
+    aiReviewResult.value = res
+    aiReviewExpanded.value = true
+    if (res.mode === 'manual_packet') {
+      localNotice.value = `已为 ${res.route?.route_label || '人工路线'} 生成完整红队审阅提示词包（共 ${res.context_stats?.prompt_chars || 0} 字），点击下方复制按钮即可发往该模型。`
+    } else {
+      applyAiReviewToForm()
+      const fCount = (res.review?.redteam_findings || []).length
+      const cCount = (res.review?.consensus_comprehension || []).length
+      localNotice.value = `${res.route?.route_label || '指定模型'} 红队审阅完成（${res.route?.elapsed_seconds ?? 0}s）：解读 ${cCount} 条共识、捕获 ${fCount} 项红队质疑，已自动填好下方 STOP / TARGET 草稿！`
+    }
+  } catch (err) {
+    localError.value = err?.message || '调用指定模型进行红队审阅失败'
+  } finally {
+    busyAiReview.value = false
+    stopAiReviewTimer()
+  }
+}
+
+async function copyManualReviewPrompt() {
+  const txt = aiReviewResult.value?.manual_prompt
+  if (!txt) return
+  try {
+    await navigator.clipboard.writeText(txt)
+    localNotice.value = '完整红队审阅提示词已复制到剪贴板。'
+  } catch {
+    localError.value = '浏览器剪贴板受限，请直接手动选中复制。'
+  }
+}
+
+async function copyAiReviewRaw() {
+  const txt = aiReviewResult.value?.review?.raw_response
+  if (!txt) return
+  try {
+    await navigator.clipboard.writeText(txt)
+    localNotice.value = '模型红队审阅完整原文已复制到剪贴板。'
+  } catch {
+    localError.value = '浏览器剪贴板受限，请直接手动选中复制。'
+  }
+}
+
+function promoteAiReviewToMemory() {
+  const rev = aiReviewResult.value?.review
+  if (!rev) return
+  const modelLabel = aiReviewResult.value?.route?.route_label || '指定模型'
+  const findingsText = (rev.redteam_findings || [])
+    .slice(0, 6)
+    .map((f) => `[${severityLabel(f.severity)}] ${f.title}${f.affected_metric ? ` (${f.affected_metric})` : ''}：${f.detail}`)
+    .join('\n')
+  emit('promote-memory', {
+    title: `Day ${activeDay.value} 红队审阅（${modelLabel}）`,
+    summary: `${rev.executive_summary || ''}${findingsText ? `\n\n${findingsText}` : ''}`.trim(),
+    verdict_state: (rev.redteam_findings || []).some((f) => f.severity === 'critical') ? 'DISPUTED' : 'CONFIRMED',
+    checkpoint_id: aiReviewResult.value?.route?.receipt_id || '',
+  })
+}
 
 function shortLabel(raw, maxLen = 40) {
   const s = String(raw || '').trim()
@@ -2396,5 +2758,233 @@ function promoteToMemory(cp) {
   white-space: pre-wrap;
   line-height: 1.6;
   font-size: 12.5px;
+}
+
+/* Multi-Model AI Red-Team Review & Auto-Draft Box */
+.xch-ai-box {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--x-accent) 34%, var(--x-border));
+  background: color-mix(in srgb, var(--x-accent-soft) 52%, var(--x-surface));
+  min-width: 0;
+}
+
+.xch-ai-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.xch-ai-head strong {
+  display: block;
+  font-size: 13px;
+  color: var(--x-ink);
+}
+
+.xch-ai-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--x-muted);
+  line-height: 1.45;
+}
+
+.xch-ai-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.xch-ai-badge.is-verified {
+  background: var(--x-go-soft);
+  color: var(--x-go);
+}
+
+.xch-ai-badge.is-ready {
+  background: var(--x-accent-soft);
+  color: var(--x-accent);
+}
+
+.xch-ai-badge.is-manual {
+  background: var(--x-surface-alt);
+  color: var(--x-muted);
+  border: 1px solid var(--x-border);
+}
+
+.xch-ai-input {
+  width: 100%;
+  min-width: 0;
+  border-radius: 8px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface);
+  color: var(--x-ink);
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.xch-ai-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.xch-btn--ai {
+  width: 100%;
+  background: linear-gradient(135deg, #0f766e, #0284c7);
+  color: #ffffff;
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.xch-btn--ai:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.xch-ai-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface);
+  min-width: 0;
+}
+
+.xch-ai-res-head {
+  font-size: 12.5px;
+}
+
+.xch-ai-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--x-bad-soft);
+  color: var(--x-bad);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.xch-ai-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--x-muted);
+}
+
+.xch-ai-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.xch-ai-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.xch-ai-summary {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--x-surface-alt);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--x-ink);
+}
+
+.xch-ai-item,
+.xch-ai-cons {
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--x-border);
+  background: var(--x-surface-alt);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.xch-ai-item.is-sev-critical {
+  border-color: color-mix(in srgb, var(--x-bad) 50%, var(--x-border));
+  background: color-mix(in srgb, var(--x-bad-soft) 55%, var(--x-surface));
+}
+
+.xch-ai-item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.xch-ai-item p,
+.xch-ai-cons p {
+  margin: 0;
+  color: var(--x-ink);
+}
+
+.xch-ai-ev {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--x-muted);
+}
+
+.xch-ai-sev,
+.xch-ai-trust,
+.xch-ai-vtag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.xch-ai-sev.is-critical,
+.xch-ai-trust.is-falsified {
+  background: var(--x-bad-soft);
+  color: var(--x-bad);
+}
+
+.xch-ai-sev.is-warning,
+.xch-ai-trust.is-disputed {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+.xch.is-dark .xch-ai-sev.is-warning,
+.xch.is-dark .xch-ai-trust.is-disputed {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.xch-ai-sev.is-info,
+.xch-ai-trust.is-conditional {
+  background: var(--x-accent-soft);
+  color: var(--x-accent);
+}
+
+.xch-ai-trust.is-verified {
+  background: var(--x-go-soft);
+  color: var(--x-go);
+}
+
+.xch-ai-vlist {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.xch-ai-vtag {
+  margin-right: 5px;
+  background: var(--x-accent-soft);
+  color: var(--x-accent);
 }
 </style>

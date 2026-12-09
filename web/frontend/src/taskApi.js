@@ -24,7 +24,7 @@ export function createTaskApi({ fetchImpl = (...args) => globalThis.fetch(...arg
   let sessionPromise = null
   const uncertainWrites = new Map()
 
-  const request = async (path, { method = 'GET', data, idempotencyKey, signal } = {}) => {
+  const request = async (path, { method = 'GET', data, idempotencyKey, signal, timeoutMs = 30000 } = {}) => {
     const mutating = method !== 'GET'
     if (mutating && !csrfToken) await session()
     const headers = { Accept: 'application/json' }
@@ -39,7 +39,8 @@ export function createTaskApi({ fetchImpl = (...args) => globalThis.fetch(...arg
     }
     let response
     try {
-      const timeout = globalThis.AbortSignal?.timeout?.(30000)
+      const effectiveTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : 30000
+      const timeout = globalThis.AbortSignal?.timeout?.(effectiveTimeout)
       const requestSignal = signal && timeout && globalThis.AbortSignal?.any
         ? globalThis.AbortSignal.any([signal, timeout]) : signal || timeout
       response = await fetchImpl(`/api/collaboration${path}`, {

@@ -353,6 +353,19 @@ class StudioExchangeMathAuditRequest(CollaborationRequest):
     extra_bounds: dict[str, list[float]] | None = None
 
 
+class StudioExchangeAiReviewRequest(CollaborationRequest):
+    route_id: str = Field(min_length=1, max_length=120)
+    day_number: int = Field(default=1, ge=1, le=365)
+    scope: Literal["ledger", "draft", "both"] = "both"
+    checkpoint_ids: list[str] = Field(default_factory=list, max_length=20)
+    candidate_id: str | None = Field(default=None, max_length=80)
+    raw_text: str = Field(default="", max_length=300000)
+    consensus_items: list[StudioExchangeConsensusItem] = Field(default_factory=list, max_length=30)
+    files: list[StudioExchangeUploadFileItem] = Field(default_factory=list, max_length=20)
+    extra_instruction: str = Field(default="", max_length=4000)
+    timeout_seconds: int = Field(default=180, ge=30, le=420)
+
+
 class StudioExchangeImportRequest(CollaborationRequest):
     raw_text: str = Field(min_length=1, max_length=300000)
     source_platform: str = Field(default="alibaba_bermuda", max_length=80)
@@ -1233,6 +1246,30 @@ async def update_studio_exchange_verdict(
         checkpoint_id,
         verdict_state=request.verdict_state,
         note=request.note,
+        actor=context.actor,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/ai-review")
+async def review_studio_exchange_with_model(
+    quest_id: str,
+    request: StudioExchangeAiReviewRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.review_research_exchange_with_model,
+        quest_id,
+        route_id=request.route_id,
+        day_number=request.day_number,
+        scope=request.scope,
+        checkpoint_ids=request.checkpoint_ids,
+        candidate_id=request.candidate_id,
+        raw_text=request.raw_text,
+        consensus_items=[item.model_dump() for item in request.consensus_items],
+        files=[item.model_dump() for item in request.files],
+        extra_instruction=request.extra_instruction,
+        timeout_seconds=request.timeout_seconds,
         actor=context.actor,
     )
 
