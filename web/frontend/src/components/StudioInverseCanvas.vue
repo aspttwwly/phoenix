@@ -43,67 +43,70 @@
           </button>
         </div>
 
-        <!-- Layout Direction Switcher (⇝ 双端生长 [default] / ← 逆向 / ↓ 漏斗 / → 正向) -->
-        <div class="ic-dir-switch" role="group" aria-label="画布延伸方向">
+        <!-- Primary Layered Drill-Down vs Full Panorama Switcher (for Dual-Anchor Growth) -->
+        <div v-if="layoutDir === 'growth' && !(canvasScope === 'project' && (projectOverview?.stages?.length || 0) > 1)" class="ic-dir-switch" role="group" aria-label="画布分层模式">
           <button
             type="button"
             class="ic-dir-btn"
-            :class="{ 'is-active': layoutDir === 'growth' }"
-            title="双端无限生长：左端出发点 → 多色鲜活主干向右侧终极目标推进，淘汰末梢自动变灰"
-            @click="setLayoutDir('growth')"
+            :class="{ 'is-active': growthViewMode === 'layered' }"
+            title="L1 战略主干总览（6-8 张清晰大卡，点击任意主干平滑下钻 L2 细节脉络）"
+            @click="setGrowthViewMode('layered')"
           >
-            ⇝ 双端生长
+            ❖ 分层下钻{{ drilldownTrunkId ? ' · L2' : ' · L1' }}
           </button>
           <button
             type="button"
             class="ic-dir-btn"
-            :class="{ 'is-active': layoutDir === 'rtl' }"
-            title="逆向设计视角：锁定目标在右，从右向左逆推扩散"
-            @click="setLayoutDir('rtl')"
+            :class="{ 'is-active': growthViewMode === 'panorama' }"
+            title="一次平铺展开全部节点与跨主干连线"
+            @click="setGrowthViewMode('panorama')"
           >
-            ← 逆向
-          </button>
-          <button
-            type="button"
-            class="ic-dir-btn"
-            :class="{ 'is-active': layoutDir === 'ttb' }"
-            title="漏斗视角：锁定目标在上，自上而下约束筛选"
-            @click="setLayoutDir('ttb')"
-          >
-            ↓ 漏斗
-          </button>
-          <button
-            type="button"
-            class="ic-dir-btn"
-            :class="{ 'is-active': layoutDir === 'ltr' }"
-            title="正向时间视角：从左向右顺序延展"
-            @click="setLayoutDir('ltr')"
-          >
-            → 正向
+            ⊞ 全景 ({{ candidates.length }})
           </button>
         </div>
 
-        <button
-          v-for="f in filterTabs"
-          :key="f.key"
-          type="button"
-          class="ic-pill"
-          :class="{ 'is-active': statusFilter === f.key }"
-          @click="statusFilter = f.key"
+        <!-- Compact Layout Direction Picker (keeps top bar calm & uncluttered) -->
+        <select
+          class="ic-layout-select"
+          :value="layoutDir"
+          title="切换画布拓扑视角"
+          aria-label="画布延伸方向"
+          @change="setLayoutDir($event.target.value)"
         >
-          <span>{{ f.label }}</span>
-          <span class="ic-pill-n">{{ f.count }}</span>
-        </button>
+          <option value="growth">⇝ 双端生长</option>
+          <option value="rtl">← 逆向扩散</option>
+          <option value="ttb">↓ 漏斗筛选</option>
+          <option value="ltr">→ 正向演进</option>
+        </select>
 
-        <button
-          type="button"
-          class="ic-pill ic-pill--wither"
-          :class="{ 'is-active': witheredDisplay !== 'normal' }"
-          title="切换已枯萎（证伪）末梢神经的视觉权重：灰显 / 极淡 / 隐藏"
-          @click="cycleWitheredDisplay"
-        >
-          <span>{{ witheredDisplay === 'normal' ? '枯萎末梢：灰显' : (witheredDisplay === 'fade' ? '枯萎末梢：极淡' : '枯萎末梢：隐藏') }}</span>
-        </button>
+        <!-- Detail filters only shown inside L2 Drilldown, Panorama, or non-growth modes (keeps L1 calm!) -->
+        <template v-if="!isL1StrategicOverview">
+          <button
+            v-for="f in filterTabs"
+            :key="f.key"
+            type="button"
+            class="ic-pill"
+            :class="{ 'is-active': statusFilter === f.key }"
+            @click="statusFilter = f.key"
+          >
+            <span>{{ f.label }}</span>
+            <span class="ic-pill-n">{{ f.count }}</span>
+          </button>
+
+          <button
+            type="button"
+            class="ic-pill ic-pill--wither"
+            :class="{ 'is-active': witheredDisplay !== 'normal' }"
+            title="切换已枯萎（证伪）末梢神经的视觉权重：灰显 / 极淡 / 隐藏"
+            @click="cycleWitheredDisplay"
+          >
+            <span>{{ witheredDisplay === 'normal' ? '枯萎末梢：灰显' : (witheredDisplay === 'fade' ? '枯萎末梢：极淡' : '枯萎末梢：隐藏') }}</span>
+          </button>
+        </template>
+
+        <span v-else class="ic-l1-summary-chip">
+          <b>{{ allGrowthTrunkClusters.length }}</b> 条战略主干 · 共 <b>{{ candidates.length }}</b> 个节点（点击任意主干卡下钻）
+        </span>
       </div>
 
       <div class="ic-toolbar-right">
@@ -143,8 +146,45 @@
       </div>
     </header>
 
-    <!-- Multi-Trunk Living Legend Strip (color-coded main trunks + live vs withered telemetry) -->
-    <div v-if="layoutDir === 'growth' && trunkSummaries.length" class="ic-trunk-bar">
+    <!-- L2 Drill-Down Breadcrumb Navigation Strip (when inside a specific Strategic Trunk) -->
+    <div v-if="isL2TrunkDrilldown && activeDrilldownCluster" class="ic-breadcrumb-bar">
+      <div class="ic-bc-left">
+        <button type="button" class="ic-bc-back" @click="exitTrunkDrilldown">
+          ← 返回战略总览
+        </button>
+        <span class="ic-bc-sep">/</span>
+        <button type="button" class="ic-bc-root" @click="exitTrunkDrilldown">
+          ◎ L1 战略总览 ({{ allGrowthTrunkClusters.length }} 主干)
+        </button>
+        <span class="ic-bc-sep">›</span>
+        <span class="ic-bc-current" :style="{ '--tr-color': activeDrilldownCluster.color }">
+          <i class="ic-bc-dot"></i>
+          <strong>{{ activeDrilldownCluster.label }}</strong>
+          <span class="ic-bc-cnt">{{ activeDrilldownCluster.totalCount }} 节点</span>
+        </span>
+      </div>
+      <div class="ic-bc-right">
+        <label class="ic-bc-jump">
+          <span>切换主干</span>
+          <select :value="drilldownTrunkId" @change="enterTrunkDrilldown($event.target.value)">
+            <option v-for="cl in allGrowthTrunkClusters" :key="cl.trunkId" :value="cl.trunkId">
+              {{ cl.label }} ({{ cl.totalCount }}节点 · {{ cl.livingCount }}活/{{ cl.witheredCount }}枯)
+            </option>
+          </select>
+        </label>
+        <button
+          type="button"
+          class="ic-bc-add"
+          @click="openCreateBranchModal(activeDrilldownCluster.label)"
+        >
+          + 在本主干续写节点
+        </button>
+        <span class="ic-bc-esc">Esc 返回总览</span>
+      </div>
+    </div>
+
+    <!-- Multi-Trunk Living Legend Strip (ONLY shown in Panorama mode to keep L1 calm & uncluttered) -->
+    <div v-else-if="layoutDir === 'growth' && !isL1StrategicOverview && trunkSummaries.length" class="ic-trunk-bar">
       <div class="ic-trunk-pills" role="group" aria-label="主干方向图例">
         <span class="ic-trunk-heading">鲜活主干</span>
         <button
@@ -284,6 +324,7 @@
                   'is-selected': selectedNodeId === node.id,
                   'is-origin': node.kind === 'origin',
                   'is-target': node.kind === 'target' || node.kind === 'project_root',
+                  'is-trunk-hub': node.kind === 'trunk_hub',
                   'is-trunk-colored': !node.withered && !!node.trunkColor && !['origin', 'target', 'project_root'].includes(node.kind),
                   'is-withered': !!node.withered,
                   'is-withered-fade': !!node.withered && witheredDisplay === 'fade',
@@ -293,8 +334,8 @@
               ]"
               :style="nodeCardStyle(node)"
               @mousedown.stop
-              @click.stop="selectNode(node.id)"
-              @dblclick.stop="node.kind === 'stage_milestone' && enterStageFineCanvas(node.stageData?.quest_id)"
+              @click.stop="onCanvasNodeClick(node)"
+              @dblclick.stop="onCanvasNodeDblClick(node)"
             >
               <div class="ic-node-head">
                 <span
@@ -330,8 +371,46 @@
                 </span>
               </div>
 
+              <!-- L1 Strategic Trunk Hub: Progress Bar + Click-to-Drill-Down Action -->
+              <template v-if="node.kind === 'trunk_hub' && node.trunkData">
+                <div class="ic-thub-prog" :title="`放行 ${node.trunkData.goCount} · 推进 ${node.trunkData.pendingCount} · 证伪 ${node.trunkData.witheredCount}`">
+                  <span
+                    v-if="node.trunkData.goCount"
+                    class="ic-thub-seg is-go"
+                    :style="{ width: `${(node.trunkData.goCount / Math.max(1, node.trunkData.totalCount)) * 100}%` }"
+                  ></span>
+                  <span
+                    v-if="node.trunkData.pendingCount"
+                    class="ic-thub-seg is-pending"
+                    :style="{ width: `${(node.trunkData.pendingCount / Math.max(1, node.trunkData.totalCount)) * 100}%` }"
+                  ></span>
+                  <span
+                    v-if="node.trunkData.witheredCount"
+                    class="ic-thub-seg is-dead"
+                    :style="{ width: `${(node.trunkData.witheredCount / Math.max(1, node.trunkData.totalCount)) * 100}%` }"
+                  ></span>
+                </div>
+                <div class="ic-hub-actions ic-thub-actions">
+                  <button
+                    type="button"
+                    class="ic-hub-btn is-drill-main"
+                    @click.stop="enterTrunkDrilldown(node.trunkData.trunkId)"
+                  >
+                    ▸ 下钻 ({{ node.trunkData.totalCount }} 节点)
+                  </button>
+                  <button
+                    type="button"
+                    class="ic-hub-btn"
+                    title="在右侧查看该主干摘要与节点列表"
+                    @click.stop="selectNode(node.id)"
+                  >
+                    ⓘ 概览
+                  </button>
+                </div>
+              </template>
+
               <!-- Origin Anchor Quick Sprout & Import Actions -->
-              <div v-if="node.kind === 'origin'" class="ic-hub-actions">
+              <div v-else-if="node.kind === 'origin'" class="ic-hub-actions">
                 <button
                   type="button"
                   class="ic-hub-btn is-sprout"
@@ -617,6 +696,51 @@
                 @click="$emit('open-exchange', { mode: 'import', candidateId: '' })"
               >
                 ↓ 导入百慕大 / 外部最新进展
+              </button>
+            </div>
+          </template>
+
+          <!-- CASE 0T: L1 STRATEGIC TRUNK HUB INSPECTOR -->
+          <template v-else-if="selectedNode.kind === 'trunk_hub' && selectedNode.trunkData">
+            <div class="ic-ins-banner" :class="selectedNode.withered ? 'is-falsified' : (selectedNode.trunkData.goCount ? 'is-go' : 'is-target')">
+              <strong>{{ selectedNode.trunkData.label }}</strong>
+              <span>{{ selectedNode.withered ? '该主干当前节点已全部证伪封存（下钻后可补条件重激活）' : `共 ${selectedNode.trunkData.totalCount} 个演进节点 · 深度 R1–R${selectedNode.trunkData.maxRound}` }}</span>
+            </div>
+            <div class="ic-kpi-grid">
+              <div class="ic-kpi"><span>节点总数</span><strong>{{ selectedNode.trunkData.totalCount }}</strong></div>
+              <div class="ic-kpi"><span>突破/放行</span><strong class="is-go">{{ selectedNode.trunkData.goCount }}</strong></div>
+              <div class="ic-kpi"><span>活跃推进</span><strong>{{ selectedNode.trunkData.pendingCount }}</strong></div>
+              <div class="ic-kpi"><span>证伪/枯萎</span><strong class="is-bad">{{ selectedNode.trunkData.witheredCount }}</strong></div>
+            </div>
+            <div v-if="selectedNode.trunkData.previewItems?.length" class="ic-ins-sec">
+              <div class="ic-dlabel">主干代表节点（点击直接下钻定位）</div>
+              <div class="ic-thub-list">
+                <button
+                  v-for="it in selectedNode.trunkData.previewItems"
+                  :key="it.id"
+                  type="button"
+                  class="ic-thub-li"
+                  @click="enterTrunkDrilldown(selectedNode.trunkData.trunkId, it.id)"
+                >
+                  <span class="ic-thub-li-tag" :class="`is-${it.tone}`">{{ it.verdict }}</span>
+                  <span class="ic-thub-li-name">{{ it.name }}</span>
+                </button>
+              </div>
+            </div>
+            <div class="ic-ins-actions">
+              <button
+                type="button"
+                class="ic-ins-btn ic-ins-btn--ex"
+                @click="enterTrunkDrilldown(selectedNode.trunkData.trunkId)"
+              >
+                ↳ 下钻展开本主干全部 {{ selectedNode.trunkData.totalCount }} 个节点 →
+              </button>
+              <button
+                type="button"
+                class="ic-ins-btn"
+                @click="openCreateBranchModal(selectedNode.trunkData.label)"
+              >
+                + 在本主干续写新节点
               </button>
             </div>
           </template>
@@ -1077,7 +1201,7 @@
 </template>
 
 <script setup>
-import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MathText from './MathText.vue'
 
 const workspaceTheme = inject('workspaceTheme', ref('light'))
@@ -1172,11 +1296,81 @@ const readPref = (key, fallback, allowed) => {
 
 const canvasScope = ref(props.initialCanvasScope === 'project' ? 'project' : 'stage')
 const layoutDir = ref(readPref('phoenix_canvas_dir_v2', 'growth', ['growth', 'rtl', 'ttb', 'ltr']))
+const growthViewMode = ref(readPref('phoenix_canvas_growth_view_v1', 'layered', ['layered', 'panorama']))
+const drilldownTrunkId = ref('')
 const projectTopology = ref(readPref('phoenix_canvas_topology', 'radial', ['radial', 'chain']))
 const expandedStageIds = ref([])
 const statusFilter = ref('all')
 const witheredDisplay = ref('normal') // 'normal' | 'fade' | 'hide'
 const focusedTrunkId = ref('')
+
+const isSingleStageGrowth = computed(
+  () => layoutDir.value === 'growth' && !(canvasScope.value === 'project' && (props.projectOverview?.stages?.length || 0) > 1),
+)
+const isL1StrategicOverview = computed(
+  () => isSingleStageGrowth.value && growthViewMode.value === 'layered' && !drilldownTrunkId.value,
+)
+const isL2TrunkDrilldown = computed(
+  () => isSingleStageGrowth.value && growthViewMode.value === 'layered' && !!drilldownTrunkId.value,
+)
+
+function setGrowthViewMode(mode) {
+  growthViewMode.value = mode === 'panorama' ? 'panorama' : 'layered'
+  try { globalThis.localStorage?.setItem('phoenix_canvas_growth_view_v1', growthViewMode.value) } catch { /* ignore */ }
+  if (growthViewMode.value === 'layered') {
+    drilldownTrunkId.value = ''
+    statusFilter.value = 'all'
+    inspectorOpen.value = false
+  }
+  nextTick(() => fitToView())
+}
+
+function enterTrunkDrilldown(trunkId, candidateId = '') {
+  if (!trunkId) return
+  layoutDir.value = 'growth'
+  growthViewMode.value = 'layered'
+  drilldownTrunkId.value = trunkId
+  focusedTrunkId.value = ''
+  statusFilter.value = 'all'
+  if (candidateId) {
+    selectedNodeId.value = candidateId
+    inspectorOpen.value = true
+  } else {
+    inspectorOpen.value = false
+  }
+  nextTick(() => fitToView())
+}
+
+function exitTrunkDrilldown() {
+  drilldownTrunkId.value = ''
+  statusFilter.value = 'all'
+  inspectorOpen.value = false
+  nextTick(() => fitToView())
+}
+
+function onCanvasNodeClick(node) {
+  if (!node) return
+  if (node.kind === 'trunk_hub' && node.trunkData?.trunkId) {
+    enterTrunkDrilldown(node.trunkData.trunkId)
+    return
+  }
+  selectNode(node.id)
+}
+
+function onCanvasNodeDblClick(node) {
+  if (!node) return
+  if (node.kind === 'stage_milestone' && node.stageData?.quest_id) {
+    enterStageFineCanvas(node.stageData.quest_id)
+  } else if (node.kind === 'trunk_hub' && node.trunkData?.trunkId) {
+    enterTrunkDrilldown(node.trunkData.trunkId)
+  }
+}
+
+function onCanvasKeyDown(ev) {
+  if (ev.key === 'Escape' && isL2TrunkDrilldown.value && !forkTarget.value && !createBranchOpen.value) {
+    exitTrunkDrilldown()
+  }
+}
 
 function cycleWitheredDisplay() {
   const order = ['normal', 'fade', 'hide']
@@ -1379,7 +1573,7 @@ function toggleExpandStage(questId) {
   nextTick(() => fitToView())
 }
 const selectedNodeId = ref('__target__')
-const inspectorOpen = ref(true)
+const inspectorOpen = ref(false)
 const drawerOpen = ref(false)
 const drawerTab = ref('mechanism')
 const nodePrompt = ref('')
@@ -2130,64 +2324,116 @@ const graphModel = computed(() => {
 
     // Build candidate map & resolve trunk identity (inheriting parent trunk when forked)
     const candById = new Map(props.candidates.map((c) => [c.candidate_id, c]))
-    const resolveTrunkMeta = (cand, seen = new Set()) => {
-      if (cand.provenance?.trunk_label) {
-        const lbl = String(cand.provenance.trunk_label).trim().slice(0, 22)
-        const tid = String(cand.provenance.trunk_id || `tr_${lbl}`)
-        return { trunkId: tid, label: lbl }
-      }
-      const pId = cand.provenance?.parent_candidate_id
-      if (pId && candById.has(pId) && !seen.has(pId)) {
-        seen.add(pId)
-        return resolveTrunkMeta(candById.get(pId), seen)
-      }
-      const rawLens = String(cand.cross_domain_lens || '').split(/[\/|｜·]/)[0].trim()
-      const lbl = (rawLens || (cand.provenance?.mode === 'research_exchange_import' ? '百慕大外部推导' : '核心探索主干')).slice(0, 18)
-      return { trunkId: `tr_${lbl}`, label: lbl }
-    }
+    const clusters = allGrowthTrunkClusters.value
 
-    // Group candidates into ordered Trunk Clusters
-    const clusterMap = new Map()
-    for (const c of props.candidates) {
-      const meta = resolveTrunkMeta(c)
-      if (!clusterMap.has(meta.trunkId)) {
-        clusterMap.set(meta.trunkId, { trunkId: meta.trunkId, label: meta.label, items: [] })
-      }
-      clusterMap.get(meta.trunkId).items.push(c)
-    }
-    if (standaloneCps.length) {
-      clusterMap.set('__trunk_exchange__', {
-        trunkId: '__trunk_exchange__',
-        label: '外部互证线索',
-        items: [],
-        checkpoints: standaloneCps,
+    // ── MODE B0-L1: STRATEGIC TRUNK OVERVIEW (Calm 6-8 Macro Trunk Cards, ~85%-95% Readable Zoom!) ──
+    if (isL1StrategicOverview.value) {
+      const hubW = 316
+      const hubH = 216
+      const hubGapX = 64
+      const hubGapY = 28
+      const numCols = clusters.length > 4 ? 2 : 1
+      const perCol = Math.ceil(clusters.length / numCols)
+      const colStartX = 44 + originW + 116
+      const gridTotalH = Math.max(originH, targetH, perCol * hubH + Math.max(0, perCol - 1) * hubGapY)
+
+      originNode.y = Math.max(44, Math.round((gridTotalH - originH) / 2))
+      targetNode.x = colStartX + numCols * hubW + Math.max(0, numCols - 1) * hubGapX + 116
+      targetNode.y = Math.max(44, Math.round((gridTotalH - targetH) / 2))
+
+      clusters.forEach((cl, clIdx) => {
+        const colIdx = Math.floor(clIdx / perCol)
+        const rowIdx = clIdx % perCol
+        const itemsInThisCol = colIdx === numCols - 1 ? clusters.length - colIdx * perCol : perCol
+        const thisColH = itemsInThisCol * hubH + Math.max(0, itemsInThisCol - 1) * hubGapY
+        const yOff = Math.round((gridTotalH - thisColH) / 2)
+        const hx = colStartX + colIdx * (hubW + hubGapX)
+        const hy = 44 + yOff + rowIdx * (hubH + hubGapY)
+
+        const allDead = cl.livingCount === 0
+        const hasGo = cl.goCount > 0
+        const statusBadge = allDead
+          ? `× 已证伪封存 · R1–R${cl.maxRound}`
+          : (hasGo ? `✓ 突破主干 · R1–R${cl.maxRound}` : `● 活跃推进 · R1–R${cl.maxRound}`)
+
+        const hubChips = []
+        if (cl.goCount) hubChips.push({ text: `放行 ${cl.goCount}`, tone: 'go' })
+        if (cl.pendingCount) hubChips.push({ text: `推进 ${cl.pendingCount}`, tone: 'ex' })
+        if (cl.witheredCount) hubChips.push({ text: `枯萎 ${cl.witheredCount}`, tone: 'bad' })
+
+        const hubNode = {
+          id: `hub_${cl.trunkId}`,
+          kind: 'trunk_hub',
+          tone: allDead ? 'falsified' : (hasGo ? 'go' : 'pending'),
+          badge: statusBadge,
+          meta: `共 ${cl.totalCount} 节点`,
+          title: cl.label,
+          subtitle: cl.headline,
+          chips: hubChips,
+          trunkId: cl.trunkId,
+          trunkLabel: cl.label,
+          trunkPaletteIdx: cl.pIdx,
+          trunkColor: cl.color,
+          trunkSoft: cl.soft,
+          withered: allDead,
+          roundIndex: cl.maxRound,
+          trunkData: cl,
+          x: hx,
+          y: hy,
+          w: hubW,
+          h: hubH,
+        }
+        nodes.push(hubNode)
+
+        edges.push(
+          makeBezierEdge(originNode, hubNode, {
+            id: `l1_org_${hubNode.id}`,
+            tone: hubNode.tone,
+            label: '',
+            trunkId: cl.trunkId,
+            trunkPaletteIdx: cl.pIdx,
+            trunkColor: cl.color,
+            withered: allDead,
+          }),
+        )
+        if (!allDead) {
+          edges.push(
+            makeBezierEdge(hubNode, targetNode, {
+              id: `l1_tgt_${hubNode.id}`,
+              tone: hasGo ? 'go' : 'target',
+              label: hasGo ? '✓ 达标逼近' : '',
+              trunkId: cl.trunkId,
+              trunkPaletteIdx: cl.pIdx,
+              trunkColor: cl.color,
+              withered: false,
+              isTether: true,
+              tetherSolid: hasGo,
+            }),
+          )
+        }
       })
+
+      nodes.push(targetNode)
+      return { nodes, edges }
     }
 
-    const clusters = Array.from(clusterMap.values())
-    // Sort clusters: living clusters with GO first, then active clusters, then all-withered clusters last
-    clusters.sort((a, b) => {
-      const aGo = a.items.filter((x) => toneForCandidate(x) === 'go').length
-      const bGo = b.items.filter((x) => toneForCandidate(x) === 'go').length
-      if (aGo !== bGo) return bGo - aGo
-      const aLive = a.items.filter((x) => toneForCandidate(x) !== 'falsified').length + (a.checkpoints?.length || 0)
-      const bLive = b.items.filter((x) => toneForCandidate(x) !== 'falsified').length + (b.checkpoints?.length || 0)
-      if ((aLive > 0) !== (bLive > 0)) return bLive - aLive
-      return b.items.length - a.items.length
-    })
+    // ── MODE B0-L2 / PANORAMA: Render either the single drilled-down trunk OR all trunks ──
+    const renderClusters = isL2TrunkDrilldown.value
+      ? clusters.filter((cl) => cl.trunkId === drilldownTrunkId.value)
+      : clusters
 
-    const colStartX = 44 + originW + 150
-    const colGap = nodeW + 108
+    const colStartX = 44 + originW + (isL2TrunkDrilldown.value ? 104 : 150)
+    const colGap = nodeW + (isL2TrunkDrilldown.value ? 72 : 108)
     const rowGap = nodeH + 26
     let cursorY = 44
     let maxFrontierX = colStartX + nodeW
     const createdNodeById = new Map()
     const clusterFrontiers = []
 
-    clusters.forEach((cl, clIdx) => {
-      const pIdx = clIdx % TRUNK_PALETTE.length
-      const tColor = trunkStrokeColor(pIdx)
-      const tSoft = trunkSoftColor(pIdx)
+    renderClusters.forEach((cl) => {
+      const pIdx = cl.pIdx
+      const tColor = cl.color
+      const tSoft = cl.soft
       const itemSet = new Set(cl.items.map((x) => x.candidate_id))
 
       // Compute infinite topological depth column (0, 1, 2, ... N) for every node in this trunk
@@ -2556,6 +2802,109 @@ function makeCpNode(cp, x, y, w, h) {
   }
 }
 
+const allGrowthTrunkClusters = computed(() => {
+  const candById = new Map(props.candidates.map((c) => [c.candidate_id, c]))
+  const resolveTrunkMeta = (cand, seen = new Set()) => {
+    if (cand.provenance?.trunk_label) {
+      const lbl = String(cand.provenance.trunk_label).trim().slice(0, 22)
+      const tid = String(cand.provenance.trunk_id || `tr_${lbl}`)
+      return { trunkId: tid, label: lbl }
+    }
+    const pId = cand.provenance?.parent_candidate_id
+    if (pId && candById.has(pId) && !seen.has(pId)) {
+      seen.add(pId)
+      return resolveTrunkMeta(candById.get(pId), seen)
+    }
+    const rawLens = String(cand.cross_domain_lens || '').split(/[\/|｜·]/)[0].trim()
+    const lbl = (rawLens || (cand.provenance?.mode === 'research_exchange_import' ? '百慕大外部推导' : '核心探索主干')).slice(0, 18)
+    return { trunkId: `tr_${lbl}`, label: lbl }
+  }
+
+  const standaloneCps = (props.exchangeCheckpoints || [])
+    .filter((cp) => cp.direction === 'FORWARD_DERIVATION_IN' && !(cp.created_candidate_ids || []).length)
+    .slice(0, 8)
+
+  const clusterMap = new Map()
+  for (const c of props.candidates) {
+    const meta = resolveTrunkMeta(c)
+    if (!clusterMap.has(meta.trunkId)) {
+      clusterMap.set(meta.trunkId, { trunkId: meta.trunkId, label: meta.label, items: [], checkpoints: [] })
+    }
+    clusterMap.get(meta.trunkId).items.push(c)
+  }
+  if (standaloneCps.length) {
+    clusterMap.set('__trunk_exchange__', {
+      trunkId: '__trunk_exchange__',
+      label: '外部互证线索',
+      items: [],
+      checkpoints: standaloneCps,
+    })
+  }
+
+  const list = Array.from(clusterMap.values())
+  list.sort((a, b) => {
+    const aGo = a.items.filter((x) => toneForCandidate(x) === 'go').length
+    const bGo = b.items.filter((x) => toneForCandidate(x) === 'go').length
+    if (aGo !== bGo) return bGo - aGo
+    const aLive = a.items.filter((x) => toneForCandidate(x) !== 'falsified').length + (a.checkpoints?.length || 0)
+    const bLive = b.items.filter((x) => toneForCandidate(x) !== 'falsified').length + (b.checkpoints?.length || 0)
+    if ((aLive > 0) !== (bLive > 0)) return bLive - aLive
+    const aMaxR = Math.max(1, ...a.items.map((x) => Number(x.provenance?.round_index || 1)))
+    const bMaxR = Math.max(1, ...b.items.map((x) => Number(x.provenance?.round_index || 1)))
+    if (aMaxR !== bMaxR) return bMaxR - aMaxR
+    return b.items.length - a.items.length
+  })
+
+  return list.map((cl, idx) => {
+    const pIdx = idx % TRUNK_PALETTE.length
+    const color = trunkStrokeColor(pIdx)
+    const soft = trunkSoftColor(pIdx)
+    const goCount = cl.items.filter((x) => toneForCandidate(x) === 'go').length
+    const witheredCount = cl.items.filter((x) => toneForCandidate(x) === 'falsified').length
+    const pendingCount = cl.items.length - goCount - witheredCount + (cl.checkpoints?.length || 0)
+    const livingCount = goCount + pendingCount
+    const totalCount = cl.items.length + (cl.checkpoints?.length || 0)
+    const maxRound = Math.max(1, ...cl.items.map((x) => Number(x.provenance?.round_index || 1)))
+
+    const sortedItems = [...cl.items].sort((a, b) => {
+      const ar = Number(a.provenance?.round_index || 1)
+      const br = Number(b.provenance?.round_index || 1)
+      if (ar !== br) return br - ar
+      return floatScore(b) - floatScore(a)
+    })
+    const topItem = sortedItems.find((x) => toneForCandidate(x) !== 'falsified') || sortedItems[0]
+    const headline = topItem
+      ? `${topItem.name}${topItem.hypothesis ? ` · ${String(topItem.hypothesis).slice(0, 56)}` : ''}`
+      : (cl.checkpoints?.[0]?.title || '点击下钻查看本主干演进脉络')
+
+    const previewItems = sortedItems.slice(0, 6).map((x) => ({
+      id: x.candidate_id,
+      name: x.name,
+      verdict: x.verdict || 'PENDING',
+      tone: toneForCandidate(x),
+    }))
+
+    return {
+      ...cl,
+      pIdx,
+      color,
+      soft,
+      goCount,
+      pendingCount,
+      witheredCount,
+      livingCount,
+      totalCount,
+      maxRound,
+      headline,
+      previewItems,
+    }
+  })
+})
+
+const activeDrilldownCluster = computed(
+  () => allGrowthTrunkClusters.value.find((cl) => cl.trunkId === drilldownTrunkId.value) || null,
+)
+
 const trunkSummaries = computed(() => {
   const map = new Map()
   for (const n of graphModel.value.nodes) {
@@ -2589,7 +2938,7 @@ const growthTelemetry = computed(() => {
 })
 
 const filterTabs = computed(() => {
-  const all = graphModel.value.nodes.filter((n) => !['origin', 'target', 'project_root', 'stage_milestone'].includes(n.kind))
+  const all = graphModel.value.nodes.filter((n) => !['origin', 'target', 'project_root', 'stage_milestone', 'trunk_hub'].includes(n.kind))
   return [
     { key: 'all', label: '全部节点', count: all.length },
     { key: 'go', label: '● 鲜活突破', count: all.filter((n) => n.tone === 'go').length },
@@ -2600,7 +2949,7 @@ const filterTabs = computed(() => {
 
 const visibleNodes = computed(() => {
   return graphModel.value.nodes.filter((n) => {
-    if (['origin', 'target', 'project_root'].includes(n.kind)) return true
+    if (['origin', 'target', 'project_root', 'trunk_hub'].includes(n.kind)) return true
     if (witheredDisplay.value === 'hide' && n.withered) return false
     if (statusFilter.value === 'all') return true
     if (n.kind === 'stage_milestone') return true
@@ -2875,11 +3224,30 @@ watch(
 
 watch(
   () => [props.quest?.quest_id, props.initialSelectedCandidateId],
-  ([, initId]) => {
+  ([newQid, initId], prev) => {
+    const isInitialOrQuestSwitch = !prev || newQid !== prev[0]
+    if (isInitialOrQuestSwitch) {
+      drilldownTrunkId.value = ''
+    }
     if (canvasScope.value === 'project' && (props.projectOverview?.stages?.length || 0) > 1) {
       selectedNodeId.value = `stage_${props.quest?.quest_id || ''}`
-    } else if (initId && props.candidates.some((c) => c.candidate_id === initId)) {
+    } else if (isInitialOrQuestSwitch && isSingleStageGrowth.value && growthViewMode.value === 'layered') {
+      // Fresh load / project switch ALWAYS lands cleanly on calm L1 Strategic Trunk Overview
+      selectedNodeId.value = '__target__'
+      inspectorOpen.value = false
+    } else if (!isInitialOrQuestSwitch && initId && initId !== prev[1] && props.candidates.some((c) => c.candidate_id === initId)) {
+      // Explicit jump from Exchange Panel ("在画布中查看") drills directly to that candidate's trunk
+      const ownerCluster = allGrowthTrunkClusters.value.find((cl) =>
+        cl.items.some((x) => x.candidate_id === initId),
+      )
+      if (isSingleStageGrowth.value && growthViewMode.value === 'layered' && ownerCluster) {
+        drilldownTrunkId.value = ownerCluster.trunkId
+      }
       selectedNodeId.value = initId
+      inspectorOpen.value = true
+    } else if (isL1StrategicOverview.value) {
+      selectedNodeId.value = '__target__'
+      inspectorOpen.value = false
     } else if (props.candidates.length) {
       const winner = props.candidates.find((c) => c.verdict === 'GO') || props.candidates[0]
       selectedNodeId.value = winner.candidate_id
@@ -2892,7 +3260,12 @@ watch(
 )
 
 onMounted(() => {
+  globalThis.window?.addEventListener('keydown', onCanvasKeyDown)
   nextTick(() => fitToView())
+})
+
+onBeforeUnmount(() => {
+  globalThis.window?.removeEventListener('keydown', onCanvasKeyDown)
 })
 </script>
 
@@ -4402,5 +4775,268 @@ onMounted(() => {
   height: 7px;
   border-radius: 50%;
   display: inline-block;
+}
+
+/* Layered L1 Strategic Overview & L2 Drill-Down Breadcrumb */
+.ic-layout-select {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--ic-border-strong);
+  background: var(--ic-surface-alt);
+  color: var(--ic-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ic-l1-summary-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--ic-surface-alt);
+  border: 1px solid var(--ic-border);
+  font-size: 12px;
+  color: var(--ic-muted);
+}
+
+.ic-l1-summary-chip b {
+  color: var(--ic-ink);
+}
+
+.ic-breadcrumb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--ic-accent-soft) 50%, var(--ic-surface));
+  border-bottom: 1px solid var(--ic-border);
+}
+
+.ic-bc-left,
+.ic-bc-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ic-bc-back {
+  padding: 5px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--ic-accent);
+  background: var(--ic-accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ic-bc-back:hover {
+  filter: brightness(1.06);
+}
+
+.ic-bc-root {
+  background: transparent;
+  border: none;
+  color: var(--ic-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 3px 5px;
+  border-radius: 6px;
+}
+
+.ic-bc-root:hover {
+  color: var(--ic-ink);
+  background: var(--ic-surface-alt);
+}
+
+.ic-bc-sep {
+  color: var(--ic-subtle);
+  font-size: 13px;
+}
+
+.ic-bc-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ic-surface);
+  border: 1px solid color-mix(in srgb, var(--tr-color, var(--ic-accent)) 55%, var(--ic-border));
+  font-size: 12.5px;
+  color: var(--ic-ink);
+}
+
+.ic-bc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tr-color, var(--ic-accent));
+  display: inline-block;
+}
+
+.ic-bc-cnt {
+  font-size: 11px;
+  color: var(--ic-muted);
+  font-weight: 600;
+}
+
+.ic-bc-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ic-muted);
+}
+
+.ic-bc-jump select {
+  height: 28px;
+  max-width: 240px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ic-border-strong);
+  background: var(--ic-surface);
+  color: var(--ic-ink);
+  font-size: 12px;
+}
+
+.ic-bc-add {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ic-border-strong);
+  background: var(--ic-surface);
+  color: var(--ic-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ic-bc-add:hover {
+  border-color: var(--ic-accent);
+  color: var(--ic-accent);
+}
+
+.ic-bc-esc {
+  font-size: 11px;
+  color: var(--ic-subtle);
+}
+
+/* L1 Strategic Trunk Hub Card */
+.ic-node.is-trunk-hub {
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+  padding: 12px 14px;
+}
+
+.ic-node.is-trunk-hub:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.12);
+}
+
+.icanvas-root.is-dark .ic-node.is-trunk-hub:hover {
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45);
+}
+
+.ic-thub-prog {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--ic-border);
+  margin-top: 6px;
+}
+
+.ic-thub-seg.is-go {
+  background: var(--ic-go);
+}
+
+.ic-thub-seg.is-pending {
+  background: var(--ic-accent);
+}
+
+.ic-thub-seg.is-dead {
+  background: #94a3b8;
+}
+
+.ic-thub-actions {
+  margin-top: 8px;
+  justify-content: space-between;
+}
+
+.ic-hub-btn.is-drill-main {
+  flex: 1;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--ic-accent) 14%, var(--ic-surface));
+  border-color: color-mix(in srgb, var(--ic-accent) 48%, var(--ic-border));
+  color: var(--ic-accent);
+  font-weight: 700;
+}
+
+.ic-hub-btn.is-drill-main:hover {
+  background: var(--ic-accent);
+  color: #ffffff;
+}
+
+.ic-thub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ic-thub-li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ic-border);
+  background: var(--ic-surface-alt);
+  color: var(--ic-ink);
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ic-thub-li:hover {
+  border-color: var(--ic-accent);
+}
+
+.ic-thub-li-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ic-thub-li-tag.is-go {
+  background: var(--ic-go-soft);
+  color: var(--ic-go);
+}
+
+.ic-thub-li-tag.is-falsified {
+  background: var(--ic-bad-soft);
+  color: var(--ic-bad);
+}
+
+.ic-thub-li-tag.is-pending,
+.ic-thub-li-tag.is-exchange {
+  background: var(--ic-accent-soft);
+  color: var(--ic-accent);
+}
+
+.ic-thub-li-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
