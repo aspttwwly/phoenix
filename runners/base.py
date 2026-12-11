@@ -24,11 +24,12 @@ class RunnerRequest:
     prompt: str
     messages: list[dict]
     work_dir: Path
-    timeout_seconds: int = 120
+    timeout_seconds: int = 360
     max_output_bytes: int = 262144
     data_root: Path | None = None
     deterministic: bool = False
     seed: int | None = None
+    reasoning_effort: str | None = None
 
 
 @dataclass
@@ -166,4 +167,6 @@ def validate_request(request: RunnerRequest, source_root: Path, profile: dict) -
         return "讨论内容为空。"
     if request.native_session_id is not None and not NATIVE_ID_PATTERN.fullmatch(request.native_session_id):
         return "原生会话 ID 无效，未自动改用最近会话。"
+    if request.reasoning_effort is not None and request.reasoning_effort not in {"low", "medium", "high", "xhigh", "max", "ultra"}:
+        return "思考强度参数无效，仅支持 low、medium、high、xhigh、max 或 ultra。"
     return None
