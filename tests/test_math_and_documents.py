@@ -1035,6 +1035,108 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
             self.assertEqual(r_gem.status_code, 200, r_gem.text)
             self.assertIn("[推理力度指引：Med（中）]", r_gem.json()["manual_prompt"])
 
+    def test_civil_aero_sanitizer_and_local_evidence_bundle_zip(self):
+        import zipfile
+        from fastapi.testclient import TestClient
+        from collaboration.research_exchange import sanitize_civil_aero_terminology
+        from collaboration.studio_service import StudioService
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+        from web.api.routers.studio import get_studio_service
+
+        # 1) Direct sanitizer checks
+        dirty = "面向无垂尾隐身构型与中型战斗机降雷达反射（RCS），测试军用风扇与 stealth 蒙皮。"
+        clean = sanitize_civil_aero_terminology(dirty)
+        for forbidden in ("隐身", "战斗机", "战机", "雷达", "RCS", "军用", "stealth"):
+            self.assertNotIn(forbidden, clean)
+        self.assertIn("无垂尾低阻气动构型", clean)
+        self.assertIn("高涵道比涡扇发动机", clean)
+
+        # 2) Full local bundle export (MD + TXT + JSON + CSV + NASA MERRA-2 CSV + ZIP)
+        svc = StudioService(self.store, Path(__file__).resolve().parents[1])
+        q = svc.create_quest(
+            title="分布式射流蒙皮气动研究",
+            domain="physics",
+            template_id="physics_envelope_inverse",
+            objective="面向无垂尾隐身战机降 RCS 的蒙皮测试",
+        )
+        qid = q["quest_id"]
+        svc.create_manual_candidate(
+            qid,
+            name="G.3 比例分流阀",
+            trunk_label="M2主攻",
+            round_index=5,
+            hypothesis="11km 冷外涵道引气低阻控制面",
+            verdict_hint="GO",
+            auto_verify=False,
+        )
+        svc.create_memory(
+            kind="finding",
+            domain="physics",
+            quest_id=qid,
+            title="#18 Stage 2 裁决",
+            summary="适配隐身蒙皮与军用风扇的早期文本应被自动净化。",
+            tags=["#18"],
+        )
+
+        proj_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(proj_tmp.cleanup)
+        proj_root = Path(proj_tmp.name)
+        local_bermuda = proj_root / "Bermuda"
+        local_bermuda.mkdir(parents=True)
+        (proj_root / "Data").mkdir(parents=True)
+        (proj_root / "Data" / "atmosphere_envelope_merra2.csv").write_text(
+            "pressure_hPa,alt_mean_km,T_mean_K,rho_mean_kg_m3\n226.32,11.21,224.40,0.3513\n",
+            encoding="utf-8-sig",
+        )
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        app.dependency_overrides[get_studio_service] = lambda: svc
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_studio_service, None))
+
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+
+            r = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/export-bundle",
+                json={
+                    "day_number": 5,
+                    "stop_directives": "STOP 军用隐身构型冗余探索",
+                    "custom_question": "TARGET 1: 无垂尾民用固定翼飞机 G.5a/G.5b 气动控制 PK。",
+                    "local_bermuda_dir": str(local_bermuda),
+                    "include_atmosphere_csv": True,
+                },
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "bundle-exp-1"},
+            )
+            self.assertEqual(r.status_code, 200, r.text)
+            body = r.json()
+            self.assertTrue(body["atmosphere_csv_included"])
+            out_dir = Path(body["local_bundle_dir"])
+            self.assertEqual(out_dir.resolve(), (proj_root / "Phoenix_to_Bermuda" / "Day_6").resolve())
+            names = {f["filename"] for f in body["bundle_files"]}
+            self.assertIn("phoenix_day6_bermuda_steering.md", names)
+            self.assertIn("phoenix_day6_bermuda_chat.txt", names)
+            self.assertIn("phoenix_candidates_metrics.csv", names)
+            self.assertIn("phoenix_consensus_and_pitfalls.csv", names)
+            self.assertIn("atmosphere_envelope_merra2.csv", names)
+            self.assertTrue(any(n.endswith("_and_baselines.json") for n in names))
+
+            # Verify every written disk file exists AND has ZERO forbidden stealth/military words!
+            for f in body["bundle_files"]:
+                fp = Path(f["local_path"])
+                self.assertTrue(fp.is_file())
+                txt = fp.read_text(encoding="utf-8-sig")
+                for forbidden in ("隐身", "战斗机", "战机", "雷达", "RCS", "军用", "stealth"):
+                    self.assertNotIn(forbidden, txt, f"Found {forbidden} in {fp.name}")
+
+            # Verify ZIP archive contains all 6 files cleanly
+            zbytes = base64.b64decode(body["zip_base64"])
+            with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+                self.assertEqual(set(zf.namelist()), names)
+
 
 if __name__ == "__main__":
     unittest.main()

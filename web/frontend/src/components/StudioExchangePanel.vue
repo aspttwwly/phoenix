@@ -862,7 +862,12 @@
             ></textarea>
           </label>
 
-          <!-- Primary Generate Preview Button -->
+          <!-- Local Bundle Toggles & Primary Generate / ZIP Buttons -->
+          <div class="xch-checks-inline">
+            <label><input v-model="saveLocalBundle" type="checkbox" /> 落盘至 Phoenix_to_Bermuda/Day_{{ activeDay + 1 }}/</label>
+            <label><input v-model="includeAtmosphereCsv" type="checkbox" /> 附 NASA MERRA-2 实测大气 CSV</label>
+          </div>
+
           <div class="xch-btn-row">
             <button
               type="button"
@@ -870,7 +875,16 @@
               :disabled="busyExport || !quest"
               @click="generateExport"
             >
-              {{ busyExport ? '生成中…' : `⚡ 生成 Day ${activeDay + 1} 指令包` }}
+              {{ busyExport ? '生成中…' : `⚡ 生成 Day ${activeDay + 1} 交付包 (MD+JSON+CSV)` }}
+            </button>
+            <button
+              type="button"
+              class="xch-btn"
+              :disabled="busyExport || busyFormat !== '' || !quest"
+              title="写入本地交付包并下载完整 ZIP，可直接批量上传至百慕大 shared/"
+              @click="downloadBundleZip"
+            >
+              {{ busyFormat === 'zip' ? '打包中…' : '📦 打包 ZIP' }}
             </button>
           </div>
 
@@ -893,8 +907,35 @@
           </div>
         </div>
 
-        <!-- Generated Briefing Preview (Default Collapsed — click header to expand full text) -->
+        <!-- Generated Briefing & Local Evidence Bundle Box -->
         <div v-if="exportResult" class="xch-preview">
+          <div v-if="exportResult.local_bundle_dir || (exportResult.bundle_files || []).length" class="xch-bundle-box">
+            <div class="xch-bundle-head">
+              <div class="xch-bundle-dir">
+                <span>📁 已写入：</span>
+                <code :title="exportResult.local_bundle_dir">{{ exportResult.local_bundle_dir || '本地目录未绑定' }}</code>
+              </div>
+              <button
+                v-if="exportResult.local_bundle_dir"
+                type="button"
+                class="xch-mini-btn is-accent"
+                @click="copyTextQuick(exportResult.local_bundle_dir, `已复制交付目录：${exportResult.local_bundle_dir}`)"
+              >
+                📋 复制路径
+              </button>
+            </div>
+            <div v-if="(exportResult.bundle_files || []).length" class="xch-bundle-chips">
+              <span
+                v-for="bf in exportResult.bundle_files"
+                :key="bf.filename"
+                class="xch-bundle-chip"
+                :title="`${bf.role} · ${bf.local_path || bf.filename}`"
+              >
+                <b>{{ String(bf.format || '').toUpperCase() }}</b> {{ bf.filename }} <em>{{ fmtBytes(bf.size_bytes) }}</em>
+              </span>
+            </div>
+          </div>
+
           <div class="xch-preview-bar xch-fold-head" @click="exportPreviewExpanded = !exportPreviewExpanded">
             <div class="xch-fold-title">
               <span class="xch-fold-caret">{{ exportPreviewExpanded ? '▾' : '▸' }}</span>
@@ -1102,6 +1143,8 @@ const exportCandidateId = ref('')
 const targetPlatform = ref('alibaba_bermuda_shared')
 const includePitfalls = ref(true)
 const includeConsensus = ref(true)
+const saveLocalBundle = ref(true)
+const includeAtmosphereCsv = ref(true)
 const stopDirectives = ref('')
 const customQuestion = ref('')
 const exportResult = ref(null)
@@ -2012,16 +2055,57 @@ async function generateExport() {
       custom_question: customQuestion.value.trim(),
       day_number: activeDay.value,
       persist: true,
+      save_to_local_dir: saveLocalBundle.value,
+      local_bermuda_dir: localBermudaDir.value.trim(),
+      include_atmosphere_csv: includeAtmosphereCsv.value,
+      include_zip: false,
     })
     exportResult.value = res
     exportPreviewExpanded.value = false
     previewMode.value = res.bermuda_short_prompt ? 'short' : 'rendered'
-    localNotice.value = `已生成 Day ${activeDay.value + 1} 短引导单与完整归档简报（默认折叠，可直接一键复制或点击展开正文）。`
+    const fileCnt = (res.bundle_files || []).length
+    localNotice.value = res.local_bundle_dir
+      ? `已生成并落盘 ${fileCnt} 份交付文件至 ${res.local_bundle_dir}（MD + TXT + JSON + CSV）。`
+      : `已生成 Day ${activeDay.value + 1} 短引导单与完整归档简报。`
     emit('updated')
   } catch (err) {
     localError.value = err?.message || '生成导出简报失败'
   } finally {
     busyExport.value = false
+  }
+}
+
+async function downloadBundleZip() {
+  if (!props.quest) return
+  localError.value = ''
+  localNotice.value = ''
+  busyFormat.value = 'zip'
+  try {
+    const res = await studioApi.exportExchangeBundle(props.quest.quest_id, {
+      candidate_id: exportCandidateId.value || null,
+      target_platform: targetPlatform.value,
+      include_pitfalls: includePitfalls.value,
+      include_consensus: includeConsensus.value,
+      stop_directives: stopDirectives.value.trim(),
+      custom_question: customQuestion.value.trim(),
+      day_number: activeDay.value,
+      persist: !exportResult.value,
+      save_to_local_dir: true,
+      local_bermuda_dir: localBermudaDir.value.trim(),
+      include_atmosphere_csv: includeAtmosphereCsv.value,
+      include_zip: true,
+    })
+    exportResult.value = res
+    if (res.zip_base64 && res.zip_filename) {
+      triggerBase64Download(res.zip_base64, res.zip_filename, 'application/zip')
+    }
+    const fileCnt = (res.bundle_files || []).length
+    localNotice.value = `已打包下载 ${res.zip_filename}（内含 ${fileCnt} 份 MD/TXT/JSON/CSV 证据文件）${res.local_bundle_dir ? `，并同步写入 ${res.local_bundle_dir}` : ''}。`
+    emit('updated')
+  } catch (err) {
+    localError.value = err?.message || '打包 ZIP 交付包失败'
+  } finally {
+    busyFormat.value = ''
   }
 }
 
@@ -4119,5 +4203,74 @@ function promoteToMemory(cp) {
   background: linear-gradient(135deg, #7c3aed, #db2777);
   border-color: transparent;
   color: #ffffff;
+}
+
+/* Local Evidence Bundle Delivery Box (MD + TXT + JSON + CSV + MERRA-2) */
+.xch-bundle-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--x-go) 48%, var(--x-border));
+  background: color-mix(in srgb, var(--x-go-soft) 50%, var(--x-surface));
+  font-size: 11.5px;
+}
+
+.xch-bundle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.xch-bundle-dir {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+  color: var(--x-ink);
+  font-weight: 600;
+}
+
+.xch-bundle-dir code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--x-go);
+}
+
+.xch-bundle-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.xch-bundle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--x-surface);
+  border: 1px solid var(--x-border);
+  font-size: 10.5px;
+  color: var(--x-ink);
+}
+
+.xch-bundle-chip b {
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--x-accent-soft);
+  color: var(--x-accent);
+}
+
+.xch-bundle-chip em {
+  font-style: normal;
+  color: var(--x-muted);
 }
 </style>

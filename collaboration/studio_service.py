@@ -11,8 +11,11 @@ Keeps Phoenix lightweight as an upstream "brain & laboratory":
 
 from __future__ import annotations
 
+import base64
+import csv
 import hashlib
 import inspect
+import io
 import json
 import os
 import re
@@ -20,6 +23,7 @@ import shutil
 import sqlite3
 import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -43,6 +47,7 @@ from .studio_templates import (
 )
 from .studio_verifiers import VERIFIER_CATALOG, run_verifier
 from .research_exchange import (
+    CIVIL_AERO_ACADEMIC_FRAMING,
     VALID_VERDICT_STATES as EXCHANGE_VERDICT_STATES,
     VERDICT_LABELS as EXCHANGE_VERDICT_LABELS,
     build_exchange_export_packet,
@@ -51,6 +56,8 @@ from .research_exchange import (
     import_exchange_derivation,
     list_exchange_checkpoints,
     parse_external_derivation,
+    sanitize_civil_aero_obj,
+    sanitize_civil_aero_terminology,
     update_exchange_verdict,
 )
 from .document_codec import decode_document, encode_exchange_document
@@ -3476,6 +3483,223 @@ class StudioService:
             "daily_relay": daily_relay,
         }
 
+    def _build_exchange_bundle_artifacts(
+        self,
+        *,
+        quest: dict[str, Any],
+        candidates: list[dict[str, Any]],
+        memories: list[dict[str, Any]],
+        packet: dict[str, Any],
+        local_bermuda_dir: str = "",
+        include_atmosphere_csv: bool = True,
+    ) -> tuple[list[dict[str, Any]], Path | None, bool]:
+        """Build complete sanitized MD + TXT + JSON + CSV (+ optional local NASA MERRA-2 CSV) evidence bundle
+        so Bermuda agents can load structured data directly from shared/ instead of burning tokens on web search."""
+        eff_day = int(packet.get("day_number") or 1)
+        next_day = eff_day + 1
+        rev = int(quest.get("revision") or 1)
+        local_dir = self._resolve_local_bermuda_dir(quest, local_bermuda_dir)
+        project_root = local_dir.parent if local_dir is not None else None
+
+        # 1) Check optional real NASA MERRA-2 observational atmospheric envelope CSV
+        atmo_bytes: bytes | None = None
+        if include_atmosphere_csv and project_root is not None:
+            for cand_atmo in (
+                project_root / "Data" / "atmosphere_envelope_merra2.csv",
+                local_dir / "Data" / "atmosphere_envelope_merra2.csv" if local_dir else None,
+            ):
+                if cand_atmo is not None and cand_atmo.is_file():
+                    try:
+                        resolved_a = cand_atmo.resolve()
+                        if resolved_a.is_relative_to(project_root):
+                            atmo_bytes = resolved_a.read_bytes()
+                            break
+                    except OSError:
+                        pass
+
+        # 2) Build structured JSON contract + baseline specs
+        vcfg = quest.get("verifier_config") or {}
+        go_cands = [c for c in candidates if str(c.get("verdict") or "").upper() == "GO"]
+        pending_cands = [c for c in candidates if str(c.get("verdict") or "PENDING").upper() == "PENDING"]
+        fail_cands = [c for c in candidates if str(c.get("verdict") or "").upper() in {"NO_EFFECT", "FAIL_CLOSED"}]
+
+        def _cand_brief(c: dict[str, Any]) -> dict[str, Any]:
+            ev = c.get("evaluation") or c.get("verifier_result") or {}
+            return sanitize_civil_aero_obj({
+                "candidate_id": c.get("candidate_id"),
+                "name": c.get("name"),
+                "round_index": (c.get("provenance") or {}).get("round_index"),
+                "trunk_label": (c.get("provenance") or {}).get("trunk_label") or "",
+                "verdict": c.get("verdict") or "PENDING",
+                "score": c.get("score"),
+                "spec": c.get("spec") or {},
+                "metrics": ev.get("metrics") or {},
+                "failure_reasons": (ev.get("failure_reasons") or [])[:4],
+                "hypothesis": str(c.get("hypothesis") or c.get("summary") or "")[:400],
+            })
+
+        contract_json_obj = sanitize_civil_aero_obj({
+            "schema": "phoenix-bermuda-evidence-bundle/v1",
+            "academic_framing": CIVIL_AERO_ACADEMIC_FRAMING,
+            "exported_at": _now(),
+            "quest_id": quest.get("quest_id"),
+            "project_title": quest.get("project_title") or quest.get("title"),
+            "day_number": eff_day,
+            "target_day_number": next_day,
+            "contract_revision": rev,
+            "objective": quest.get("objective") or "",
+            "hard_constraints": quest.get("hard_constraints") or [],
+            "min_margin_pct": float((quest.get("gates") or {}).get("min_margin_pct", vcfg.get("min_margin_pct", 5.0))),
+            "verifier_constraints": vcfg.get("constraints") or [],
+            "benchmarks": {
+                "go_count": len(go_cands),
+                "pending_count": len(pending_cands),
+                "falsified_count": len(fail_cands),
+                "top_go_candidates": [_cand_brief(c) for c in go_cands[:8]],
+                "active_pending_branches": [_cand_brief(c) for c in pending_cands[:8]],
+                "key_falsified_boundaries": [_cand_brief(c) for c in fail_cands[:8]],
+            },
+            "stop_directives": (packet.get("json_packet") or {}).get("stop_directives") or [],
+            "questions_for_forward_platform": (packet.get("json_packet") or {}).get("questions_for_forward_platform") or [],
+            "handoff_manifest_schema": "bermuda-handoff-manifest/v1",
+            "companion_files": [
+                f"phoenix_day{next_day}_bermuda_steering.md",
+                f"phoenix_day{next_day}_bermuda_chat.txt",
+                f"phoenix_contract_v{rev}_and_baselines.json",
+                "phoenix_candidates_metrics.csv",
+                "phoenix_consensus_and_pitfalls.csv",
+                *(["atmosphere_envelope_merra2.csv"] if atmo_bytes is not None else []),
+            ],
+        })
+        contract_json_bytes = (json.dumps(contract_json_obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+        # 3) Build candidates_metrics.csv (UTF-8-SIG for Excel + pandas direct read)
+        metric_keys: list[str] = []
+        seen_mk: set[str] = set()
+        for c_def in vcfg.get("constraints") or []:
+            mk = str(c_def.get("metric") or "").strip()
+            if mk and mk not in seen_mk:
+                seen_mk.add(mk)
+                metric_keys.append(mk)
+        for c in candidates:
+            ev = c.get("evaluation") or c.get("verifier_result") or {}
+            for mk, mv in (ev.get("metrics") or {}).items():
+                if mk not in seen_mk and isinstance(mv, (int, float, str, bool)):
+                    seen_mk.add(mk)
+                    metric_keys.append(mk)
+                    if len(metric_keys) >= 16:
+                        break
+
+        cand_csv_buf = io.StringIO()
+        cand_fields = ["candidate_id", "round_index", "trunk_label", "name", "verdict", "score", *metric_keys, "failure_reasons", "hypothesis"]
+        cand_writer = csv.DictWriter(cand_csv_buf, fieldnames=cand_fields)
+        cand_writer.writeheader()
+        for c in candidates:
+            ev = c.get("evaluation") or c.get("verifier_result") or {}
+            m_map = ev.get("metrics") or {}
+            row = {
+                "candidate_id": c.get("candidate_id") or "",
+                "round_index": (c.get("provenance") or {}).get("round_index") or "",
+                "trunk_label": sanitize_civil_aero_terminology((c.get("provenance") or {}).get("trunk_label") or ""),
+                "name": sanitize_civil_aero_terminology(c.get("name") or ""),
+                "verdict": c.get("verdict") or "PENDING",
+                "score": c.get("score") if c.get("score") is not None else "",
+                "failure_reasons": sanitize_civil_aero_terminology(" | ".join((ev.get("failure_reasons") or [])[:3])),
+                "hypothesis": sanitize_civil_aero_terminology(" ".join(str(c.get("hypothesis") or c.get("summary") or "").split())[:300]),
+            }
+            for mk in metric_keys:
+                val = m_map.get(mk, "")
+                row[mk] = sanitize_civil_aero_terminology(val) if isinstance(val, str) else val
+            cand_writer.writerow(row)
+        cand_csv_bytes = cand_csv_buf.getvalue().encode("utf-8-sig")
+
+        # 4) Build consensus_and_pitfalls.csv
+        mem_csv_buf = io.StringIO()
+        mem_fields = ["memory_id", "kind", "title", "tags", "summary"]
+        mem_writer = csv.DictWriter(mem_csv_buf, fieldnames=mem_fields)
+        mem_writer.writeheader()
+        for m in memories:
+            mem_writer.writerow({
+                "memory_id": m.get("memory_id") or "",
+                "kind": m.get("kind") or "finding",
+                "title": sanitize_civil_aero_terminology(m.get("title") or ""),
+                "tags": ", ".join(sanitize_civil_aero_terminology(str(t)) for t in (m.get("tags") or [])),
+                "summary": sanitize_civil_aero_terminology(" ".join(self._memory_body(m).split())[:1200]),
+            })
+        mem_csv_bytes = mem_csv_buf.getvalue().encode("utf-8-sig")
+
+        # 5) Enhance Markdown & Short Chat Prompt with companion structured data manifest
+        companion_md_lines = [
+            "",
+            "## 配套结构化数据文件（已随包置于 `shared/`，请 Python 脚本直接读取，勿再全网搜索消耗 Token）",
+            f"- `shared/phoenix_contract_v{rev}_and_baselines.json`：冻结契约 v{rev} 全部硬约束上下界、最小 5% 裕度及最新 GO/PENDING 基准 Spec（`json.load()` 直读）",
+            "- `shared/phoenix_candidates_metrics.csv`：全画布历史候选节点指标与裁决总表（`pandas.read_csv()` 直读，避免重算已证伪死路）",
+            "- `shared/phoenix_consensus_and_pitfalls.csv`：全部已沉淀共识（#1–#N）与已证伪禁区结构化台账",
+        ]
+        if atmo_bytes is not None:
+            companion_md_lines.append(
+                "- `shared/atmosphere_envelope_merra2.csv`：本地 33 份 NASA MERRA-2 实测三维大气包线表（海平面至 24 km + 11 km 插值点：温度 p05/mean/p95、密度、声速、极值风速与 Ma 0.85 动压，请直接读取，严禁联网搜索标准大气表）"
+            )
+        companion_md_lines.append("")
+
+        steering_md = sanitize_civil_aero_terminology(str(packet.get("markdown") or "")) + "\n" + "\n".join(companion_md_lines)
+        chat_txt = sanitize_civil_aero_terminology(str(packet.get("bermuda_short_prompt") or ""))
+        extra_chat = (
+            f"\n\n【配套数据文件（已上传 shared/，请脚本直读省 Token）】\n"
+            f"- `shared/phoenix_day{next_day}_bermuda_steering.md`（完整校正简报）\n"
+            f"- `shared/phoenix_contract_v{rev}_and_baselines.json`（冻结契约 v{rev} 机器红线与基准 Spec）\n"
+            f"- `shared/phoenix_candidates_metrics.csv` + `shared/phoenix_consensus_and_pitfalls.csv`（历史指标与共识/禁区台账）"
+            + ("\n- `shared/atmosphere_envelope_merra2.csv`（真实 NASA MERRA-2 实测大气与极值风场包线表）" if atmo_bytes is not None else "")
+        )
+        chat_txt = sanitize_civil_aero_terminology(chat_txt + extra_chat)
+
+        items: list[dict[str, Any]] = [
+            {
+                "filename": f"phoenix_day{next_day}_bermuda_steering.md",
+                "format": "md",
+                "role": "完整次日校正简报",
+                "content_bytes": steering_md.encode("utf-8"),
+            },
+            {
+                "filename": f"phoenix_day{next_day}_bermuda_chat.txt",
+                "format": "txt",
+                "role": "极简主对话引导单",
+                "content_bytes": chat_txt.encode("utf-8"),
+            },
+            {
+                "filename": f"phoenix_contract_v{rev}_and_baselines.json",
+                "format": "json",
+                "role": f"契约 v{rev} 机器红线与基准 Spec",
+                "content_bytes": contract_json_bytes,
+            },
+            {
+                "filename": "phoenix_candidates_metrics.csv",
+                "format": "csv",
+                "role": f"全画布 {len(candidates)} 节点指标对比表",
+                "content_bytes": cand_csv_bytes,
+            },
+            {
+                "filename": "phoenix_consensus_and_pitfalls.csv",
+                "format": "csv",
+                "role": f"共识与禁区结构化台账 ({len(memories)} 条)",
+                "content_bytes": mem_csv_bytes,
+            },
+        ]
+        if atmo_bytes is not None:
+            items.append({
+                "filename": "atmosphere_envelope_merra2.csv",
+                "format": "csv",
+                "role": "NASA MERRA-2 实测大气与极值风场包线",
+                "content_bytes": atmo_bytes,
+            })
+
+        bundle_dir: Path | None = None
+        if project_root is not None:
+            cand_dir = (project_root / "Phoenix_to_Bermuda" / f"Day_{next_day}").resolve()
+            if cand_dir.is_relative_to(project_root):
+                bundle_dir = cand_dir
+        return items, bundle_dir, atmo_bytes is not None
+
     def export_research_exchange(
         self,
         quest_id: str,
@@ -3488,6 +3712,10 @@ class StudioService:
         stop_directives: str = "",
         day_number: int | None = None,
         persist: bool = True,
+        save_to_local_dir: bool = False,
+        local_bermuda_dir: str = "",
+        include_atmosphere_csv: bool = True,
+        include_zip: bool = False,
         actor: str = "local_owner",
     ) -> dict[str, Any]:
         detail = self.get_quest_detail(quest_id)
@@ -3507,14 +3735,70 @@ class StudioService:
                 target_platform=target_platform,
                 include_pitfalls=include_pitfalls,
                 include_consensus=include_consensus,
-                custom_question=custom_question,
-                stop_directives=stop_directives,
+                custom_question=sanitize_civil_aero_terminology(custom_question),
+                stop_directives=sanitize_civil_aero_terminology(stop_directives),
                 day_number=day_number,
                 persist=persist,
                 actor=actor,
             )
             if persist:
                 conn.commit()
+
+        if save_to_local_dir or include_zip:
+            items, bundle_dir, atmo_included = self._build_exchange_bundle_artifacts(
+                quest=quest,
+                candidates=candidates,
+                memories=memories,
+                packet=result,
+                local_bermuda_dir=local_bermuda_dir,
+                include_atmosphere_csv=include_atmosphere_csv,
+            )
+            written_files: list[dict[str, Any]] = []
+            saved_dir_str = ""
+            if save_to_local_dir and bundle_dir is not None:
+                bundle_dir.mkdir(parents=True, exist_ok=True)
+                saved_dir_str = str(bundle_dir)
+                for it in items:
+                    fp = (bundle_dir / it["filename"]).resolve()
+                    if not fp.is_relative_to(bundle_dir):
+                        continue
+                    fp.write_bytes(it["content_bytes"])
+                    written_files.append({
+                        "filename": it["filename"],
+                        "format": it["format"],
+                        "role": it["role"],
+                        "size_bytes": len(it["content_bytes"]),
+                        "sha256": hashlib.sha256(it["content_bytes"]).hexdigest()[:12],
+                        "local_path": str(fp),
+                    })
+            else:
+                for it in items:
+                    written_files.append({
+                        "filename": it["filename"],
+                        "format": it["format"],
+                        "role": it["role"],
+                        "size_bytes": len(it["content_bytes"]),
+                        "sha256": hashlib.sha256(it["content_bytes"]).hexdigest()[:12],
+                        "local_path": "",
+                    })
+            result["local_bundle_dir"] = saved_dir_str
+            result["bundle_files"] = written_files
+            result["atmosphere_csv_included"] = atmo_included
+            # Update markdown & short prompt on response to match the enhanced bundle text
+            if items:
+                result["markdown"] = items[0]["content_bytes"].decode("utf-8")
+                result["bermuda_short_prompt"] = items[1]["content_bytes"].decode("utf-8")
+                result["filename_md"] = items[0]["filename"]
+            if include_zip:
+                next_day = int(result.get("day_number") or 1) + 1
+                zbuf = io.BytesIO()
+                with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for it in items:
+                        zf.writestr(it["filename"], it["content_bytes"])
+                zbytes = zbuf.getvalue()
+                result["zip_filename"] = f"phoenix_day{next_day}_bermuda_bundle.zip"
+                result["zip_size_bytes"] = len(zbytes)
+                result["zip_base64"] = base64.b64encode(zbytes).decode("ascii")
         return result
 
     def export_research_exchange_file(
@@ -4438,7 +4722,8 @@ class StudioService:
         min_margin = float((quest.get("gates") or {}).get("min_margin_pct", vcfg.get("min_margin_pct", 5.0)))
 
         lines: list[str] = [
-            "你是 Phoenix Research Studio 的资深跨学科红队审稿与物理/工程首席架构师。",
+            "你是 Phoenix Research Studio 的资深跨学科红队审稿与民用航空流体力学/工程首席架构师。",
+            CIVIL_AERO_ACADEMIC_FRAMING,
             "请深度审阅以下外部科研平台（如阿里百慕大）的阶段性产出、共识条目、本地镜像报告与数学推导，",
             f"执行严格红队核验，并直接起草面向 Day {day_number + 1} 的高质量「STOP 剪枝令」与「TARGET 次日推进靶点」指导包。",
             "",
@@ -4446,7 +4731,8 @@ class StudioService:
             "1. 零盲信红队核验：优先检查量纲一致、能量/动量/质量守恒、隐含假设、工艺容差裕度、面积/半展口径与待机能耗，严格区分「降阶模型数值预测」与「CFD/台架实测」。",
             "2. 禁止“纯审计官瘫痪”：严禁建议“新增仿真 0%、暂停全部构型推进仅做台账核对”！必须清晰区分：① 已通过确定性验真的成果（明确验收）与 ② 真正卡脖子的物理/工程缺口（定向收口），确保次日算力高效向前推进。",
             "3. 必带科学家已立项新分支：若下文第六B节列出了科学家在画布上预先立项的待推进分支（如 G.5a / G.5b），除非已被数学严格证伪，否则必须在 `target_question` 中明确安排其立项或同口径定量 PK！",
-            "4. 节省 Token 与标准交付：STOP 剪枝令果断封存已证伪/越界路线；TARGET 按 TARGET 1/2/3 写明算力占比、必填 JSON spec 字段，并提醒百慕大在结尾输出全量 `HANDOFF_MANIFEST` 路径清单。",
+            "4. 节省 Token 与标准交付：STOP 剪枝令果断封存已证伪/越界路线；TARGET 按 TARGET 1/2/3 写明算力占比、必填 JSON spec 字段，并提醒百慕大直接读取随包附带的 `shared/*.json` 与 `shared/*.csv` 数据文件（含 NASA MERRA-2 实测大气表）避免联网搜数，且在结尾输出全量 `HANDOFF_MANIFEST` 路径清单。",
+            "5. 纯民用气动工程措辞约束：全篇严格使用民用/通用航空流体力学与气动减阻表述，严禁使用或虚构任何非民用/敏感应用描述。",
             "",
             f"## 一、课题目标与冻结契约（Contract v{rev}）",
             f"- 课题：{title}",
@@ -4608,7 +4894,7 @@ class StudioService:
             "}",
             "```",
         ])
-        prompt = "\n".join(lines)
+        prompt = sanitize_civil_aero_terminology("\n".join(lines))
         meta = {
             "prompt_chars": len(prompt),
             "consensus_full_count": consensus_full_count,

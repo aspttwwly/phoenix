@@ -286,10 +286,14 @@ class StudioExchangeExportRequest(CollaborationRequest):
     target_platform: str = Field(default="alibaba_bermuda_shared", max_length=80)
     include_pitfalls: bool = True
     include_consensus: bool = True
-    custom_question: str = Field(default="", max_length=2000)
-    stop_directives: str = Field(default="", max_length=2000)
+    custom_question: str = Field(default="", max_length=4000)
+    stop_directives: str = Field(default="", max_length=4000)
     day_number: int | None = Field(default=None, ge=1, le=365)
     persist: bool = True
+    save_to_local_dir: bool = False
+    local_bermuda_dir: str = Field(default="", max_length=500)
+    include_atmosphere_csv: bool = True
+    include_zip: bool = False
 
 
 class StudioExchangeExportFileRequest(StudioExchangeExportRequest):
@@ -1100,6 +1104,36 @@ async def export_studio_exchange_packet(
         stop_directives=request.stop_directives,
         day_number=request.day_number,
         persist=request.persist,
+        save_to_local_dir=request.save_to_local_dir,
+        local_bermuda_dir=request.local_bermuda_dir,
+        include_atmosphere_csv=request.include_atmosphere_csv,
+        include_zip=request.include_zip,
+        actor=context.actor,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/export-bundle")
+async def export_studio_exchange_bundle(
+    quest_id: str,
+    request: StudioExchangeExportRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.export_research_exchange,
+        quest_id,
+        candidate_id=request.candidate_id,
+        target_platform=request.target_platform,
+        include_pitfalls=request.include_pitfalls,
+        include_consensus=request.include_consensus,
+        custom_question=request.custom_question,
+        stop_directives=request.stop_directives,
+        day_number=request.day_number,
+        persist=request.persist,
+        save_to_local_dir=True,
+        local_bermuda_dir=request.local_bermuda_dir,
+        include_atmosphere_csv=request.include_atmosphere_csv,
+        include_zip=True,
         actor=context.actor,
     )
 
