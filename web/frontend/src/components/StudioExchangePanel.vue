@@ -469,17 +469,17 @@
                     class="xch-mini-btn"
                     :class="{ 'is-accent': (readinessData?.temp_file_count || 0) > 0 }"
                     :disabled="busyOrganize || !quest"
-                    title="将 Bermuda/temp/ 中下载的文件自动建目录归位，并立即刷新缺件雷达"
-                    @click="organizeTempFiles()"
+                    title="先扫描预检 Bermuda/temp/ 拟分发路径与缺件状态（不移动文件），核对无误后再确认分发"
+                    @click="scanTempFiles"
                   >
-                    {{ busyOrganize ? '归档中…' : `📥 归档 temp${(readinessData?.temp_file_count || 0) > 0 ? ` (${readinessData.temp_file_count})` : ''}` }}
+                    {{ busyOrganize ? '处理中…' : `🔍 扫描 temp${(readinessData?.temp_file_count || 0) > 0 ? ` (${readinessData.temp_file_count})` : ''}` }}
                   </button>
                   <button
                     type="button"
                     class="xch-mini-btn"
-                    :disabled="busyReadiness || !quest"
-                    title="刷新体检"
-                    @click="refreshReadiness"
+                    :disabled="busyReadiness || busyOrganize || !quest"
+                    title="刷新体检与 temp/ 待分发数量"
+                    @click="refreshReadinessAndStaging"
                   >
                     {{ busyReadiness ? '…' : '↻' }}
                   </button>
@@ -489,19 +489,56 @@
                 </div>
               </div>
 
-              <!-- 1-Click temp/ Archive Result & Ambiguous File Picker -->
-              <div v-if="organizeResult" class="xch-org-banner">
+              <!-- 2-Step Staging Pre-Check (dry_run) -> Refresh Check -> Confirm Distribute Banner -->
+              <div v-if="organizeResult" class="xch-org-banner" :class="{ 'is-preview': organizeResult.dry_run, 'is-done': !organizeResult.dry_run }">
                 <div class="xch-org-head">
-                  <span>{{ organizeResult.summary }}</span>
-                  <button type="button" class="xch-org-close" title="关闭提示" @click="organizeResult = null">×</button>
+                  <div class="xch-org-title">
+                    <span class="xch-pf-light" :class="`is-${organizeResult.dry_run ? (organizeResult.projected_readiness?.status || 'ready') : (readinessData?.status || 'ready')}`">
+                      {{ organizeResult.dry_run ? projectedLightLabel : '✅ 分发完成' }}
+                    </span>
+                    <span v-if="organizeResult.dry_run && organizeResult.projected_readiness" class="xch-org-stat">
+                      预计分发后：必下 {{ organizeResult.projected_readiness.required_ready_count }}/{{ organizeResult.projected_readiness.required_total_count }}
+                      · 可选 {{ organizeResult.projected_readiness.optional_ready_count }}/{{ organizeResult.projected_readiness.optional_total_count }}
+                      <template v-if="organizeResult.ignored_cache_count"> · 忽略缓存 {{ organizeResult.ignored_cache_count }}</template>
+                    </span>
+                    <span v-else class="xch-org-stat">{{ organizeResult.summary }}</span>
+                  </div>
+                  <button type="button" class="xch-org-close" title="关闭面板" @click="organizeResult = null">×</button>
                 </div>
-                <div v-if="organizeHandledList.length" class="xch-org-chips">
-                  <span v-for="(mv, mi) in organizeHandledList.slice(0, 8)" :key="mi" class="xch-org-chip">
-                    {{ mv._badge }} {{ mv.filename }} → <code>{{ mv.target_rel_path }}</code>
+
+                <!-- Missing Required Files Alert (before distributing) -->
+                <div v-if="organizeResult.dry_run && (organizeResult.projected_readiness?.missing_required || []).length" class="xch-org-miss">
+                  <strong>⚠ 分发后仍缺必下文件：</strong>
+                  <code v-for="mr in organizeResult.projected_readiness.missing_required" :key="mr" class="xch-org-miss-path">{{ mr }}</code>
+                  <span>（补齐放进 temp/ 后点击「刷新核对」）</span>
+                </div>
+
+                <!-- Grouped Target Directory Chips -->
+                <div v-if="(organizeResult.target_groups || []).length" class="xch-org-chips">
+                  <span v-for="grp in organizeResult.target_groups" :key="grp.group" class="xch-org-chip" :title="grp.group">
+                    📁 {{ grp.label }} <b>{{ grp.count }}</b>
                   </span>
                 </div>
+
+                <!-- Collapsible Full File-to-Path Mapping Preview -->
+                <div v-if="organizeHandledList.length" class="xch-org-detail-wrap">
+                  <button type="button" class="xch-fold-toggle" @click="organizeDetailsExpanded = !organizeDetailsExpanded">
+                    <span>{{ organizeDetailsExpanded ? '▾' : '▸' }} {{ organizeResult.dry_run ? '拟分发明细' : '已分发清单' }}（{{ organizeHandledList.length }} 份）</span>
+                    <span class="xch-mono">{{ organizeDetailsExpanded ? '收起' : '展开核对' }}</span>
+                  </button>
+                  <div v-if="organizeDetailsExpanded" class="xch-org-list">
+                    <div v-for="(mv, mi) in organizeHandledList" :key="mi" class="xch-org-lrow">
+                      <span>{{ mv._badge }}</span>
+                      <code class="xch-org-lsrc" :title="mv.filename">{{ mv.filename }}</code>
+                      <span>→</span>
+                      <code class="xch-org-ltgt" :title="mv.target_rel_path">{{ mv.target_rel_path }}</code>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Unresolved / Ambiguous Files Manual Target Picker -->
                 <div v-if="(organizeResult.unresolved || []).length" class="xch-org-unres">
-                  <div class="xch-sec-mini">需手动确认归属（重名或未匹配文件，已安全留在 temp/）：</div>
+                  <div class="xch-sec-mini">⚠ 待确认归属（{{ organizeResult.unresolved.length }} 份，留在 temp/ 不强移）：</div>
                   <div v-for="ur in organizeResult.unresolved" :key="ur.filename" class="xch-org-urow">
                     <code class="xch-org-ufname" :title="ur.hint">{{ ur.filename }}</code>
                     <select v-model="manualTempTargets[ur.filename]" class="xch-org-usel">
@@ -509,6 +546,7 @@
                       <option v-for="ct in ur.candidate_targets || []" :key="ct" :value="ct">{{ ct }}</option>
                     </select>
                     <button
+                      v-if="!organizeResult.dry_run"
                       type="button"
                       class="xch-mini-btn is-accent"
                       :disabled="busyOrganize || !manualTempTargets[ur.filename]"
@@ -517,6 +555,28 @@
                       归位
                     </button>
                   </div>
+                </div>
+
+                <!-- Two-Stage Action Bar: Refresh Re-Check vs Confirm Distribute -->
+                <div v-if="organizeResult.dry_run" class="xch-org-actions">
+                  <button
+                    type="button"
+                    class="xch-mini-btn"
+                    :disabled="busyOrganize"
+                    title="补齐缺失文件后再次扫描 temp/ 核对（仍不移动文件）"
+                    @click="scanTempFiles"
+                  >
+                    {{ busyOrganize ? '核对中…' : '↻ 刷新核对' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="xch-mini-btn xch-mini-btn--go"
+                    :disabled="busyOrganize || (organizeResult.processed_count === 0 && !hasSelectedManualTargets)"
+                    title="确认无误后将 temp/ 中的文件正式分发到各目标路径并刷新雷达"
+                    @click="confirmDistributeTempFiles"
+                  >
+                    {{ busyOrganize ? '分发中…' : `📦 确认分发归位 (${organizeResult.processed_count || 0})` }}
+                  </button>
                 </div>
               </div>
 
@@ -1062,6 +1122,7 @@ const busyReadiness = ref(false)
 const busyOrganize = ref(false)
 const readinessData = ref(null)
 const organizeResult = ref(null)
+const organizeDetailsExpanded = ref(false)
 const manualTempTargets = ref({})
 const readinessExpanded = ref(false)
 const manifestFilesExpanded = ref(false)
@@ -1071,10 +1132,25 @@ let readinessDebounceTimer = null
 const organizeHandledList = computed(() => {
   if (!organizeResult.value) return []
   return [
-    ...(organizeResult.value.moved || []).map((x) => ({ ...x, _badge: '✅' })),
+    ...(organizeResult.value.moved || []).map((x) => ({ ...x, _badge: '＋' })),
     ...(organizeResult.value.updated || []).map((x) => ({ ...x, _badge: '↻' })),
     ...(organizeResult.value.deduped || []).map((x) => ({ ...x, _badge: '≡' })),
   ]
+})
+
+const hasSelectedManualTargets = computed(() =>
+  Object.values(manualTempTargets.value || {}).some((v) => String(v || '').trim().length > 0),
+)
+
+const projectedLightLabel = computed(() => {
+  const st = organizeResult.value?.projected_readiness?.status
+  if (st === 'ready') return '🟢 预检通过 · 可分发'
+  if (st === 'warning') {
+    const miss = (organizeResult.value?.projected_readiness?.missing_required || []).length
+    return miss > 0 ? `🟡 缺必下 (${miss})` : '🟡 有提示'
+  }
+  if (st === 'blocked') return '🔴 阻断'
+  return '🔍 预检中'
 })
 
 const manifestRequiredCount = computed(
@@ -1101,7 +1177,7 @@ const readinessLightLabel = computed(() => {
   return '⚪ 待体检'
 })
 
-async function organizeTempFiles(manualAssignments = null) {
+async function organizeTempFiles({ dryRun = true, manualAssignments = null } = {}) {
   if (!props.quest?.quest_id) return
   localError.value = ''
   busyOrganize.value = true
@@ -1118,6 +1194,7 @@ async function organizeTempFiles(manualAssignments = null) {
       include_pending_branches: includePendingBranches.value,
       include_local_workspace_files: includeLocalWorkspaceFiles.value,
       manual_assignments: manualAssignments || {},
+      dry_run: Boolean(dryRun),
     })
     organizeResult.value = res
     if (res.readiness) {
@@ -1131,18 +1208,38 @@ async function organizeTempFiles(manualAssignments = null) {
       nextMap[ur.filename] = manualTempTargets.value[ur.filename] || ur.candidate_targets?.[0] || ''
     }
     manualTempTargets.value = nextMap
-    localNotice.value = res.summary || 'temp/ 归档完成，已刷新雷达。'
+    localNotice.value = res.summary || (dryRun ? 'temp/ 预检完成。' : 'temp/ 分发归位完成，已刷新雷达。')
   } catch (err) {
-    localError.value = err?.message || '归档 temp/ 失败'
+    localError.value = err?.message || (dryRun ? '扫描预检 temp/ 失败' : '分发归位 temp/ 失败')
   } finally {
     busyOrganize.value = false
   }
 }
 
+async function scanTempFiles() {
+  await organizeTempFiles({ dryRun: true, manualAssignments: {} })
+}
+
+async function confirmDistributeTempFiles() {
+  const picked = {}
+  for (const [k, v] of Object.entries(manualTempTargets.value || {})) {
+    if (String(v || '').trim()) picked[k] = String(v).trim()
+  }
+  await organizeTempFiles({ dryRun: false, manualAssignments: picked })
+}
+
 async function assignUnresolvedTempFile(filename) {
   const target = manualTempTargets.value[filename]
   if (!target) return
-  await organizeTempFiles({ [filename]: target })
+  await organizeTempFiles({ dryRun: false, manualAssignments: { [filename]: target } })
+}
+
+async function refreshReadinessAndStaging() {
+  if (organizeResult.value?.dry_run) {
+    await scanTempFiles()
+  } else {
+    await refreshReadiness()
+  }
 }
 
 function saveLocalBermudaDirAndRefresh() {
@@ -3729,5 +3826,100 @@ function promoteToMemory(cp) {
   background: var(--x-surface);
   color: var(--x-ink);
   font-size: 11px;
+}
+
+.xch-org-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.xch-org-stat {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--x-ink);
+}
+
+.xch-org-miss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  font-size: 11px;
+}
+
+.xch.is-dark .xch-org-miss {
+  color: #fbbf24;
+}
+
+.xch-org-miss-path {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--x-surface);
+}
+
+.xch-org-detail-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.xch-org-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.xch-org-lrow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--x-muted);
+  min-width: 0;
+}
+
+.xch-org-lsrc {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--x-ink);
+}
+
+.xch-org-ltgt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xch-org-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  padding-top: 5px;
+  border-top: 1px solid var(--x-border);
+}
+
+.xch-mini-btn--go {
+  background: var(--x-go);
+  border-color: var(--x-go);
+  color: #ffffff;
+}
+
+.xch-mini-btn--go:hover:not(:disabled) {
+  filter: brightness(1.06);
 }
 </style>

@@ -832,6 +832,59 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
             self.assertEqual(len(r3.json()["deduped"]), 1)
             self.assertFalse((temp_dir / "stage2_report.md").exists())
 
+            # Nested Bermuda agent/node folders + __pycache__/.jobs cache filtering + dry_run preview -> confirm distribute!
+            (temp_dir / "N2" / "agents" / "N2.s20").mkdir(parents=True)
+            (temp_dir / "N2" / "agents" / "N2.s20" / "cmu.md").write_text("# C_mu derivation", encoding="utf-8")
+            (temp_dir / "N4.s10" / "__pycache__").mkdir(parents=True)
+            (temp_dir / "N4.s10" / ".jobs" / "job_1").mkdir(parents=True)
+            (temp_dir / "N4.s10" / "design_A.md").write_text("# Design A Coanda", encoding="utf-8")
+            (temp_dir / "N4.s10" / "__pycache__" / "valve.cpython-311.pyc").write_bytes(b"\x00\x01pyc")
+            (temp_dir / "N4.s10" / "__pycache__" / "valve.march.nbc").write_bytes(b"\x00\x02nbc")
+            (temp_dir / "N4.s10" / ".jobs" / "job_1" / "command").write_text("python run.py", encoding="utf-8")
+            (temp_dir / "N4.s12").mkdir(parents=True)
+            (temp_dir / "N4.s12" / "phoenix_spec_v6.json").write_text('{"source": "N4.s12_build"}', encoding="utf-8")
+
+            # Step 1: dry_run=True preview -> does NOT move files, ignores 3 cache files, projects optional ready!
+            r4_dry = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/organize-temp",
+                json={"day_number": 5, "local_bermuda_dir": str(local_mirror), "dry_run": True},
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "org-temp-4-dry"},
+            )
+            self.assertEqual(r4_dry.status_code, 200, r4_dry.text)
+            d4 = r4_dry.json()
+            self.assertTrue(d4["dry_run"])
+            self.assertEqual(d4["processed_count"], 3)
+            self.assertEqual(len(d4["unresolved"]), 0)
+            self.assertEqual(d4["ignored_cache_count"], 3)
+            self.assertEqual(d4["projected_readiness"]["status"], "ready")
+            self.assertEqual(d4["projected_readiness"]["optional_ready_count"], d4["projected_readiness"]["optional_total_count"])
+            # Ensure dry_run did NOT move files yet
+            self.assertTrue((temp_dir / "N4.s10" / "design_A.md").is_file())
+            self.assertFalse((local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s10" / "design_A.md").exists())
+
+            # Step 2: confirm distribute (dry_run=False) -> moves all 3 cleanly, preserves nodes/N4/phoenix_spec_v6.json untouched, cleans caches!
+            r4_go = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/organize-temp",
+                json={"day_number": 5, "local_bermuda_dir": str(local_mirror), "dry_run": False},
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "org-temp-4-go"},
+            )
+            self.assertEqual(r4_go.status_code, 200, r4_go.text)
+            g4 = r4_go.json()
+            self.assertFalse(g4["dry_run"])
+            self.assertEqual(g4["processed_count"], 3)
+            self.assertEqual(len(g4["unresolved"]), 0)
+            self.assertEqual(g4["readiness"]["temp_file_count"], 0)
+            self.assertTrue((local_mirror / "workspace" / "nodes" / "N2" / "agents" / "N2.s20" / "cmu.md").is_file())
+            self.assertTrue((local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s10" / "design_A.md").is_file())
+            self.assertTrue((local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s12" / "phoenix_spec_v6.json").is_file())
+            # Crucial anti-collision assertion: N4/phoenix_spec_v6.json MUST remain untouched!
+            self.assertEqual(
+                (local_mirror / "workspace" / "nodes" / "N4" / "phoenix_spec_v6.json").read_text(encoding="utf-8"),
+                '{"skin_thickness_mm": 12.0}',
+            )
+            # Caches cleaned from temp/
+            self.assertFalse((temp_dir / "N4.s10").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

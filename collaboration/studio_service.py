@@ -5145,6 +5145,11 @@ class StudioService:
         return {"prompt": prompt, "context_stats": context_stats, "readiness": readiness, "eff_day": eff_day}
 
     @staticmethod
+    def _is_ignored_temp_dir(name: str) -> bool:
+        low = str(name or "").strip().lower()
+        return not low or low.startswith(".") or low in {"__pycache__", ".pytest_cache", ".ipynb_checkpoints"}
+
+    @staticmethod
     def _is_ignored_temp_file(path: Path) -> bool:
         name = path.name
         low = name.lower()
@@ -5152,24 +5157,30 @@ class StudioService:
             return True
         if low in {"desktop.ini", "thumbs.db", ".ds_store"}:
             return True
-        if low.endswith((".crdownload", ".part", ".tmp", ".download")):
+        if low.endswith((".crdownload", ".part", ".tmp", ".download", ".pyc", ".pyo", ".nbc", ".nbi")):
             return True
         return False
 
     @classmethod
-    def _list_bermuda_temp_files(cls, temp_dir: Path) -> list[Path]:
+    def _list_bermuda_temp_files_with_stats(cls, temp_dir: Path) -> tuple[list[Path], int]:
         found: list[Path] = []
+        ignored_count = 0
         try:
             for item in sorted(temp_dir.rglob("*"), key=lambda p: p.as_posix().lower()):
                 if item.is_symlink() or not item.is_file():
                     continue
-                if any(part.startswith(".") for part in item.relative_to(temp_dir).parts[:-1]):
-                    continue
-                if cls._is_ignored_temp_file(item):
+                rel_parts = item.relative_to(temp_dir).parts
+                if any(cls._is_ignored_temp_dir(part) for part in rel_parts[:-1]) or cls._is_ignored_temp_file(item):
+                    ignored_count += 1
                     continue
                 found.append(item)
         except OSError:
             pass
+        return found, ignored_count
+
+    @classmethod
+    def _list_bermuda_temp_files(cls, temp_dir: Path) -> list[Path]:
+        found, _ = cls._list_bermuda_temp_files_with_stats(temp_dir)
         return found
 
     @staticmethod
@@ -5321,7 +5332,9 @@ class StudioService:
             return None
 
         # ── Pass 1: Manifests, Consensus cards & Status/Conclusion reports first ──
-        initial_files = self._list_bermuda_temp_files(temp_dir) if temp_dir.exists() else []
+        initial_files, ignored_cache_count = (
+            self._list_bermuda_temp_files_with_stats(temp_dir) if temp_dir.exists() else ([], 0)
+        )
         pass1_handled: set[Path] = set()
         for src in initial_files:
             routed = _try_pass1_route(src)
@@ -5428,6 +5441,25 @@ class StudioService:
                     _execute_move(src, resolved[0], resolved[1], "nested_workspace_path")
                     continue
 
+            # 2b+) Direct Bermuda agent or node folder dropped/unzipped into temp/ (e.g. N4.s10/design_A.md, N4.s12/stage2_report.md, N2/agents/N2.s20/cmu.md)
+            m_ag_dir = re.match(r"^(?P<agent>N\d+\.s\d+)/(?P<rest>.+)$", rel_from_temp)
+            if m_ag_dir:
+                ag = m_ag_dir.group("agent")
+                rest = m_ag_dir.group("rest").lstrip("/")
+                node_id = ag.split(".", 1)[0]
+                resolved = _safe_target_from_rel(f"nodes/{node_id}/agents/{ag}/{rest}")
+                if resolved:
+                    _execute_move(src, resolved[0], resolved[1], f"agent_folder({ag})")
+                    continue
+            m_nd_dir = re.match(r"^(?P<node>N\d+)/(?P<rest>.+)$", rel_from_temp)
+            if m_nd_dir:
+                nd = m_nd_dir.group("node")
+                rest = m_nd_dir.group("rest").lstrip("/")
+                resolved = _safe_target_from_rel(f"nodes/{nd}/{rest}")
+                if resolved:
+                    _execute_move(src, resolved[0], resolved[1], f"node_folder({nd})")
+                    continue
+
             # 2c) Explicit agent/node filename prefix: N4.s3__results.md or N4__stage2_report.md
             m_ag_pref = re.match(r"^(?P<agent>N\d+\.s\d+)(?:__|--|@)(?P<rest>.+)$", clean_name)
             if m_ag_pref:
@@ -5504,8 +5536,18 @@ class StudioService:
                 "hint": "未在当前清单匹配到同名路径，请点选目标路径归位，或先放进当日共识/#N 与 HANDOFF_MANIFEST 后重试。",
             })
 
-        # Clean up empty nested subdirectories inside temp/ (never remove temp_dir itself)
+        # Clean up sandbox cache folders (__pycache__, .jobs) & empty subdirectories inside temp/ on real distribute
         if not dry_run and temp_dir.exists():
+            # Remove ignored cache dirs/files when no unresolved real files depend on them
+            for sub in sorted([p for p in temp_dir.rglob("*") if p.is_dir()], key=lambda p: len(p.parts), reverse=True):
+                try:
+                    if self._is_ignored_temp_dir(sub.name):
+                        shutil.rmtree(sub, ignore_errors=True)
+                    elif not any(sub.iterdir()):
+                        sub.rmdir()
+                except OSError:
+                    pass
+            # Second pass to prune parent folders that became empty after cache removal
             for sub in sorted([p for p in temp_dir.rglob("*") if p.is_dir()], key=lambda p: len(p.parts), reverse=True):
                 try:
                     if not any(sub.iterdir()):
@@ -5529,24 +5571,140 @@ class StudioService:
             include_local_workspace_files=include_local_workspace_files,
         )
 
-        processed_total = len(moved) + len(updated) + len(deduped)
-        status_icon = {"ready": "🟢", "warning": "🟡", "blocked": "🔴"}.get(fresh_readiness.get("status"), "⚪")
-        status_txt = f"{status_icon} {fresh_readiness.get('status_label') or ''}".strip()
-        if processed_total > 0:
-            parts = []
-            if moved:
-                parts.append(f"新增 {len(moved)}")
-            if updated:
-                parts.append(f"更新 {len(updated)}")
-            if deduped:
-                parts.append(f"去重 {len(deduped)}")
-            if unresolved:
-                parts.append(f"待确认 {len(unresolved)}")
-            summary = f"已归档 {processed_total} 份（{' · '.join(parts)}），雷达已刷新 → {status_txt}"
-        elif unresolved:
-            summary = f"temp/ 有 {len(unresolved)} 份重名/未匹配文件待确认归属；雷达状态 → {status_txt}"
+        # Group planned/completed target routes concisely by destination directory/agent
+        group_map: dict[str, dict[str, Any]] = {}
+        all_handled = (
+            [(x, "new") for x in moved]
+            + [(x, "update") for x in updated]
+            + [(x, "dedup") for x in deduped]
+        )
+        planned_ws_paths: set[str] = set()
+        for entry, kind in all_handled:
+            tgt = str(entry.get("target_rel_path") or "").replace("\\", "/")
+            ws_rel = tgt[len("workspace/"):] if tgt.startswith("workspace/") else tgt
+            planned_ws_paths.add(ws_rel)
+            m_ag = re.search(r"nodes/(N\d+)/agents/(N\d+\.s\d+)(?:/|$)", ws_rel)
+            if m_ag:
+                g_key = f"nodes/{m_ag.group(1)}/agents/{m_ag.group(2)}"
+                g_label = m_ag.group(2)
+            elif ws_rel.startswith("nodes/"):
+                parts = ws_rel.split("/")
+                g_key = "/".join(parts[:2])
+                g_label = parts[1]
+            elif "/" in tgt:
+                g_key = tgt.split("/", 1)[0]
+                g_label = g_key
+            else:
+                g_key = "Bermuda/"
+                g_label = "Bermuda 根目录"
+            grp = group_map.setdefault(
+                g_key,
+                {"group": g_key, "label": g_label, "count": 0, "new_count": 0, "update_count": 0, "dedup_count": 0},
+            )
+            grp["count"] += 1
+            if kind == "new":
+                grp["new_count"] += 1
+            elif kind == "update":
+                grp["update_count"] += 1
+            else:
+                grp["dedup_count"] += 1
+        target_groups = sorted(group_map.values(), key=lambda g: (-g["count"], g["label"]))
+
+        # Project post-distribution readiness (crucial for dry_run=True preview -> refresh -> confirm flow!)
+        proj_req_ready = 0
+        proj_req_total = 0
+        proj_opt_ready = 0
+        proj_opt_total = 0
+        proj_missing_required: list[str] = []
+        proj_missing_optional: list[str] = []
+        for mf in fresh_readiness.get("manifest_files") or []:
+            rel_p = str(mf.get("rel_path") or "")
+            is_req = mf.get("priority") == "required"
+            already_ok = mf.get("status") != "missing"
+            will_ok = already_ok
+            if not will_ok:
+                if mf.get("is_dir"):
+                    prefix = rel_p.rstrip("/") + "/"
+                    will_ok = any(p.startswith(prefix) for p in planned_ws_paths)
+                else:
+                    will_ok = rel_p in planned_ws_paths
+            if is_req:
+                proj_req_total += 1
+                if will_ok:
+                    proj_req_ready += 1
+                else:
+                    proj_missing_required.append(rel_p)
+            else:
+                proj_opt_total += 1
+                if will_ok:
+                    proj_opt_ready += 1
+                else:
+                    proj_missing_optional.append(rel_p)
+
+        base_status = fresh_readiness.get("status") or "ready"
+        if base_status == "blocked":
+            proj_status = "blocked"
+            proj_label = "阻断 · 缺前置共识或旧档重复"
+        elif proj_missing_required:
+            proj_status = "warning"
+            proj_label = f"仍缺必下文件 ({len(proj_missing_required)}) · 补齐后点刷新核对"
         else:
-            summary = f"temp/ 当前为空，雷达已刷新 → {status_txt}"
+            proj_status = "ready"
+            proj_label = "必下全齐 · 确认分发即可开审"
+
+        projected_readiness = {
+            "status": proj_status,
+            "status_label": proj_label,
+            "required_ready_count": proj_req_ready,
+            "required_total_count": proj_req_total,
+            "optional_ready_count": proj_opt_ready,
+            "optional_total_count": proj_opt_total,
+            "missing_required": proj_missing_required,
+            "missing_optional": proj_missing_optional,
+        }
+
+        processed_total = len(moved) + len(updated) + len(deduped)
+        status_icon = {"ready": "🟢", "warning": "🟡", "blocked": "🔴"}.get(
+            proj_status if dry_run else fresh_readiness.get("status"),
+            "⚪",
+        )
+        status_txt = f"{status_icon} {proj_label if dry_run else (fresh_readiness.get('status_label') or '')}".strip()
+        cache_note = f" · 忽略缓存 {ignored_cache_count}" if ignored_cache_count else ""
+        if dry_run:
+            if processed_total > 0:
+                parts = []
+                if moved:
+                    parts.append(f"拟新增 {len(moved)}")
+                if updated:
+                    parts.append(f"拟更新 {len(updated)}")
+                if deduped:
+                    parts.append(f"拟去重 {len(deduped)}")
+                if unresolved:
+                    parts.append(f"待确认 {len(unresolved)}")
+                summary = (
+                    f"预检识别 {processed_total} 份有效文件（{' · '.join(parts)}{cache_note}）｜"
+                    f"预计分发后：必下 {proj_req_ready}/{proj_req_total} · 可选 {proj_opt_ready}/{proj_opt_total} → {status_txt}"
+                )
+            elif unresolved:
+                summary = f"预检发现 {len(unresolved)} 份待确认归属文件{cache_note}；预计状态 → {status_txt}"
+            else:
+                summary = f"temp/ 当前无待分发文件{cache_note}｜当前雷达 → {status_txt}"
+        else:
+            if processed_total > 0:
+                parts = []
+                if moved:
+                    parts.append(f"新增 {len(moved)}")
+                if updated:
+                    parts.append(f"更新 {len(updated)}")
+                if deduped:
+                    parts.append(f"去重 {len(deduped)}")
+                if unresolved:
+                    parts.append(f"待确认 {len(unresolved)}")
+                summary = f"已分发归位 {processed_total} 份（{' · '.join(parts)}{cache_note}），雷达已刷新 → {status_txt}"
+            elif unresolved:
+                summary = f"temp/ 有 {len(unresolved)} 份重名/未匹配文件待确认归属；雷达状态 → {status_txt}"
+            else:
+                summary = f"temp/ 当前为空，雷达已刷新 → {status_txt}"
 
         return {
             "quest_id": quest_id,
@@ -5557,6 +5715,9 @@ class StudioService:
             "updated": updated,
             "deduped": deduped,
             "unresolved": unresolved,
+            "ignored_cache_count": ignored_cache_count,
+            "target_groups": target_groups,
+            "projected_readiness": projected_readiness,
             "processed_count": processed_total,
             "summary": summary,
             "readiness": fresh_readiness,
