@@ -910,6 +910,20 @@
         <!-- Generated Briefing & Local Evidence Bundle Box -->
         <div v-if="exportResult" class="xch-preview">
           <div v-if="exportResult.local_bundle_dir || (exportResult.bundle_files || []).length" class="xch-bundle-box">
+            <div v-if="exportResult.zip_filename" class="xch-bundle-head">
+              <div class="xch-bundle-dir">
+                <span>📦 压缩包：</span>
+                <code :title="exportResult.zip_local_path || exportResult.zip_filename">{{ exportResult.zip_filename }}</code>
+                <span v-if="exportResult.zip_size_bytes" class="xch-mono">({{ fmtBytes(exportResult.zip_size_bytes) }})</span>
+              </div>
+              <button
+                type="button"
+                class="xch-mini-btn is-accent"
+                @click="copyTextQuick(exportResult.zip_filename, `已复制完整 ZIP 包名：${exportResult.zip_filename}`)"
+              >
+                📋 复制包名
+              </button>
+            </div>
             <div class="xch-bundle-head">
               <div class="xch-bundle-dir">
                 <span>📁 已写入：</span>
@@ -918,7 +932,7 @@
               <button
                 v-if="exportResult.local_bundle_dir"
                 type="button"
-                class="xch-mini-btn is-accent"
+                class="xch-mini-btn"
                 @click="copyTextQuick(exportResult.local_bundle_dir, `已复制交付目录：${exportResult.local_bundle_dir}`)"
               >
                 📋 复制路径
@@ -2065,7 +2079,7 @@ async function generateExport() {
     previewMode.value = res.bermuda_short_prompt ? 'short' : 'rendered'
     const fileCnt = (res.bundle_files || []).length
     localNotice.value = res.local_bundle_dir
-      ? `已生成并落盘 ${fileCnt} 份交付文件至 ${res.local_bundle_dir}（MD + TXT + JSON + CSV）。`
+      ? `已落盘 ${fileCnt} 份文件 + ${res.zip_filename || 'ZIP'} 至 ${res.local_bundle_dir}（提示词已写明完整 ZIP 文件名）。`
       : `已生成 Day ${activeDay.value + 1} 短引导单与完整归档简报。`
     emit('updated')
   } catch (err) {

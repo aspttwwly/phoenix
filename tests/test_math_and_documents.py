@@ -1124,6 +1124,14 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
             self.assertIn("atmosphere_envelope_merra2.csv", names)
             self.assertTrue(any(n.endswith("_and_baselines.json") for n in names))
 
+            # Verify dated + 6-char alphanumeric ZIP filename AND explicit mention inside prompt, MD, and JSON!
+            zip_fn = body["zip_filename"]
+            self.assertRegex(zip_fn, r"^phoenix_day6_\d{8}_[0-9a-z]{6}\.zip$")
+            self.assertTrue(Path(body["zip_local_path"]).is_file())
+            self.assertEqual(Path(body["zip_local_path"]).name, zip_fn)
+            self.assertIn(f"shared/{zip_fn}", body["bermuda_short_prompt"])
+            self.assertIn(f"shared/{zip_fn}", body["markdown"])
+
             # Verify every written disk file exists AND has ZERO forbidden stealth/military words!
             for f in body["bundle_files"]:
                 fp = Path(f["local_path"])
@@ -1131,6 +1139,8 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
                 txt = fp.read_text(encoding="utf-8-sig")
                 for forbidden in ("隐身", "战斗机", "战机", "雷达", "RCS", "军用", "stealth"):
                     self.assertNotIn(forbidden, txt, f"Found {forbidden} in {fp.name}")
+                if fp.name.endswith("_bermuda_chat.txt") or fp.name.endswith("_bermuda_steering.md") or fp.name.endswith("_and_baselines.json"):
+                    self.assertIn(zip_fn, txt)
 
             # Verify ZIP archive contains all 6 files cleanly
             zbytes = base64.b64decode(body["zip_base64"])

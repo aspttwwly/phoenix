@@ -3628,30 +3628,59 @@ class StudioService:
             })
         mem_csv_bytes = mem_csv_buf.getvalue().encode("utf-8-sig")
 
-        # 5) Enhance Markdown & Short Chat Prompt with companion structured data manifest
+        # Compute deterministic 6-char alphanumeric bundle ID + local Beijing date (YYYYMMDD)
+        # BEFORE injecting the exact ZIP filename into steering.md, chat.txt, and contract JSON.
+        base_steering_md = sanitize_civil_aero_terminology(str(packet.get("markdown") or ""))
+        base_chat_txt = sanitize_civil_aero_terminology(str(packet.get("bermuda_short_prompt") or ""))
+        id_hasher = hashlib.sha256()
+        id_hasher.update(base_steering_md.encode("utf-8"))
+        id_hasher.update(base_chat_txt.encode("utf-8"))
+        id_hasher.update(contract_json_bytes)
+        id_hasher.update(cand_csv_bytes)
+        id_hasher.update(mem_csv_bytes)
+        if atmo_bytes is not None:
+            id_hasher.update(atmo_bytes)
+        bundle_code = id_hasher.hexdigest()[:6].lower()
+        date_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+        zip_filename = f"phoenix_day{next_day}_{date_cn}_{bundle_code}.zip"
+
+        # Inject exact ZIP filename & bundle code into contract JSON
+        contract_json_obj["bundle_code"] = bundle_code
+        contract_json_obj["bundle_date"] = date_cn
+        contract_json_obj["bundle_zip_filename"] = zip_filename
+        contract_json_bytes = (json.dumps(contract_json_obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+        # 5) Enhance Markdown & Short Chat Prompt with explicit complete ZIP filename + companion data manifest
         companion_md_lines = [
             "",
-            "## 配套结构化数据文件（已随包置于 `shared/`，请 Python 脚本直接读取，勿再全网搜索消耗 Token）",
-            f"- `shared/phoenix_contract_v{rev}_and_baselines.json`：冻结契约 v{rev} 全部硬约束上下界、最小 5% 裕度及最新 GO/PENDING 基准 Spec（`json.load()` 直读）",
-            "- `shared/phoenix_candidates_metrics.csv`：全画布历史候选节点指标与裁决总表（`pandas.read_csv()` 直读，避免重算已证伪死路）",
-            "- `shared/phoenix_consensus_and_pitfalls.csv`：全部已沉淀共识（#1–#N）与已证伪禁区结构化台账",
+            f"## 配套结构化数据包（`shared/{zip_filename}` · 编号 `{bundle_code}`）",
+            f"- **完整交付压缩包**：`shared/{zip_filename}`（已上传至 `shared/`，请 Python 脚本直接解压或读取包内文件，勿再全网搜索消耗 Token）",
+            f"- `phoenix_contract_v{rev}_and_baselines.json`：冻结契约 v{rev} 全部硬约束上下界、最小 5% 裕度及最新 GO/PENDING 基准 Spec（`json.load()` 直读）",
+            "- `phoenix_candidates_metrics.csv`：全画布历史候选节点指标与裁决总表（`pandas.read_csv()` 直读，避免重算已证伪死路）",
+            "- `phoenix_consensus_and_pitfalls.csv`：全部已沉淀共识（#1–#N）与已证伪禁区结构化台账",
         ]
         if atmo_bytes is not None:
             companion_md_lines.append(
-                "- `shared/atmosphere_envelope_merra2.csv`：本地 33 份 NASA MERRA-2 实测三维大气包线表（海平面至 24 km + 11 km 插值点：温度 p05/mean/p95、密度、声速、极值风速与 Ma 0.85 动压，请直接读取，严禁联网搜索标准大气表）"
+                "- `atmosphere_envelope_merra2.csv`：本地 33 份 NASA MERRA-2 实测三维大气包线表（海平面至 24 km + 11 km 插值点：温度 p05/mean/p95、密度、声速、极值风速与 Ma 0.85 动压，请直接读取，严禁联网搜索标准大气表）"
             )
         companion_md_lines.append("")
 
-        steering_md = sanitize_civil_aero_terminology(str(packet.get("markdown") or "")) + "\n" + "\n".join(companion_md_lines)
-        chat_txt = sanitize_civil_aero_terminology(str(packet.get("bermuda_short_prompt") or ""))
+        steering_md = base_steering_md + "\n" + "\n".join(companion_md_lines)
+        # Replace legacy single-md reference in base chat prompt with the actual bundle steering filename inside the dated ZIP
+        old_md_name = str(packet.get("filename_md") or "").strip()
+        if old_md_name and f"shared/{old_md_name}" in base_chat_txt:
+            base_chat_txt = base_chat_txt.replace(
+                f"shared/{old_md_name}",
+                f"shared/{zip_filename}（内含 phoenix_day{next_day}_bermuda_steering.md）",
+            )
         extra_chat = (
-            f"\n\n【配套数据文件（已上传 shared/，请脚本直读省 Token）】\n"
-            f"- `shared/phoenix_day{next_day}_bermuda_steering.md`（完整校正简报）\n"
-            f"- `shared/phoenix_contract_v{rev}_and_baselines.json`（冻结契约 v{rev} 机器红线与基准 Spec）\n"
-            f"- `shared/phoenix_candidates_metrics.csv` + `shared/phoenix_consensus_and_pitfalls.csv`（历史指标与共识/禁区台账）"
-            + ("\n- `shared/atmosphere_envelope_merra2.csv`（真实 NASA MERRA-2 实测大气与极值风场包线表）" if atmo_bytes is not None else "")
+            f"\n\n【本次配套交付压缩包（已上传 shared/，请脚本直读省 Token）】\n"
+            f"- 完整 ZIP 包名：`shared/{zip_filename}`（日期 `{date_cn}` · 编号 `{bundle_code}`）\n"
+            f"- 包内含：`phoenix_day{next_day}_bermuda_steering.md`（完整校正简报）、`phoenix_contract_v{rev}_and_baselines.json`（冻结契约 v{rev} 红线与基准 Spec）、`phoenix_candidates_metrics.csv`、`phoenix_consensus_and_pitfalls.csv`"
+            + ("、`atmosphere_envelope_merra2.csv`（NASA MERRA-2 实测大气与极值风场包线表）" if atmo_bytes is not None else "")
+            + "\n- 请在任务开头直接读取/解压 `shared/" + zip_filename + "` 中的数据文件开展论证，勿浪费 Token 联网重复搜索。"
         )
-        chat_txt = sanitize_civil_aero_terminology(chat_txt + extra_chat)
+        chat_txt = sanitize_civil_aero_terminology(base_chat_txt + extra_chat)
 
         items: list[dict[str, Any]] = [
             {
@@ -3698,7 +3727,13 @@ class StudioService:
             cand_dir = (project_root / "Phoenix_to_Bermuda" / f"Day_{next_day}").resolve()
             if cand_dir.is_relative_to(project_root):
                 bundle_dir = cand_dir
-        return items, bundle_dir, atmo_bytes is not None
+        bundle_meta = {
+            "zip_filename": zip_filename,
+            "bundle_code": bundle_code,
+            "bundle_date": date_cn,
+            "atmosphere_csv_included": atmo_bytes is not None,
+        }
+        return items, bundle_dir, bundle_meta
 
     def export_research_exchange(
         self,
@@ -3745,7 +3780,7 @@ class StudioService:
                 conn.commit()
 
         if save_to_local_dir or include_zip:
-            items, bundle_dir, atmo_included = self._build_exchange_bundle_artifacts(
+            items, bundle_dir, bundle_meta = self._build_exchange_bundle_artifacts(
                 quest=quest,
                 candidates=candidates,
                 memories=memories,
@@ -3753,8 +3788,17 @@ class StudioService:
                 local_bermuda_dir=local_bermuda_dir,
                 include_atmosphere_csv=include_atmosphere_csv,
             )
+            zip_filename = bundle_meta["zip_filename"]
+            # Always assemble the dated + 6-char-ID ZIP archive so it lands on disk alongside the files!
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for it in items:
+                    zf.writestr(it["filename"], it["content_bytes"])
+            zbytes = zbuf.getvalue()
+
             written_files: list[dict[str, Any]] = []
             saved_dir_str = ""
+            zip_local_path = ""
             if save_to_local_dir and bundle_dir is not None:
                 bundle_dir.mkdir(parents=True, exist_ok=True)
                 saved_dir_str = str(bundle_dir)
@@ -3771,6 +3815,10 @@ class StudioService:
                         "sha256": hashlib.sha256(it["content_bytes"]).hexdigest()[:12],
                         "local_path": str(fp),
                     })
+                zfp = (bundle_dir / zip_filename).resolve()
+                if zfp.is_relative_to(bundle_dir):
+                    zfp.write_bytes(zbytes)
+                    zip_local_path = str(zfp)
             else:
                 for it in items:
                     written_files.append({
@@ -3783,21 +3831,18 @@ class StudioService:
                     })
             result["local_bundle_dir"] = saved_dir_str
             result["bundle_files"] = written_files
-            result["atmosphere_csv_included"] = atmo_included
-            # Update markdown & short prompt on response to match the enhanced bundle text
+            result["atmosphere_csv_included"] = bundle_meta["atmosphere_csv_included"]
+            result["bundle_code"] = bundle_meta["bundle_code"]
+            result["bundle_date"] = bundle_meta["bundle_date"]
+            result["zip_filename"] = zip_filename
+            result["zip_size_bytes"] = len(zbytes)
+            result["zip_local_path"] = zip_local_path
+            # Update markdown & short prompt on response to match the enhanced bundle text (with explicit ZIP name!)
             if items:
                 result["markdown"] = items[0]["content_bytes"].decode("utf-8")
                 result["bermuda_short_prompt"] = items[1]["content_bytes"].decode("utf-8")
                 result["filename_md"] = items[0]["filename"]
             if include_zip:
-                next_day = int(result.get("day_number") or 1) + 1
-                zbuf = io.BytesIO()
-                with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    for it in items:
-                        zf.writestr(it["filename"], it["content_bytes"])
-                zbytes = zbuf.getvalue()
-                result["zip_filename"] = f"phoenix_day{next_day}_bermuda_bundle.zip"
-                result["zip_size_bytes"] = len(zbytes)
                 result["zip_base64"] = base64.b64encode(zbytes).decode("ascii")
         return result
 
