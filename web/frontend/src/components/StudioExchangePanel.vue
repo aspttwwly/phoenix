@@ -1,13 +1,11 @@
 <template>
   <section class="xch" :class="{ 'is-dark': isDark }">
     <header class="xch-head">
-      <div>
-        <div class="xch-kicker">PHOENIX × ALIBABA BERMUDA · DAILY RELAY &amp; 6-FORMAT MATH EXCHANGE</div>
-        <h2 class="xch-title">日频跨平台互证舱（MD / JSON / Word / Excel / PPT / PDF · SymPy 公式理解）</h2>
-        <p class="xch-sub">
-          契合百慕大每日 100 万 Token 间断节拍：额度耗尽后批量导回当日报告、表格与数学公式 → Phoenix 执行 SymPy 符号审计、反例验真与跨日差分 → 次日重置前一键导出校正包上传 <code>shared/</code>。
-        </p>
+      <div class="xch-head-row">
+        <h2 class="xch-title">跨平台互证舱</h2>
+        <span class="xch-head-pill">Phoenix ⇄ Bermuda · 契约 v{{ quest?.revision || 1 }}</span>
       </div>
+      <p class="xch-sub">① 导回产出 → ② 归档 temp &amp; 体检 → ③ 模型红队审阅 → ④ 导出次日指令</p>
     </header>
 
     <!-- Daily Relay Timeline Strip (Day 1 -> Day 2 -> Day N) -->
@@ -52,29 +50,29 @@
     <div class="xch-grid">
       <!-- LEFT: INBOUND MULTI-FORMAT FROM BERMUDA / EXTERNAL (PRIMARY AFTER QUOTA DEPLETED) -->
       <article class="xch-card">
-        <div class="xch-card-head">
-          <span class="xch-dir-badge is-in">↙ Day {{ activeDay }} 阶段导回 · 多格式无损解析 + 离线 OCR</span>
-          <h3>导入百慕大当日产出（MD / HTML / Word / Excel / PPT / PDF / JPG / PNG）</h3>
+        <div class="xch-card-head xch-card-head--inline">
+          <span class="xch-dir-badge is-in">↙ Day {{ activeDay }}</span>
+          <h3>导回百慕大产出</h3>
         </div>
 
         <div class="xch-form">
           <div class="xch-row-2">
             <label class="xch-field">
-              <span>来源平台</span>
+              <span>来源</span>
               <select v-model="sourcePlatform">
-                <option value="alibaba_bermuda">阿里百慕大（状态报告 / nodes / 表格）</option>
+                <option value="alibaba_bermuda">阿里百慕大</option>
                 <option value="gemini_antigravity">Gemini / Antigravity</option>
                 <option value="deepseek_reasoning">DeepSeek / Qwen</option>
-                <option value="external_research">其他科研平台 / 论文文档</option>
+                <option value="external_research">其他科研文档</option>
               </select>
             </label>
 
             <label class="xch-field">
-              <span>挂接父节点（可选）</span>
+              <span>挂接节点（可选）</span>
               <select v-model="parentCandidateId">
-                <option value="">直接挂接至 Target Lock</option>
+                <option value="">默认 Target Lock</option>
                 <option v-for="c in candidates" :key="c.candidate_id" :value="c.candidate_id" :title="c.name">
-                  {{ shortLabel(c.name, 42) }}
+                  {{ shortLabel(c.name, 38) }}
                 </option>
               </select>
             </label>
@@ -84,12 +82,13 @@
           <div
             class="xch-dropzone"
             :class="{ 'is-dragging': isDragging }"
+            title="支持 MD / HTML / Word (OMML公式) / Excel / PPT / PDF / JSON / PY / JPG / PNG (离线OCR)"
             @dragover.prevent="isDragging = true"
             @dragleave.prevent="isDragging = false"
             @drop.prevent="onDropFiles"
           >
             <label class="xch-file-label">
-              <span>📂 拖拽或批量选择报告/附件（.md / .html / .docx / .pdf / .jpg / .png / .py / .xlsx / .pptx / .json）</span>
+              <span>📂 拖拽或选择报告 / 脚本 / Spec（支持多格式 + 截图 OCR）</span>
               <input
                 type="file"
                 multiple
@@ -97,13 +96,10 @@
                 @change="onFilesPicked"
               />
             </label>
-            <p class="xch-drop-hint">
-              支持百慕大状态报告与节点笔记、网页 HTML、Word 原生公式 (OMML → LaTeX)、Excel 参数表、PPT、PDF、验证脚本 (.py) 及截图 (JPG/PNG 离线 OCR)。
-            </p>
             <div v-if="queuedFiles.length" class="xch-collapsible-bar">
               <button type="button" class="xch-fold-toggle" @click="queuedFilesExpanded = !queuedFilesExpanded">
-                <span>{{ queuedFilesExpanded ? '▾' : '▸' }} 已暂存 {{ queuedFiles.length }} 份阶段报告/附件（默认折叠）</span>
-                <span class="xch-mono">{{ queuedFilesExpanded ? '收起' : '点击展开' }}</span>
+                <span>{{ queuedFilesExpanded ? '▾' : '▸' }} 已暂存 {{ queuedFiles.length }} 份文件</span>
+                <span class="xch-mono">{{ queuedFilesExpanded ? '收起' : '展开' }}</span>
               </button>
               <div v-if="queuedFilesExpanded" class="xch-file-chips">
                 <span v-for="(f, idx) in queuedFiles" :key="`${f.filename}-${idx}`" class="xch-file-chip">
@@ -117,10 +113,7 @@
           <!-- Multi-Format Drag-and-Drop Bermuda Consensus Pool Auto-Splitter -->
           <div class="xch-cons-box">
             <div class="xch-cons-head">
-              <div>
-                <strong>百慕大共识池 · 多格式拖拽自动拆分（已拆分 {{ consensusEntries.length }} 条共识）</strong>
-                <span class="xch-cons-sub">直接拖拽百慕大共识文件（支持 MD / HTML / Word / PDF / JPG / PNG），拆分后默认折叠，点击单条展开微调。</span>
-              </div>
+              <strong>共识池自动拆分（{{ consensusEntries.length }}）</strong>
               <div class="xch-cons-head-btns">
                 <button
                   v-if="consensusEntries.length"
@@ -128,13 +121,13 @@
                   class="xch-mini-btn"
                   @click="toggleAllConsensusExpanded"
                 >
-                  {{ allConsensusExpanded ? '全部折叠' : '展开全部' }}
+                  {{ allConsensusExpanded ? '全折' : '全展' }}
                 </button>
                 <button v-if="consensusEntries.length" type="button" class="xch-mini-btn" @click="clearConsensusEntries">
                   清空
                 </button>
                 <button type="button" class="xch-mini-btn is-accent" @click="addConsensusEntry">
-                  + 手动添加
+                  + 手动
                 </button>
               </div>
             </div>
@@ -143,6 +136,7 @@
             <div
               class="xch-cons-drop"
               :class="{ 'is-dragging': isConsensusDragging, 'is-busy': busyConsensusParse }"
+              title="支持拖入多份 #1/#2 共识 MD、HTML、Word、PDF 或截图，自动拆条并折叠收纳"
               @dragover.prevent="isConsensusDragging = true"
               @dragleave.prevent="isConsensusDragging = false"
               @drop.prevent="onDropConsensusFiles"
@@ -150,8 +144,8 @@
               <label class="xch-cons-drop-label">
                 <span>
                   {{ busyConsensusParse
-                    ? '⏳ 正在解码并自动拆分为独立共识条目（图片将调用本地离线 OCR）…'
-                    : '📥 拖拽或点击批量上传百慕大共识文件（MD / HTML / Word / PDF / JPG / PNG）' }}
+                    ? '⏳ 正在解码拆分共识…'
+                    : '📥 拖拽或上传共识文件（自动拆条 · 默认折叠）' }}
                 </span>
                 <input
                   type="file"
@@ -161,9 +155,6 @@
                   @change="onConsensusFilesPicked"
                 />
               </label>
-              <span class="xch-cons-drop-hint">
-                示例：同时拖入 <code>#1 · N2 · N2.s4 · 126 1224.md</code>、<code>#2 · N2 · N2.s3 · 126 1229.md</code>，或单份多条 HTML / Word / PDF / 截图，自动折叠收纳。
-              </span>
             </div>
 
             <div
@@ -239,23 +230,28 @@
             </div>
           </div>
 
-          <label class="xch-field">
-            <span>补充粘贴文本 / 数学表达式 / JSON Spec（可与上方文件及共识条目合并提交）</span>
+          <div class="xch-collapsible-bar">
+            <button type="button" class="xch-fold-toggle" @click="pasteTextExpanded = !pasteTextExpanded">
+              <span>{{ pasteTextExpanded ? '▾' : '▸' }} 手动粘贴文本 / 公式 / JSON Spec{{ importRawText.trim() ? `（已填 ${importRawText.trim().length} 字）` : '' }}</span>
+              <span class="xch-mono">{{ pasteTextExpanded ? '收起' : '展开' }}</span>
+            </button>
             <textarea
+              v-if="pasteTextExpanded"
               v-model="importRawText"
               rows="4"
-              placeholder="支持直接粘贴百慕大状态报告、含 $$F = \frac{1}{2}\rho A U_0^2 C_f$$ 的推导过程，或 ```json spec 代码块…"
+              class="xch-paste-area"
+              placeholder="粘贴报告正文、LaTeX 公式或 ```json spec 代码块…"
             ></textarea>
-          </label>
+          </div>
 
           <div class="xch-checks-inline">
             <label>
               <input v-model="syncConsensusMemories" type="checkbox" />
-              同步将拆分后的共识条目写入 Phoenix 共识池（❖ 共识与禁区）
+              同步写入共识池
             </label>
             <label>
               <input v-model="autoCreateCandidate" type="checkbox" />
-              自动提取共识 / Spec 创建画布节点并运行确定性验真
+              自动上画布并验真
             </label>
           </div>
 
@@ -266,7 +262,7 @@
               :disabled="busyImport || !hasInboundPayload"
               @click="previewImport"
             >
-              🔍 解析预览 &amp; SymPy 公式审计
+              🔍 解析预览
             </button>
             <button
               type="button"
@@ -274,7 +270,7 @@
               :disabled="busyImport || !hasInboundPayload"
               @click="confirmImport"
             >
-              {{ busyImport ? '入库与验真中…' : `✓ 入库 Day ${activeDay} 并挂入画布` }}
+              {{ busyImport ? '入库验真中…' : `✓ 入库 Day ${activeDay}` }}
             </button>
           </div>
         </div>
@@ -371,9 +367,9 @@
 
       <!-- RIGHT: OUTBOUND 6-FORMAT NEXT-DAY STEERING EXPORTER -->
       <article class="xch-card">
-        <div class="xch-card-head">
-          <span class="xch-dir-badge is-out">↗ Day {{ activeDay }} → Day {{ activeDay + 1 }} 校正输出 · 6 格式一键导出</span>
-          <h3>生成次日百慕大 <code>shared/</code> 校正指令包 &amp; 审阅报告</h3>
+        <div class="xch-card-head xch-card-head--inline">
+          <span class="xch-dir-badge is-out">↗ Day {{ activeDay }} → Day {{ activeDay + 1 }}</span>
+          <h3>红队审阅与导出次日指令</h3>
         </div>
 
         <div class="xch-form">
@@ -381,9 +377,9 @@
             <label class="xch-field">
               <span>焦点节点</span>
               <select v-model="exportCandidateId">
-                <option value="">整个项目（冻结硬约束 + 基线 + 公式）</option>
+                <option value="">整个项目（硬约束 + 基线）</option>
                 <option v-for="c in candidates" :key="c.candidate_id" :value="c.candidate_id" :title="c.name">
-                  [{{ c.verdict || 'PENDING' }}] {{ shortLabel(c.name, 36) }}
+                  [{{ c.verdict || 'PENDING' }}] {{ shortLabel(c.name, 34) }}
                 </option>
               </select>
             </label>
@@ -391,27 +387,22 @@
             <label class="xch-field">
               <span>目标平台</span>
               <select v-model="targetPlatform">
-                <option value="alibaba_bermuda_shared">阿里百慕大（文件 → shared/ 目录）</option>
-                <option value="gemini_antigravity">Gemini / Antigravity 正向推导</option>
-                <option value="deepseek_reasoning">DeepSeek / 通用正向科研模型</option>
+                <option value="alibaba_bermuda_shared">阿里百慕大（shared/）</option>
+                <option value="gemini_antigravity">Gemini / Antigravity</option>
+                <option value="deepseek_reasoning">DeepSeek / 通用模型</option>
               </select>
             </label>
           </div>
 
           <div class="xch-checks-inline">
-            <label><input v-model="includePitfalls" type="checkbox" /> 附已证伪避坑红线</label>
-            <label><input v-model="includeConsensus" type="checkbox" /> 附已证实共识机理</label>
+            <label><input v-model="includePitfalls" type="checkbox" /> 附避坑红线</label>
+            <label><input v-model="includeConsensus" type="checkbox" /> 附共识机理</label>
           </div>
 
-          <!-- Multi-Model AI Red-Team Review & Auto-Draft Box (GPT / DeepSeek / Qwen / Manual Gemini) -->
+          <!-- Multi-Model AI Red-Team Review & Auto-Draft Box -->
           <div class="xch-ai-box">
             <div class="xch-ai-head">
-              <div>
-                <strong>🧠 多模型红队审阅与反馈草拟（指定审核模型）</strong>
-                <span class="xch-ai-sub">
-                  选定模型深度理解百慕大日志与共识点 → 对照契约 v{{ quest?.revision || 1 }} 红队抓漏核验 → 自动填好下方 STOP / TARGET 草稿。
-                </span>
-              </div>
+              <strong>🧠 红队审阅与自动草拟</strong>
               <span v-if="selectedReviewRoute" class="xch-ai-badge" :class="reviewRouteBadgeClass">
                 {{ reviewRouteStatusText }}
               </span>
@@ -419,9 +410,9 @@
 
             <div class="xch-row-2">
               <label class="xch-field">
-                <span>指定审阅模型</span>
+                <span>审阅模型</span>
                 <select v-model="reviewRouteId" :disabled="busyAiReview || !selectableReviewRoutes.length">
-                  <option v-if="!selectableReviewRoutes.length" value="">暂无可用模型路由</option>
+                  <option v-if="!selectableReviewRoutes.length" value="">暂无可用模型</option>
                   <option
                     v-for="rt in selectableReviewRoutes"
                     :key="rt.route_id"
@@ -436,25 +427,22 @@
               <label class="xch-field">
                 <span>审阅范围</span>
                 <select v-model="reviewScope" :disabled="busyAiReview">
-                  <option value="both">合并审阅：Day {{ activeDay }} 台账 + 左侧暂存（推荐）</option>
-                  <option value="ledger">仅审阅 Day {{ activeDay }} 已入库台账</option>
-                  <option value="draft">仅审阅左侧暂存报告与共识池</option>
+                  <option value="both">Day {{ activeDay }} 台账 + 左侧暂存</option>
+                  <option value="ledger">仅 Day {{ activeDay }} 台账</option>
+                  <option value="draft">仅左侧暂存</option>
                 </select>
               </label>
             </div>
 
-            <label class="xch-field">
-              <span>可选：给模型的额外红队核查指令</span>
-              <input
-                v-model="reviewExtraHint"
-                type="text"
-                class="xch-ai-input"
-                :disabled="busyAiReview"
-                placeholder="例如：重点核查 11km 可压缩引气是否拥塞、Coanda 迟滞与待机漏气，检查 8 项硬约束裕度…"
-              />
-            </label>
+            <input
+              v-model="reviewExtraHint"
+              type="text"
+              class="xch-ai-input"
+              :disabled="busyAiReview"
+              placeholder="可选：额外红队核查指令（如引气拥塞、迟滞、8项硬约束裕度…）"
+            />
 
-            <!-- Pre-Flight Context Readiness Traffic-Light Indicator & Bermuda Missing-Path Radar -->
+            <!-- Pre-Flight Context Readiness Indicator & 1-Click temp/ Organizer (Default Collapsed) -->
             <div class="xch-pf-box" :class="`is-${readinessData?.status || 'idle'}`">
               <div class="xch-pf-head" @click="readinessExpanded = !readinessExpanded">
                 <div class="xch-pf-title">
@@ -469,13 +457,9 @@
                       <template v-if="(readinessData.missing_consensus || []).length">
                         · <b class="is-bad">缺共识 {{ readinessData.missing_consensus.length }}</b>
                       </template>
-                      <template v-if="(readinessData.pending_branches || []).length">
-                        · 待立项 {{ readinessData.pending_branches.length }}
-                      </template>
-                      · {{ Math.round((readinessData.context_stats?.prompt_chars || 0) / 100) / 10 }}k字
                     </template>
                     <template v-else>
-                      {{ busyReadiness ? '正在扫描缺件与依赖链…' : '点击刷新体检投喂完备度' }}
+                      {{ busyReadiness ? '扫描中…' : '待体检' }}
                     </template>
                   </span>
                 </div>
@@ -483,15 +467,56 @@
                   <button
                     type="button"
                     class="xch-mini-btn"
+                    :class="{ 'is-accent': (readinessData?.temp_file_count || 0) > 0 }"
+                    :disabled="busyOrganize || !quest"
+                    title="将 Bermuda/temp/ 中下载的文件自动建目录归位，并立即刷新缺件雷达"
+                    @click="organizeTempFiles()"
+                  >
+                    {{ busyOrganize ? '归档中…' : `📥 归档 temp${(readinessData?.temp_file_count || 0) > 0 ? ` (${readinessData.temp_file_count})` : ''}` }}
+                  </button>
+                  <button
+                    type="button"
+                    class="xch-mini-btn"
                     :disabled="busyReadiness || !quest"
-                    title="重新扫描本地 Bermuda 镜像目录与共识依赖链"
+                    title="刷新体检"
                     @click="refreshReadiness"
                   >
-                    {{ busyReadiness ? '扫描中…' : '↻ 刷新体检' }}
+                    {{ busyReadiness ? '…' : '↻' }}
                   </button>
                   <button type="button" class="xch-mini-btn" @click="readinessExpanded = !readinessExpanded">
-                    {{ readinessExpanded ? '折叠' : '展开清单' }}
+                    {{ readinessExpanded ? '收起' : '详情' }}
                   </button>
+                </div>
+              </div>
+
+              <!-- 1-Click temp/ Archive Result & Ambiguous File Picker -->
+              <div v-if="organizeResult" class="xch-org-banner">
+                <div class="xch-org-head">
+                  <span>{{ organizeResult.summary }}</span>
+                  <button type="button" class="xch-org-close" title="关闭提示" @click="organizeResult = null">×</button>
+                </div>
+                <div v-if="organizeHandledList.length" class="xch-org-chips">
+                  <span v-for="(mv, mi) in organizeHandledList.slice(0, 8)" :key="mi" class="xch-org-chip">
+                    {{ mv._badge }} {{ mv.filename }} → <code>{{ mv.target_rel_path }}</code>
+                  </span>
+                </div>
+                <div v-if="(organizeResult.unresolved || []).length" class="xch-org-unres">
+                  <div class="xch-sec-mini">需手动确认归属（重名或未匹配文件，已安全留在 temp/）：</div>
+                  <div v-for="ur in organizeResult.unresolved" :key="ur.filename" class="xch-org-urow">
+                    <code class="xch-org-ufname" :title="ur.hint">{{ ur.filename }}</code>
+                    <select v-model="manualTempTargets[ur.filename]" class="xch-org-usel">
+                      <option value="">选择目标路径…</option>
+                      <option v-for="ct in ur.candidate_targets || []" :key="ct" :value="ct">{{ ct }}</option>
+                    </select>
+                    <button
+                      type="button"
+                      class="xch-mini-btn is-accent"
+                      :disabled="busyOrganize || !manualTempTargets[ur.filename]"
+                      @click="assignUnresolvedTempFile(ur.filename)"
+                    >
+                      归位
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -499,7 +524,7 @@
                 <!-- Local Bermuda 1:1 Mirror Binding & Context Switches -->
                 <div class="xch-pf-dir-row">
                   <label class="xch-field">
-                    <span>本地 Bermuda 镜像目录（自动核对 workspace/ 缺件与读取必下报告）</span>
+                    <span>本地 Bermuda 镜像目录（temp/ 位于其下）</span>
                     <input
                       v-model="localBermudaDir"
                       type="text"
@@ -510,8 +535,8 @@
                   </label>
                 </div>
                 <div class="xch-checks-inline xch-pf-toggles">
-                  <label><input v-model="includePendingBranches" type="checkbox" @change="refreshReadiness" /> 自动附带画布待立项新分支（如 G.5a/G.5b）</label>
-                  <label><input v-model="includeLocalWorkspaceFiles" type="checkbox" @change="refreshReadiness" /> 自动读入本地镜像必下报告/Spec</label>
+                  <label><input v-model="includePendingBranches" type="checkbox" @change="refreshReadiness" /> 附画布待立项分支</label>
+                  <label><input v-model="includeLocalWorkspaceFiles" type="checkbox" @change="refreshReadiness" /> 自动读入本地必下文件</label>
                 </div>
 
                 <!-- 5-Gate Readiness Checklist -->
@@ -533,33 +558,33 @@
                       class="xch-mini-btn is-accent"
                       @click="applyRecommendedFocus"
                     >
-                      ⚡ 切至最新节点
+                      ⚡ 切至最新
                     </button>
                   </div>
                 </div>
 
                 <!-- Missing Consensus Quick Callout -->
                 <div v-if="(readinessData.missing_consensus || []).length" class="xch-pf-subsec">
-                  <div class="xch-sec-mini">⚠ 缺失的前置共识依赖（{{ readinessData.missing_consensus.length }} 条）</div>
+                  <div class="xch-sec-mini">⚠ 缺失前置共识（{{ readinessData.missing_consensus.length }}）</div>
                   <div class="xch-pf-miss-cons">
                     <div v-for="mc in readinessData.missing_consensus" :key="mc.tag" class="xch-pf-mc-row">
                       <span class="xch-cons-tag-pill">{{ mc.tag }}</span>
                       <span class="xch-pf-mc-badge" :class="mc.status === 'local_only_not_imported' ? 'is-warn' : 'is-bad'">
-                        {{ mc.status === 'local_only_not_imported' ? '本地已有·待导入' : '待从 Bermuda 下载' }}
+                        {{ mc.status === 'local_only_not_imported' ? '本地已有·待导入' : '待下载' }}
                       </span>
                       <span class="xch-pf-mc-hint">{{ mc.hint }}</span>
                     </div>
                   </div>
                 </div>
 
-                <!-- Bermuda Path Missing-File Download Checklist (Required + Optional, Default Collapsed) -->
+                <!-- Bermuda Path Missing-File Download Checklist -->
                 <div v-if="(readinessData.manifest_files || []).length" class="xch-pf-subsec">
                   <button type="button" class="xch-fold-toggle" @click="manifestFilesExpanded = !manifestFilesExpanded">
                     <span>
                       {{ manifestFilesExpanded ? '▾' : '▸' }}
-                      📥 Bermuda 路径下载补齐清单（{{ readinessData.manifest_found ? '来自 HANDOFF_MANIFEST' : '自动从共识抽取' }} · 必下 {{ manifestRequiredReadyCount }}/{{ manifestRequiredCount }} · 可选 {{ manifestOptionalReadyCount }}/{{ manifestOptionalCount }}）
+                      📥 路径清单（必下 {{ manifestRequiredReadyCount }}/{{ manifestRequiredCount }} · 可选 {{ manifestOptionalReadyCount }}/{{ manifestOptionalCount }}）
                     </span>
-                    <span class="xch-mono">{{ manifestFilesExpanded ? '收起' : '点击展开' }}</span>
+                    <span class="xch-mono">{{ manifestFilesExpanded ? '收起' : '展开' }}</span>
                   </button>
                   <div v-if="manifestFilesExpanded" class="xch-pf-filelist">
                     <div
@@ -569,18 +594,17 @@
                       :class="`is-${mf.status}`"
                     >
                       <span class="xch-pf-fstat" :class="`is-${mf.status}`">
-                        {{ mf.status === 'ready_local' ? '✅ 本地就绪' : (mf.status === 'ready_uploaded' ? '✅ 已上传' : '⬜ 待下载') }}
+                        {{ mf.status === 'ready_local' ? '✅ 就绪' : (mf.status === 'ready_uploaded' ? '✅ 已传' : '⬜ 缺失') }}
                       </span>
                       <span class="xch-pf-fprio" :class="`is-${mf.priority}`">
                         {{ mf.priority === 'required' ? '★ 必下' : '○ 可选' }}
                       </span>
                       <code class="xch-pf-fpath" :title="mf.path">{{ mf.rel_path }}</code>
-                      <span v-if="mf.source_ref" class="xch-pf-fsrc">{{ mf.source_ref }}</span>
                       <button
                         type="button"
                         class="xch-mini-btn"
-                        title="复制 Bermuda 相对路径"
-                        @click="copyTextQuick(mf.rel_path, `已复制路径：${mf.rel_path}`)"
+                        title="复制相对路径"
+                        @click="copyTextQuick(mf.rel_path, `已复制：${mf.rel_path}`)"
                       >
                         复制
                       </button>
@@ -588,14 +612,14 @@
                   </div>
                 </div>
 
-                <!-- Exact Context Prompt Preview Drawer (Default Collapsed) -->
+                <!-- Exact Context Prompt Preview Drawer -->
                 <div class="xch-pf-subsec">
                   <button type="button" class="xch-fold-toggle" @click="promptPreviewExpanded = !promptPreviewExpanded">
                     <span>
                       {{ promptPreviewExpanded ? '▾' : '▸' }}
-                      👁 预览将发给模型的实际完整上下文（{{ (readinessData.context_stats?.prompt_chars || 0).toLocaleString() }} 字 · 最新 {{ readinessData.context_stats?.consensus_full_count || 0 }} 条共识无截断）
+                      👁 预览发给模型的完整上下文（{{ Math.round((readinessData.context_stats?.prompt_chars || 0) / 100) / 10 }}k 字）
                     </span>
-                    <span class="xch-mono">{{ promptPreviewExpanded ? '收起' : '展开核对' }}</span>
+                    <span class="xch-mono">{{ promptPreviewExpanded ? '收起' : '展开' }}</span>
                   </button>
                   <pre v-if="promptPreviewExpanded" class="xch-code xch-code--short xch-pf-prompt-pre">{{ readinessData.preview_prompt }}</pre>
                 </div>
@@ -610,13 +634,13 @@
                 @click="runExchangeAiReview"
               >
                 <template v-if="busyAiReview">
-                  ⏳ {{ selectedReviewRoute?.display_model || '模型' }} 深度红队审阅中（{{ aiReviewElapsedSec }}s）…
+                  ⏳ {{ selectedReviewRoute?.display_model || '模型' }} 红队审阅中（{{ aiReviewElapsedSec }}s）…
                 </template>
                 <template v-else-if="selectedReviewRoute?.dispatch_mode === 'manual_handoff'">
-                  📋 生成 {{ selectedReviewRoute?.display_model }} 红队审阅指令包
+                  📋 生成 {{ selectedReviewRoute?.display_model }} 审阅提示词
                 </template>
                 <template v-else>
-                  🧠 调用 {{ selectedReviewRoute?.display_model || '指定模型' }} 红队审阅并自动填好 STOP / TARGET
+                  🧠 用 {{ selectedReviewRoute?.display_model || '指定模型' }} 红队审阅并填草稿
                 </template>
               </button>
             </div>
@@ -734,20 +758,20 @@
           </div>
 
           <label class="xch-field">
-            <span>STOP 剪枝令（告诉百慕大明日暂停哪些低收益分支，省 1M Token，每行一条）</span>
+            <span>STOP 剪枝令</span>
             <textarea
               v-model="stopDirectives"
               rows="2"
-              placeholder="例如：暂停 N2.s12-s14 无限行程理想平局纯数学证明；暂停 N2.s15-s16 全 ODE 解析单调证明（575 组数值验证已充分）。"
+              placeholder="明日暂停的已证伪或低收益分支（每行一条）…"
             ></textarea>
           </label>
 
           <label class="xch-field">
-            <span>TARGET 明日（Day {{ activeDay + 1 }}）重点校正与求解靶点（支持直接写 LaTeX 公式）</span>
+            <span>TARGET 明日靶点（Day {{ activeDay + 1 }}）</span>
             <textarea
               v-model="customQuestion"
               rows="3"
-              placeholder="例如：请将 #7 代回真实毫米级蒙皮厚度 $h \le 2.0\text{ mm}$、解读 B 总电功率与真实微腔黏性损耗，给出绝对推力可行域与可执行 JSON spec。"
+              placeholder="明日重点求解靶点、约束与交付要求（支持 LaTeX）…"
             ></textarea>
           </label>
 
@@ -759,25 +783,24 @@
               :disabled="busyExport || !quest"
               @click="generateExport"
             >
-              {{ busyExport ? '生成中…' : `⚡ 生成 Day ${activeDay + 1} 短引导单 + 完整归档简报` }}
+              {{ busyExport ? '生成中…' : `⚡ 生成 Day ${activeDay + 1} 指令包` }}
             </button>
           </div>
 
           <!-- 6-Format Direct Download Strip -->
           <div class="xch-fmt-strip">
-            <span class="xch-sec-mini">一键导出任意格式（Word 含原生可编辑 OMML 公式 · Excel 含公式与图表 · PPT/PDF 含高清数学排版）：</span>
-            <div class="xch-fmt-grid">
+            <div class="xch-fmt-grid xch-fmt-grid--compact">
               <button
                 v-for="fmt in EXPORT_FORMATS"
                 :key="fmt.key"
                 type="button"
-                class="xch-fmt-btn"
+                class="xch-fmt-btn xch-fmt-btn--compact"
                 :class="{ 'is-featured': fmt.featured }"
+                :title="fmt.hint"
                 :disabled="busyFormat !== '' || !quest"
                 @click="downloadFormattedExport(fmt.key)"
               >
-                <strong>{{ busyFormat === fmt.key ? '生成中…' : fmt.label }}</strong>
-                <span>{{ fmt.hint }}</span>
+                <strong>{{ busyFormat === fmt.key ? '…' : fmt.label }}</strong>
               </button>
             </div>
           </div>
@@ -843,10 +866,7 @@
     <!-- Bottom: 4-State Daily Cross-Verification Ledger (Both Bermuda IN & Phoenix OUT Default Collapsed) -->
     <section class="xch-ledger">
       <div class="xch-ledger-head">
-        <div>
-          <h3>日频双向互证台账（{{ filteredCheckpoints.length }} 条检查点）</h3>
-          <p class="xch-mini">每条导入与导出阶段报告默认折叠收纳，点击任意记录展开附件、公式与四态裁决。</p>
-        </div>
+        <h3>互证台账（{{ filteredCheckpoints.length }}/{{ (checkpoints || []).length }}）</h3>
         <div class="xch-ledger-filters">
           <button
             v-if="filteredCheckpoints.length"
@@ -854,10 +874,10 @@
             class="xch-fpill"
             @click="toggleAllCheckpointsExpanded"
           >
-            {{ allCheckpointsExpanded ? '全部折叠' : '展开全部' }}
+            {{ allCheckpointsExpanded ? '全折' : '全展' }}
           </button>
-          <button type="button" class="xch-fpill" :class="{ 'is-active': dayFilter === 'all' }" @click="dayFilter = 'all'">全部天数</button>
           <button type="button" class="xch-fpill" :class="{ 'is-active': dayFilter === 'active' }" @click="dayFilter = 'active'">仅 Day {{ activeDay }}</button>
+          <button type="button" class="xch-fpill" :class="{ 'is-active': dayFilter === 'all' }" @click="dayFilter = 'all'">全部 ({{ (checkpoints || []).length }})</button>
           <button type="button" class="xch-fpill" :class="{ 'is-active': dirFilter === 'all' }" @click="dirFilter = 'all'">双向</button>
           <button type="button" class="xch-fpill" :class="{ 'is-active': dirFilter === 'FORWARD_DERIVATION_IN' }" @click="dirFilter = 'FORWARD_DERIVATION_IN'">↙ 导回</button>
           <button type="button" class="xch-fpill" :class="{ 'is-active': dirFilter === 'REVERSE_DIAGNOSIS_OUT' }" @click="dirFilter = 'REVERSE_DIAGNOSIS_OUT'">↗ 导出</button>
@@ -980,12 +1000,12 @@ const props = defineProps({
 const emit = defineEmits(['updated', 'locate-candidate', 'promote-memory'])
 
 const EXPORT_FORMATS = [
-  { key: 'md', label: '⬇ Markdown (.md)', hint: '拖入百慕大 shared/', featured: true },
-  { key: 'docx', label: '⬇ Word (.docx)', hint: '含原生可编辑公式', featured: true },
-  { key: 'xlsx', label: '⬇ Excel (.xlsx)', hint: '多表+公式+图表', featured: false },
-  { key: 'pptx', label: '⬇ PPT (.pptx)', hint: '阶段评审幻灯片', featured: false },
-  { key: 'pdf', label: '⬇ PDF (.pdf)', hint: '中文+高清数学排版', featured: false },
-  { key: 'json', label: '⬇ JSON (.json)', hint: '机器协议+SHA256', featured: false },
+  { key: 'md', label: '⬇ MD', hint: 'Markdown · 拖入百慕大 shared/', featured: true },
+  { key: 'docx', label: '⬇ Word', hint: 'Word (.docx) · 含原生可编辑 OMML 公式', featured: true },
+  { key: 'xlsx', label: '⬇ Excel', hint: 'Excel (.xlsx) · 多表+公式+图表', featured: false },
+  { key: 'pptx', label: '⬇ PPT', hint: 'PPT (.pptx) · 阶段评审幻灯片', featured: false },
+  { key: 'pdf', label: '⬇ PDF', hint: 'PDF (.pdf) · 中文+高清数学排版', featured: false },
+  { key: 'json', label: '⬇ JSON', hint: 'JSON (.json) · 机器协议+SHA256', featured: false },
 ]
 
 const activeDay = ref(1)
@@ -1017,6 +1037,7 @@ const importPreview = ref(null)
 const importPreviewExpanded = ref(false)
 const exportPreviewExpanded = ref(false)
 const queuedFilesExpanded = ref(false)
+const pasteTextExpanded = ref(false)
 const expandedCheckpointIds = ref(new Set())
 const busyImport = ref(false)
 
@@ -1038,11 +1059,23 @@ try {
 const includePendingBranches = ref(true)
 const includeLocalWorkspaceFiles = ref(true)
 const busyReadiness = ref(false)
+const busyOrganize = ref(false)
 const readinessData = ref(null)
+const organizeResult = ref(null)
+const manualTempTargets = ref({})
 const readinessExpanded = ref(false)
 const manifestFilesExpanded = ref(false)
 const promptPreviewExpanded = ref(false)
 let readinessDebounceTimer = null
+
+const organizeHandledList = computed(() => {
+  if (!organizeResult.value) return []
+  return [
+    ...(organizeResult.value.moved || []).map((x) => ({ ...x, _badge: '✅' })),
+    ...(organizeResult.value.updated || []).map((x) => ({ ...x, _badge: '↻' })),
+    ...(organizeResult.value.deduped || []).map((x) => ({ ...x, _badge: '≡' })),
+  ]
+})
 
 const manifestRequiredCount = computed(
   () => (readinessData.value?.manifest_files || []).filter((f) => f.priority === 'required').length,
@@ -1059,11 +1092,58 @@ const manifestOptionalReadyCount = computed(
 
 const readinessLightLabel = computed(() => {
   const st = readinessData.value?.status
-  if (st === 'ready') return '🟢 投喂完备'
-  if (st === 'warning') return '🟡 存在缺件/提示'
-  if (st === 'blocked') return '🔴 高危漏喂/重复'
+  if (st === 'ready') return '🟢 就绪 · 可开审'
+  if (st === 'warning') {
+    const reqMiss = manifestRequiredCount.value - manifestRequiredReadyCount.value
+    return reqMiss > 0 ? `🟡 缺必下 (${reqMiss})` : '🟡 有提示'
+  }
+  if (st === 'blocked') return '🔴 阻断'
   return '⚪ 待体检'
 })
+
+async function organizeTempFiles(manualAssignments = null) {
+  if (!props.quest?.quest_id) return
+  localError.value = ''
+  busyOrganize.value = true
+  try {
+    const res = await studioApi.organizeExchangeTemp(props.quest.quest_id, {
+      day_number: activeDay.value,
+      scope: reviewScope.value,
+      candidate_id: exportCandidateId.value || null,
+      raw_text: importRawText.value,
+      consensus_items: activeConsensusPayload.value,
+      files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
+      extra_instruction: reviewExtraHint.value.trim(),
+      local_bermuda_dir: localBermudaDir.value.trim(),
+      include_pending_branches: includePendingBranches.value,
+      include_local_workspace_files: includeLocalWorkspaceFiles.value,
+      manual_assignments: manualAssignments || {},
+    })
+    organizeResult.value = res
+    if (res.readiness) {
+      readinessData.value = res.readiness
+      if (!localBermudaDir.value && res.readiness.local_bermuda_dir) {
+        localBermudaDir.value = res.readiness.local_bermuda_dir
+      }
+    }
+    const nextMap = {}
+    for (const ur of res.unresolved || []) {
+      nextMap[ur.filename] = manualTempTargets.value[ur.filename] || ur.candidate_targets?.[0] || ''
+    }
+    manualTempTargets.value = nextMap
+    localNotice.value = res.summary || 'temp/ 归档完成，已刷新雷达。'
+  } catch (err) {
+    localError.value = err?.message || '归档 temp/ 失败'
+  } finally {
+    busyOrganize.value = false
+  }
+}
+
+async function assignUnresolvedTempFile(filename) {
+  const target = manualTempTargets.value[filename]
+  if (!target) return
+  await organizeTempFiles({ [filename]: target })
+}
 
 function saveLocalBermudaDirAndRefresh() {
   try {
@@ -1415,7 +1495,7 @@ const activeConsensusPayload = computed(() =>
     })),
 )
 
-const dayFilter = ref('all')
+const dayFilter = ref('active')
 const dirFilter = ref('all')
 const localError = ref('')
 const localNotice = ref('')
@@ -3505,6 +3585,149 @@ function promoteToMemory(cp) {
 .xch-pf-prompt-pre {
   max-height: 260px;
   overflow-y: auto;
+  font-size: 11px;
+}
+
+/* Compact Simplified Header, Paste Drawer, 6-Format Bar & temp/ Organizer */
+.xch-head-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.xch-head-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface-alt);
+  color: var(--x-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.xch-card-head--inline {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.xch-card-head--inline h3 {
+  margin: 0;
+}
+
+.xch-paste-area {
+  width: 100%;
+  margin-top: 6px;
+  border-radius: 9px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface);
+  color: var(--x-ink);
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-family: var(--mono);
+  resize: vertical;
+}
+
+.xch-fmt-grid--compact {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 1180px) {
+  .xch-fmt-grid--compact {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.xch-fmt-btn--compact {
+  align-items: center;
+  justify-content: center;
+  padding: 7px 6px;
+  text-align: center;
+}
+
+.xch-org-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--x-accent) 42%, var(--x-border));
+  background: color-mix(in srgb, var(--x-accent-soft) 55%, var(--x-surface));
+  font-size: 11.5px;
+}
+
+.xch-org-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 650;
+  color: var(--x-ink);
+}
+
+.xch-org-close {
+  border: none;
+  background: transparent;
+  color: var(--x-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.xch-org-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.xch-org-chip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--x-surface);
+  border: 1px solid var(--x-border);
+  font-size: 11px;
+  color: var(--x-ink);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xch-org-unres {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--x-border-strong);
+}
+
+.xch-org-urow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.xch-org-ufname {
+  flex-shrink: 0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.xch-org-usel {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface);
+  color: var(--x-ink);
   font-size: 11px;
 }
 </style>

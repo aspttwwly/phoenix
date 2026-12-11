@@ -16,6 +16,7 @@ import inspect
 import json
 import os
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -5020,26 +5021,27 @@ class StudioService:
             })
 
         # Check C: Workspace Required & Optional File Radar
+        # Green-radar contract: ALL required files must be ready; optional files are NEVER mandatory for green.
         if req_missing:
             miss_names = ", ".join(f["rel_path"] for f in req_missing[:3])
             checks.append({
                 "id": "workspace_files",
                 "severity": "warning",
-                "title": f"Bermuda 必下文件缺 {len(req_missing)}/{len(req_files)} 份（可选已就绪 {len(opt_ready)}/{len(opt_files)}）",
-                "detail": f"请从 Bermuda「文件」页签补下至本地镜像目录：{miss_names}",
+                "title": f"必下文件缺 {len(req_missing)}/{len(req_files)} 份（补齐即可变绿）",
+                "detail": f"下载放进 temp/ 后点「归档 temp」即可自动归位：{miss_names}",
             })
         elif manifest_files:
             checks.append({
                 "id": "workspace_files",
                 "severity": "ok",
-                "title": f"核心交付文件就绪（必下 {len(req_files)}/{len(req_files)} · 可选 {len(opt_ready)}/{len(opt_files)}）",
-                "detail": f"本地镜像目录：{str(local_dir) if local_dir else '未绑定（按上传文件匹配）'}",
+                "title": f"必下文件已齐（{len(req_files)}/{len(req_files)} · 可选 {len(opt_ready)}/{len(opt_files)} 不强制）",
+                "detail": f"本地镜像：{str(local_dir) if local_dir else '按上传匹配'}；可选文件按需补充，不影响绿灯开审。",
             })
         else:
             checks.append({
                 "id": "workspace_files",
                 "severity": "ok",
-                "title": "未检测到未下载的外部工作区路径",
+                "title": "无待补必下文件",
                 "detail": "等待 Bermuda 输出 HANDOFF_MANIFEST 或 /workspace/ 路径引用。",
             })
 
@@ -5083,17 +5085,27 @@ class StudioService:
                 "detail": pb_note,
             })
 
+        # Inspect Bermuda/temp drop folder so the UI can show pending archive count
+        temp_files_list: list[Path] = []
+        temp_dir_str = ""
+        if local_dir is not None:
+            tdir = (local_dir / "temp").resolve()
+            if tdir.is_relative_to(local_dir):
+                temp_dir_str = str(tdir)
+                if tdir.exists() and tdir.is_dir():
+                    temp_files_list = self._list_bermuda_temp_files(tdir)
+
         has_blocker = any(c["severity"] == "blocker" for c in checks)
         has_warning = any(c["severity"] == "warning" for c in checks)
         if has_blocker:
             overall_status = "blocked"
-            status_label = "高危漏喂/重复旧档 · 建议先补齐再派发"
+            status_label = "阻断 · 缺前置共识或旧档重复"
         elif has_warning:
             overall_status = "warning"
-            status_label = "存在缺件或焦点滞后 · 可先补齐后派发"
+            status_label = "缺必下文件 · 补齐后变绿" if req_missing else "存在提示 · 建议确认"
         else:
             overall_status = "ready"
-            status_label = "投喂完备 · 可放心派发指定模型"
+            status_label = "就绪 · 可直接开审"
 
         context_stats = {
             "day_number": eff_day,
@@ -5111,6 +5123,13 @@ class StudioService:
             "status": overall_status,
             "status_label": status_label,
             "local_bermuda_dir": str(local_dir) if local_dir else "",
+            "temp_dir": temp_dir_str,
+            "temp_file_count": len(temp_files_list),
+            "temp_filenames": [p.name for p in temp_files_list[:20]],
+            "required_ready_count": len(req_files) - len(req_missing),
+            "required_total_count": len(req_files),
+            "optional_ready_count": len(opt_ready),
+            "optional_total_count": len(opt_files),
             "manifest_found": extracted["manifest_found"],
             "manifest_meta": extracted["manifest_meta"],
             "checks": checks,
@@ -5124,6 +5143,424 @@ class StudioService:
             "preview_prompt": prompt,
         }
         return {"prompt": prompt, "context_stats": context_stats, "readiness": readiness, "eff_day": eff_day}
+
+    @staticmethod
+    def _is_ignored_temp_file(path: Path) -> bool:
+        name = path.name
+        low = name.lower()
+        if not name or name.startswith(".") or name.startswith("~$"):
+            return True
+        if low in {"desktop.ini", "thumbs.db", ".ds_store"}:
+            return True
+        if low.endswith((".crdownload", ".part", ".tmp", ".download")):
+            return True
+        return False
+
+    @classmethod
+    def _list_bermuda_temp_files(cls, temp_dir: Path) -> list[Path]:
+        found: list[Path] = []
+        try:
+            for item in sorted(temp_dir.rglob("*"), key=lambda p: p.as_posix().lower()):
+                if item.is_symlink() or not item.is_file():
+                    continue
+                if any(part.startswith(".") for part in item.relative_to(temp_dir).parts[:-1]):
+                    continue
+                if cls._is_ignored_temp_file(item):
+                    continue
+                found.append(item)
+        except OSError:
+            pass
+        return found
+
+    @staticmethod
+    def _strip_browser_dup_suffix(filename: str) -> str:
+        return re.sub(r"\s*\(\d+\)(?=\.[^.]+$)", "", str(filename or "").strip())
+
+    def organize_bermuda_temp_files(
+        self,
+        quest_id: str,
+        *,
+        day_number: int = 1,
+        scope: str = "both",
+        checkpoint_ids: list[str] | None = None,
+        candidate_id: str | None = None,
+        raw_text: str = "",
+        consensus_items: list[dict[str, Any]] | None = None,
+        files: list[dict[str, Any]] | None = None,
+        extra_instruction: str = "",
+        local_bermuda_dir: str = "",
+        include_pending_branches: bool = True,
+        include_local_workspace_files: bool = True,
+        manual_assignments: dict[str, str] | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Auto-archive downloaded Bermuda files from Bermuda/temp/ into their 1:1 mirror paths,
+        then immediately refresh and return the Pre-Flight completeness radar."""
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            quest = self._read_quest(conn, quest_id)
+        local_dir = self._resolve_local_bermuda_dir(quest, local_bermuda_dir)
+        if local_dir is None:
+            raise _err(
+                "local_bermuda_dir_not_found",
+                "未找到本地 Bermuda 镜像目录，请在体检抽屉中确认镜像目录路径。",
+                422,
+            )
+        temp_dir = (local_dir / "temp").resolve()
+        if not temp_dir.is_relative_to(local_dir):
+            raise _err("invalid_temp_dir", "temp 目录必须位于本地 Bermuda 镜像目录之内。", 422)
+        if not dry_run:
+            temp_dir.mkdir(parents=True, exist_ok=True)
+
+        manual_map = {str(k).strip(): str(v).strip() for k, v in (manual_assignments or {}).items() if str(k).strip() and str(v).strip()}
+        moved: list[dict[str, Any]] = []
+        updated: list[dict[str, Any]] = []
+        deduped: list[dict[str, Any]] = []
+        unresolved: list[dict[str, Any]] = []
+
+        def _safe_target_from_rel(raw_rel: str) -> tuple[Path, str] | None:
+            rel_norm = str(raw_rel or "").strip().replace("\\", "/").lstrip("/")
+            if not rel_norm or ".." in Path(rel_norm).parts:
+                return None
+            if rel_norm.startswith("workspace/"):
+                dest = (local_dir / rel_norm).resolve()
+                disp = rel_norm
+            elif rel_norm.startswith(("共识池/", "manifests/")):
+                dest = (local_dir / rel_norm).resolve()
+                disp = rel_norm
+            elif rel_norm.startswith(("nodes/", "shared/", "reports/")):
+                dest = (local_dir / "workspace" / rel_norm).resolve()
+                disp = f"workspace/{rel_norm}"
+            else:
+                dest = (local_dir / rel_norm).resolve()
+                disp = rel_norm
+            if not dest.is_relative_to(local_dir) or dest == local_dir or dest.is_relative_to(temp_dir):
+                return None
+            return dest, disp
+
+        def _execute_move(src: Path, dest: Path, display_rel: str, reason: str) -> None:
+            src_bytes = src.read_bytes()
+            src_sha = hashlib.sha256(src_bytes).hexdigest()
+            size_bytes = len(src_bytes)
+            if dest.exists() and dest.is_file():
+                dest_sha = hashlib.sha256(dest.read_bytes()).hexdigest()
+                if dest_sha == src_sha:
+                    if not dry_run:
+                        src.unlink(missing_ok=True)
+                    deduped.append({
+                        "filename": src.name,
+                        "target_rel_path": display_rel,
+                        "sha256": src_sha[:12],
+                        "reason": reason,
+                        "size_bytes": size_bytes,
+                    })
+                    return
+                if not dry_run:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(src), str(dest))
+                updated.append({
+                    "filename": src.name,
+                    "target_rel_path": display_rel,
+                    "sha256": src_sha[:12],
+                    "reason": reason,
+                    "size_bytes": size_bytes,
+                })
+                return
+            if not dry_run:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dest))
+            moved.append({
+                "filename": src.name,
+                "target_rel_path": display_rel,
+                "sha256": src_sha[:12],
+                "reason": reason,
+                "size_bytes": size_bytes,
+            })
+
+        def _try_pass1_route(src: Path) -> tuple[Path, str, str] | None:
+            orig_name = src.name
+            rel_from_temp = src.relative_to(temp_dir).as_posix()
+            clean_name = self._strip_browser_dup_suffix(orig_name)
+            low = clean_name.lower()
+
+            # 1) Manual assignment pointing to manifests / 共识池 / root
+            if orig_name in manual_map or rel_from_temp in manual_map:
+                m_target = manual_map.get(orig_name) or manual_map.get(rel_from_temp) or ""
+                if m_target.startswith(("manifests/", "共识池/")) or "/" not in m_target:
+                    resolved = _safe_target_from_rel(m_target)
+                    if resolved:
+                        return resolved[0], resolved[1], "manual_assignment"
+
+            # 2) HANDOFF_MANIFEST JSON -> manifests/
+            if low.endswith(".json"):
+                is_manifest = "handoff_manifest" in low or ("manifest" in low and "bermuda" in low)
+                if not is_manifest:
+                    try:
+                        head = src.read_text(encoding="utf-8", errors="replace")[:1200]
+                        if "bermuda-handoff-manifest" in head:
+                            is_manifest = True
+                    except OSError:
+                        pass
+                if is_manifest:
+                    dest = (local_dir / "manifests" / clean_name).resolve()
+                    if dest.is_relative_to(local_dir):
+                        return dest, f"manifests/{clean_name}", "handoff_manifest"
+
+            # 3) Consensus Pool card (#19 · N4 · ...) -> 共识池/
+            if re.match(r"^#\d{1,2}\b", clean_name):
+                dest = (local_dir / "共识池" / clean_name).resolve()
+                if dest.is_relative_to(local_dir):
+                    return dest, f"共识池/{clean_name}", "consensus_pool_card"
+
+            # 4) Status report or Top-level conclusion report -> Bermuda root
+            if re.search(r"(状态\s*S\d+|结论报告)", clean_name):
+                dest = (local_dir / clean_name).resolve()
+                if dest.is_relative_to(local_dir):
+                    return dest, clean_name, "status_or_conclusion_report"
+
+            return None
+
+        # ── Pass 1: Manifests, Consensus cards & Status/Conclusion reports first ──
+        initial_files = self._list_bermuda_temp_files(temp_dir) if temp_dir.exists() else []
+        pass1_handled: set[Path] = set()
+        for src in initial_files:
+            routed = _try_pass1_route(src)
+            if routed is not None:
+                _execute_move(src, routed[0], routed[1], routed[2])
+                pass1_handled.add(src)
+
+        # Refresh readiness between Pass 1 and Pass 2 so newly archived manifests/#N immediately populate target paths!
+        mid_readiness = self.inspect_research_exchange_readiness(
+            quest_id,
+            day_number=day_number,
+            scope=scope,
+            checkpoint_ids=checkpoint_ids,
+            candidate_id=candidate_id,
+            raw_text=raw_text,
+            consensus_items=consensus_items,
+            files=files,
+            extra_instruction=extra_instruction,
+            local_bermuda_dir=str(local_dir),
+            include_pending_branches=include_pending_branches,
+            include_local_workspace_files=include_local_workspace_files,
+        )
+        non_dir_manifest = [f for f in (mid_readiness.get("manifest_files") or []) if not f.get("is_dir")]
+
+        # Build sibling stems per agent directory to strengthen content fingerprinting for duplicate names like results.md
+        agent_siblings: dict[str, set[str]] = {}
+        for mf in non_dir_manifest:
+            rel_p = str(mf.get("rel_path") or "")
+            m_ag = re.search(r"/agents/(N\d+\.s\d+)/([^/]+)$", "/" + rel_p)
+            if m_ag:
+                ag_id, fname = m_ag.group(1), m_ag.group(2)
+                stem = Path(fname).stem.lower()
+                if stem not in {"results", "summary", "notes", "output", "readme"}:
+                    agent_siblings.setdefault(ag_id, set()).add(stem)
+
+        domain_agent_hints: dict[str, tuple[str, ...]] = {
+            "N4.s3": ("fanno", "grid_results", "摩擦", "摩阻", "内流道", "马赫"),
+            "N4.s4": ("structure_propulsion", "承压", "屈曲", "动量阻力", "推进惩罚", "r1"),
+            "N4.s6": ("unified_design", "unified_results", "统一设计点", "u1", "可行域扫描"),
+            "N4.s7": ("forster", "polonsky", "迟滞", "hysteresis", "低端连续", "coanda", "滞环"),
+            "N4.s10": ("全高通气", "中心排泄", "比例分流阀", "g.3"),
+            "N4.s11": ("design_b", "微阀", "g.4", "30.32"),
+            "N2.s20": ("cmu", "c_mu", "动量系数", "尾翼等效"),
+        }
+
+        def _score_ambiguous_candidate(src: Path, candidates_mf: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str]:
+            try:
+                head_full = src.read_text(encoding="utf-8", errors="replace")[:6000]
+            except OSError:
+                return None, ""
+            head_top = head_full[:600].lower()
+            head_low = head_full.lower()
+            scored: list[tuple[int, dict[str, Any], str]] = []
+            for mf in candidates_mf:
+                rel_p = str(mf.get("rel_path") or "")
+                m_ag = re.search(r"\b(N\d+\.s\d+)\b", rel_p)
+                ag_id = m_ag.group(1) if m_ag else ""
+                score = 0
+                if ag_id:
+                    ag_low = ag_id.lower()
+                    if re.search(rf"(?<![a-z0-9]){re.escape(ag_low)}(?![a-z0-9])", head_top):
+                        score += 12
+                    elif re.search(rf"(?<![a-z0-9]){re.escape(ag_low)}(?![a-z0-9])", head_low):
+                        score += 6
+                    for sib in agent_siblings.get(ag_id, set()):
+                        if sib in head_low:
+                            score += 5
+                    for kw in domain_agent_hints.get(ag_id, ()):
+                        if kw in head_low:
+                            score += 2
+                role_txt = str(mf.get("role") or "").lower()
+                for tok in re.findall(r"[a-z0-9_]{4,}|[\u4e00-\u9fff]{2,}", role_txt):
+                    if tok in head_low:
+                        score += 2
+                scored.append((score, mf, ag_id or rel_p))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            if not scored:
+                return None, ""
+            top_score, top_mf, top_tag = scored[0]
+            second_score = scored[1][0] if len(scored) > 1 else 0
+            if top_score >= 6 and top_score >= second_score + 4:
+                return top_mf, f"content_fingerprint({top_tag}, score={top_score})"
+            return None, ""
+
+        # ── Pass 2: Route workspace deliverables & ambiguous/prefixed files ──
+        remaining_files = [p for p in (self._list_bermuda_temp_files(temp_dir) if temp_dir.exists() else []) if p not in pass1_handled]
+        for src in remaining_files:
+            orig_name = src.name
+            rel_from_temp = src.relative_to(temp_dir).as_posix()
+            clean_name = self._strip_browser_dup_suffix(orig_name)
+
+            # 2a) Manual override assignment
+            if orig_name in manual_map or rel_from_temp in manual_map:
+                m_target = manual_map.get(orig_name) or manual_map.get(rel_from_temp) or ""
+                resolved = _safe_target_from_rel(m_target)
+                if resolved:
+                    _execute_move(src, resolved[0], resolved[1], "manual_assignment")
+                    continue
+
+            # 2b) Preserved relative workspace path inside temp/ (e.g. temp/nodes/N4/agents/N4.s3/results.md)
+            if rel_from_temp.startswith(("workspace/nodes/", "workspace/shared/", "workspace/reports/", "nodes/", "shared/", "reports/")):
+                resolved = _safe_target_from_rel(rel_from_temp)
+                if resolved:
+                    _execute_move(src, resolved[0], resolved[1], "nested_workspace_path")
+                    continue
+
+            # 2c) Explicit agent/node filename prefix: N4.s3__results.md or N4__stage2_report.md
+            m_ag_pref = re.match(r"^(?P<agent>N\d+\.s\d+)(?:__|--|@)(?P<rest>.+)$", clean_name)
+            if m_ag_pref:
+                ag = m_ag_pref.group("agent")
+                rest = m_ag_pref.group("rest").strip()
+                node_id = ag.split(".", 1)[0]
+                resolved = _safe_target_from_rel(f"nodes/{node_id}/agents/{ag}/{rest}")
+                if resolved:
+                    _execute_move(src, resolved[0], resolved[1], f"agent_prefix({ag})")
+                    continue
+            m_nd_pref = re.match(r"^(?P<node>N\d+)(?:__|--|@)(?P<rest>.+)$", clean_name)
+            if m_nd_pref:
+                nd = m_nd_pref.group("node")
+                rest = m_nd_pref.group("rest").strip()
+                resolved = _safe_target_from_rel(f"nodes/{nd}/{rest}")
+                if resolved:
+                    _execute_move(src, resolved[0], resolved[1], f"node_prefix({nd})")
+                    continue
+
+            # 2d) Exact unique match in active manifest / radar list
+            exact_matches = [mf for mf in non_dir_manifest if str(mf.get("filename") or "").lower() == clean_name.lower()]
+            if len(exact_matches) == 1:
+                rel_t = str(exact_matches[0]["rel_path"])
+                resolved = _safe_target_from_rel(rel_t)
+                if resolved:
+                    _execute_move(src, resolved[0], resolved[1], "manifest_exact")
+                    continue
+
+            # 2e) Ambiguous multi-match (e.g. results.md) -> content fingerprint scoring
+            if len(exact_matches) > 1:
+                best_mf, fp_reason = _score_ambiguous_candidate(src, exact_matches)
+                if best_mf is not None:
+                    resolved = _safe_target_from_rel(str(best_mf["rel_path"]))
+                    if resolved:
+                        _execute_move(src, resolved[0], resolved[1], fp_reason)
+                        continue
+                unresolved.append({
+                    "filename": orig_name,
+                    "clean_filename": clean_name,
+                    "reason": "ambiguous_filename",
+                    "candidate_targets": [str(m["rel_path"]) for m in exact_matches],
+                    "hint": f"存在 {len(exact_matches)} 个同名目标路径，请选择归属或加前缀（如 N4.s3__{clean_name}）。",
+                })
+                continue
+
+            # 2f) Self-declared /workspace/... path inside file header
+            header_routed = False
+            if src.suffix.lower() in {".md", ".txt", ".py", ".json", ".csv", ".yaml", ".yml"}:
+                try:
+                    head_txt = src.read_text(encoding="utf-8", errors="replace")[:1500]
+                    m_self = re.search(
+                        rf"(?:/workspace/)?(nodes/N\d+/[A-Za-z0-9_./\-]+?/{re.escape(clean_name)})(?![A-Za-z0-9_.\-])",
+                        head_txt,
+                    )
+                    if m_self:
+                        resolved = _safe_target_from_rel(m_self.group(1))
+                        if resolved:
+                            _execute_move(src, resolved[0], resolved[1], "header_self_path")
+                            header_routed = True
+                except OSError:
+                    pass
+            if header_routed:
+                continue
+
+            # 2g) Unmatched — keep safely in temp/ and surface missing manifest targets for 1-click pick
+            missing_targets = [str(m["rel_path"]) for m in non_dir_manifest if m.get("status") == "missing"][:12]
+            if not missing_targets:
+                missing_targets = [str(m["rel_path"]) for m in non_dir_manifest][:12]
+            unresolved.append({
+                "filename": orig_name,
+                "clean_filename": clean_name,
+                "reason": "unmatched_filename",
+                "candidate_targets": missing_targets,
+                "hint": "未在当前清单匹配到同名路径，请点选目标路径归位，或先放进当日共识/#N 与 HANDOFF_MANIFEST 后重试。",
+            })
+
+        # Clean up empty nested subdirectories inside temp/ (never remove temp_dir itself)
+        if not dry_run and temp_dir.exists():
+            for sub in sorted([p for p in temp_dir.rglob("*") if p.is_dir()], key=lambda p: len(p.parts), reverse=True):
+                try:
+                    if not any(sub.iterdir()):
+                        sub.rmdir()
+                except OSError:
+                    pass
+
+        # Immediately refresh Pre-Flight completeness radar after organizing!
+        fresh_readiness = self.inspect_research_exchange_readiness(
+            quest_id,
+            day_number=day_number,
+            scope=scope,
+            checkpoint_ids=checkpoint_ids,
+            candidate_id=candidate_id,
+            raw_text=raw_text,
+            consensus_items=consensus_items,
+            files=files,
+            extra_instruction=extra_instruction,
+            local_bermuda_dir=str(local_dir),
+            include_pending_branches=include_pending_branches,
+            include_local_workspace_files=include_local_workspace_files,
+        )
+
+        processed_total = len(moved) + len(updated) + len(deduped)
+        status_icon = {"ready": "🟢", "warning": "🟡", "blocked": "🔴"}.get(fresh_readiness.get("status"), "⚪")
+        status_txt = f"{status_icon} {fresh_readiness.get('status_label') or ''}".strip()
+        if processed_total > 0:
+            parts = []
+            if moved:
+                parts.append(f"新增 {len(moved)}")
+            if updated:
+                parts.append(f"更新 {len(updated)}")
+            if deduped:
+                parts.append(f"去重 {len(deduped)}")
+            if unresolved:
+                parts.append(f"待确认 {len(unresolved)}")
+            summary = f"已归档 {processed_total} 份（{' · '.join(parts)}），雷达已刷新 → {status_txt}"
+        elif unresolved:
+            summary = f"temp/ 有 {len(unresolved)} 份重名/未匹配文件待确认归属；雷达状态 → {status_txt}"
+        else:
+            summary = f"temp/ 当前为空，雷达已刷新 → {status_txt}"
+
+        return {
+            "quest_id": quest_id,
+            "dry_run": dry_run,
+            "local_bermuda_dir": str(local_dir),
+            "temp_dir": str(temp_dir),
+            "moved": moved,
+            "updated": updated,
+            "deduped": deduped,
+            "unresolved": unresolved,
+            "processed_count": processed_total,
+            "summary": summary,
+            "readiness": fresh_readiness,
+        }
 
     def inspect_research_exchange_readiness(
         self,

@@ -367,6 +367,11 @@ class StudioExchangeReadinessRequest(CollaborationRequest):
     include_local_workspace_files: bool = True
 
 
+class StudioExchangeOrganizeTempRequest(StudioExchangeReadinessRequest):
+    manual_assignments: dict[str, str] = Field(default_factory=dict)
+    dry_run: bool = False
+
+
 class StudioExchangeAiReviewRequest(StudioExchangeReadinessRequest):
     route_id: str = Field(min_length=1, max_length=120)
     timeout_seconds: int = Field(default=180, ge=30, le=420)
@@ -1277,6 +1282,32 @@ async def check_studio_exchange_readiness(
         local_bermuda_dir=request.local_bermuda_dir,
         include_pending_branches=request.include_pending_branches,
         include_local_workspace_files=request.include_local_workspace_files,
+    )
+
+
+@router.post("/quests/{quest_id}/exchange/organize-temp")
+async def organize_studio_exchange_temp(
+    quest_id: str,
+    request: StudioExchangeOrganizeTempRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.organize_bermuda_temp_files,
+        quest_id,
+        day_number=request.day_number,
+        scope=request.scope,
+        checkpoint_ids=request.checkpoint_ids,
+        candidate_id=request.candidate_id,
+        raw_text=request.raw_text,
+        consensus_items=[item.model_dump() for item in request.consensus_items],
+        files=[item.model_dump() for item in request.files],
+        extra_instruction=request.extra_instruction,
+        local_bermuda_dir=request.local_bermuda_dir,
+        include_pending_branches=request.include_pending_branches,
+        include_local_workspace_files=request.include_local_workspace_files,
+        manual_assignments=request.manual_assignments,
+        dry_run=request.dry_run,
     )
 
 

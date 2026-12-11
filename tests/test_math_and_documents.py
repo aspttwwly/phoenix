@@ -685,6 +685,153 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
             self.assertIn("LOCAL_MIRROR_STAGE2_REPORT_CONTENT_9911", data["preview_prompt"])
             self.assertIn("G.5a 双向吹吸同口换向", data["preview_prompt"])
 
+    def test_exchange_temp_organizer_and_green_radar_rule(self):
+        from fastapi.testclient import TestClient
+        from collaboration.studio_service import StudioService
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+        from web.api.routers.studio import get_studio_service
+
+        svc = StudioService(self.store, Path(__file__).resolve().parents[1])
+        q = svc.create_quest(title="temp 自动归档与必下绿灯测试", domain="physics", template_id="physics_envelope_inverse")
+        qid = q["quest_id"]
+
+        # Seed #18 consensus memory & Day 5 inbound checkpoint so consensus chain is clean
+        svc.create_memory(
+            kind="finding",
+            domain="physics",
+            quest_id=qid,
+            title="#18 Stage 2 G.3 裁决",
+            summary="引用 /workspace/nodes/N4/stage2_report.md 与 /workspace/nodes/N4/phoenix_spec_v6.json。",
+            tags=["#18"],
+        )
+        svc.import_research_exchange_upload(
+            qid,
+            raw_text="Day 5 摘要：引用 #18 与 /workspace/nodes/N4/stage2_report.md、/workspace/nodes/N4/phoenix_spec_v6.json。",
+            day_number=5,
+            auto_create_candidate=False,
+        )
+
+        mirror_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(mirror_tmp.cleanup)
+        local_mirror = Path(mirror_tmp.name) / "BermudaMirror"
+        temp_dir = local_mirror / "temp"
+        temp_dir.mkdir(parents=True)
+
+        # Before organizing: required files missing -> MUST NOT be green (status == warning)
+        rd_before = svc.inspect_research_exchange_readiness(qid, day_number=5, local_bermuda_dir=str(local_mirror))
+        self.assertEqual(rd_before["status"], "warning")
+        self.assertEqual(rd_before["required_ready_count"], 0)
+        self.assertEqual(rd_before["required_total_count"], 2)
+
+        # Drop mixed Bermuda downloads into temp/ (including manifest, #19, S8, browser dup suffix, agent prefix, fingerprinted results.md, ambiguous results (2).md)
+        manifest_payload = {
+            "schema": "bermuda-handoff-manifest/v1",
+            "day": 6,
+            "node_id": "N4",
+            "top_report_updated": False,
+            "new_consensus_ids": ["#18"],
+            "depends_on_consensus": [],
+            "files": [
+                {"path": "/workspace/nodes/N4/stage2_report.md", "priority": "required", "change": "new", "role": "Stage 2 总报告"},
+                {"path": "/workspace/nodes/N4/phoenix_spec_v6.json", "priority": "required", "change": "new", "role": "契约 v6 Spec"},
+                {"path": "/workspace/nodes/N4/agents/N4.s3/results.md", "priority": "optional", "change": "new", "role": "Fanno 摩擦"},
+                {"path": "/workspace/nodes/N4/agents/N4.s4/results.md", "priority": "optional", "change": "new", "role": "承压屈曲"},
+                {"path": "/workspace/nodes/N4/agents/N4.s7/results.md", "priority": "optional", "change": "new", "role": "Coanda 迟滞"},
+                {"path": "/workspace/nodes/N2/agents/N2.s20/cmu.md", "priority": "optional", "change": "existing", "role": "动量系数"},
+            ],
+        }
+        (temp_dir / "handoff_manifest_day6.json").write_text(json.dumps(manifest_payload, ensure_ascii=False), encoding="utf-8")
+        (temp_dir / "#19 · N4 · N4.s13 · 1212 0900.md").write_text("#19 共识卡正文", encoding="utf-8")
+        (temp_dir / "状态 S8.md").write_text("状态 S8 进展报告", encoding="utf-8")
+        (temp_dir / "stage2_report.md").write_text("# Stage 2 Full Report\nG.3 GO", encoding="utf-8")
+        (temp_dir / "phoenix_spec_v6 (1).json").write_text('{"skin_thickness_mm": 12.0}', encoding="utf-8")
+        (temp_dir / "N4.s3__results.md").write_text("# Fanno results from prefix", encoding="utf-8")
+        (temp_dir / "results.md").write_text("# N4.s7 Forster & Polonsky Coanda 迟滞分析\nhysteresis margin", encoding="utf-8")
+        (temp_dir / "results (2).md").write_text("# Generic notes without identifiable keywords", encoding="utf-8")
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        app.dependency_overrides[get_studio_service] = lambda: svc
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_studio_service, None))
+
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+
+            r1 = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/organize-temp",
+                json={"day_number": 5, "local_bermuda_dir": str(local_mirror)},
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "org-temp-1"},
+            )
+            self.assertEqual(r1.status_code, 200, r1.text)
+            body = r1.json()
+
+            # Verify Pass 1 & Pass 2 routed files accurately
+            self.assertTrue((local_mirror / "manifests" / "handoff_manifest_day6.json").is_file())
+            self.assertTrue((local_mirror / "共识池" / "#19 · N4 · N4.s13 · 1212 0900.md").is_file())
+            self.assertTrue((local_mirror / "状态 S8.md").is_file())
+            self.assertTrue((local_mirror / "workspace" / "nodes" / "N4" / "stage2_report.md").is_file())
+            self.assertTrue((local_mirror / "workspace" / "nodes" / "N4" / "phoenix_spec_v6.json").is_file())
+            self.assertTrue((local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s3" / "results.md").is_file())
+            self.assertTrue((local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s7" / "results.md").is_file())
+
+            # Generic duplicate results (2).md MUST stay safely in temp/ as unresolved
+            self.assertEqual(len(body["unresolved"]), 1)
+            self.assertEqual(body["unresolved"][0]["filename"], "results (2).md")
+            self.assertTrue((temp_dir / "results (2).md").is_file())
+
+            # Because #19 was newly archived into local 共识池/ and not yet imported to Phoenix, radar flags it accurately
+            rd_mid = body["readiness"]
+            self.assertEqual(rd_mid["required_ready_count"], 2)
+            self.assertEqual(rd_mid["required_total_count"], 2)
+            self.assertLess(rd_mid["optional_ready_count"], rd_mid["optional_total_count"])
+            self.assertTrue(any(m["tag"] == "#19" and m["status"] == "local_only_not_imported" for m in rd_mid["missing_consensus"]))
+
+            # Once #19 is imported into Phoenix memories, EVEN WITH optional files STILL missing (2/4), radar MUST BE GREEN ('ready')!
+            svc.create_memory(
+                kind="finding",
+                domain="physics",
+                quest_id=qid,
+                title="#19 新增共识条目",
+                summary="#19 共识卡正文",
+                tags=["#19"],
+            )
+            rd_green = svc.inspect_research_exchange_readiness(qid, day_number=5, local_bermuda_dir=str(local_mirror))
+            self.assertEqual(rd_green["status"], "ready")
+            self.assertEqual(rd_green["required_ready_count"], 2)
+            self.assertEqual(rd_green["required_total_count"], 2)
+            self.assertLess(rd_green["optional_ready_count"], rd_green["optional_total_count"])
+
+            # Manual assignment resolves the ambiguous file cleanly and keeps radar GREEN!
+            r2 = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/organize-temp",
+                json={
+                    "day_number": 5,
+                    "local_bermuda_dir": str(local_mirror),
+                    "manual_assignments": {"results (2).md": "nodes/N4/agents/N4.s4/results.md"},
+                },
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "org-temp-2"},
+            )
+            self.assertEqual(r2.status_code, 200, r2.text)
+            body2 = r2.json()
+            self.assertEqual(len(body2["unresolved"]), 0)
+            self.assertEqual(body2["readiness"]["temp_file_count"], 0)
+            self.assertEqual(body2["readiness"]["status"], "ready")
+            self.assertTrue((local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s4" / "results.md").is_file())
+
+            # Identical SHA copy dropped into temp/ -> deduped cleanly
+            (temp_dir / "stage2_report.md").write_text("# Stage 2 Full Report\nG.3 GO", encoding="utf-8")
+            r3 = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/organize-temp",
+                json={"day_number": 5, "local_bermuda_dir": str(local_mirror)},
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "org-temp-3"},
+            )
+            self.assertEqual(r3.status_code, 200, r3.text)
+            self.assertEqual(len(r3.json()["deduped"]), 1)
+            self.assertFalse((temp_dir / "stage2_report.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
