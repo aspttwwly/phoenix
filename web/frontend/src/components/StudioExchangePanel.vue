@@ -403,52 +403,91 @@
           <div class="xch-ai-box">
             <div class="xch-ai-head">
               <strong>🧠 红队审阅与自动草拟</strong>
-              <span v-if="selectedReviewRoute" class="xch-ai-badge" :class="reviewRouteBadgeClass">
-                {{ reviewRouteStatusText }}
-              </span>
+              <div class="xch-ai-head-right">
+                <button
+                  type="button"
+                  class="xch-mini-btn xch-refresh-models-btn"
+                  :disabled="busyRefreshModels || busyAiReview"
+                  :title="liveModelsMetaTooltip"
+                  @click="refreshLiveModels({ force: true })"
+                >
+                  {{ busyRefreshModels ? '刷新中…' : '🔄 刷新可用模型' }}
+                </button>
+                <span v-if="selectedReviewRoute" class="xch-ai-badge" :class="reviewRouteBadgeClass">
+                  {{ reviewRouteStatusText }}
+                </span>
+              </div>
             </div>
 
+            <!-- 2-Level Cascading Selector: Left Platform -> Right Live Available Models -->
             <div class="xch-row-2">
               <label class="xch-field">
-                <span>审阅模型</span>
-                <select v-model="reviewRouteId" :disabled="busyAiReview || !selectableReviewRoutes.length">
-                  <option v-if="!selectableReviewRoutes.length" value="">暂无可用模型</option>
+                <span>模型平台</span>
+                <select
+                  v-model="selectedPlatformId"
+                  :disabled="busyAiReview || !availablePlatforms.length"
+                  @change="onPlatformChange"
+                >
+                  <option v-if="!availablePlatforms.length" value="">暂无可用平台</option>
                   <option
-                    v-for="rt in selectableReviewRoutes"
-                    :key="rt.route_id"
-                    :value="rt.route_id"
-                    :title="rt.label"
+                    v-for="plat in availablePlatforms"
+                    :key="plat.platform_id"
+                    :value="plat.platform_id"
+                    :title="plat.status_text || plat.label"
                   >
-                    {{ formatReviewRouteOption(rt) }}
+                    {{ formatPlatformOption(plat) }}
                   </option>
                 </select>
               </label>
 
               <label class="xch-field">
-                <span>审阅范围</span>
-                <select v-model="reviewScope" :disabled="busyAiReview">
-                  <option value="both">Day {{ activeDay }} 台账 + 左侧暂存</option>
-                  <option value="ledger">仅 Day {{ activeDay }} 台账</option>
-                  <option value="draft">仅左侧暂存</option>
+                <span>当前可用模型</span>
+                <select
+                  v-model="reviewRouteId"
+                  :disabled="busyAiReview || !activePlatformModels.length"
+                  @change="persistSelectedRoute"
+                >
+                  <option v-if="!activePlatformModels.length" value="">该平台暂无可用模型</option>
+                  <option
+                    v-for="rt in activePlatformModels"
+                    :key="rt.route_id"
+                    :value="rt.route_id"
+                    :title="rt.label"
+                  >
+                    {{ formatPlatformModelOption(rt) }}
+                  </option>
                 </select>
               </label>
             </div>
 
-            <!-- Plan A: Dynamic Per-Model Reasoning Effort Segmented Pills (Only Truly Supported Levels) -->
+            <div v-if="selectedPlatform?.status_text || liveModelsMetaSummary" class="xch-plat-meta">
+              <span v-if="selectedPlatform?.status_text" class="xch-plat-status">
+                {{ selectedPlatform.short_label || selectedPlatform.label }}：{{ selectedPlatform.status_text }}
+              </span>
+              <span v-if="liveModelsMetaSummary" class="xch-plat-sync">
+                {{ liveModelsMetaSummary }}
+              </span>
+            </div>
+
+            <!-- Plan A: Dynamic Per-Model Reasoning Effort / Thinking Toggle Pills -->
             <div v-if="reviewEffortOptions.length" class="xch-effort-row">
               <span class="xch-effort-label">
-                推理力度
-                <em v-if="selectedReviewRoute?.reasoning_capabilities?.mode === 'prompt_guidance'" class="xch-effort-mode">提示词</em>
+                {{ reviewEffortControlLabel }}
+                <em v-if="reviewEffortModeTag" class="xch-effort-mode">{{ reviewEffortModeTag }}</em>
               </span>
-              <div class="xch-effort-pills" role="radiogroup" aria-label="推理力度">
+              <div class="xch-effort-pills" role="radiogroup" :aria-label="reviewEffortControlLabel">
                 <button
                   v-for="opt in reviewEffortOptions"
                   :key="opt.value"
                   type="button"
                   class="xch-effort-pill"
-                  :class="{ 'is-active': reviewReasoningEffort === opt.value, 'is-ultra': opt.value === 'ultra' }"
+                  :class="{
+                    'is-active': reviewReasoningEffort === opt.value,
+                    'is-ultra': opt.value === 'ultra',
+                    'is-persistent': opt.value === 'persistent',
+                  }"
                   :aria-pressed="reviewReasoningEffort === opt.value"
-                  :disabled="busyAiReview"
+                  :disabled="busyAiReview || (selectedReviewRoute?.reasoning_capabilities?.mode === 'toggle_locked' && reviewEffortOptions.length === 1)"
                   :title="`${opt.label}（${opt.zh} · 超时上限 ${opt.timeout_seconds || 240}s）`"
                   @click="selectReviewEffort(opt.value)"
                 >
@@ -457,13 +496,20 @@
               </div>
             </div>
 
-            <input
-              v-model="reviewExtraHint"
-              type="text"
-              class="xch-ai-input"
-              :disabled="busyAiReview"
-              placeholder="可选：额外红队核查指令（如引气拥塞、迟滞、8项硬约束裕度…）"
-            />
+            <div class="xch-scope-hint-row">
+              <select v-model="reviewScope" class="xch-scope-select" :disabled="busyAiReview" aria-label="审阅范围">
+                <option value="both">Day {{ activeDay }} 台账 + 暂存</option>
+                <option value="ledger">仅 Day {{ activeDay }} 台账</option>
+                <option value="draft">仅左侧暂存</option>
+              </select>
+              <input
+                v-model="reviewExtraHint"
+                type="text"
+                class="xch-ai-input"
+                :disabled="busyAiReview"
+                placeholder="可选：额外红队核查指令（如引气拥塞、迟滞、8项硬约束裕度…）"
+              />
+            </div>
 
             <!-- Pre-Flight Context Readiness Indicator & 1-Click temp/ Organizer (Default Collapsed) -->
             <div class="xch-pf-box" :class="`is-${readinessData?.status || 'idle'}`">
@@ -1123,7 +1169,7 @@
 </template>
 
 <script setup>
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import studioApi from '../studioApi.js'
 import MathText from './MathText.vue'
 
@@ -1186,7 +1232,14 @@ const expandedCheckpointIds = ref(new Set())
 const busyImport = ref(false)
 
 // Multi-Model AI Red-Team Review & Feedback Auto-Draft State
+const selectedPlatformId = ref('')
 const reviewRouteId = ref('')
+const liveCatalog = ref(null)
+const busyRefreshModels = ref(false)
+try {
+  selectedPlatformId.value = globalThis.localStorage?.getItem('phoenix_review_platform_v2') || ''
+  reviewRouteId.value = globalThis.localStorage?.getItem('phoenix_review_route_v2') || ''
+} catch { /* ignore */ }
 const reviewScope = ref('both')
 const reviewReasoningEffort = ref('')
 const routeEffortMemory = ref({})
@@ -1417,43 +1470,197 @@ watch(
   { immediate: true },
 )
 
-const selectableReviewRoutes = computed(() => {
+function synthesizePlatformsFromLegacyRoutes(routesObj) {
   const seen = new Set()
   const merged = [
-    ...(props.routes?.primary_routes || []),
-    ...(props.routes?.alternate_routes || []),
+    ...(routesObj?.primary_routes || []),
+    ...(routesObj?.alternate_routes || []),
   ]
-  const usable = []
+  const buckets = new Map()
+  const ensureBucket = (pid, label, shortLabel, authMode) => {
+    if (!buckets.has(pid)) {
+      buckets.set(pid, {
+        platform_id: pid,
+        label,
+        short_label: shortLabel,
+        auth_mode: authMode,
+        available: true,
+        status_text: '',
+        models: [],
+      })
+    }
+    return buckets.get(pid)
+  }
   for (const rt of merged) {
     if (!rt?.route_id || seen.has(rt.route_id)) continue
     seen.add(rt.route_id)
-    if (rt.enabled || rt.dispatch_mode === 'manual_handoff') {
-      usable.push(rt)
+    if (!rt.enabled && rt.dispatch_mode !== 'manual_handoff') continue
+    const rid = String(rt.route_id || '').toLowerCase()
+    const runner = String(rt.runner || '').toLowerCase()
+    const prov = String(rt.provider || '').toLowerCase()
+    let b
+    if (rt.dispatch_mode === 'manual_handoff' || runner === 'manual_handoff') {
+      b = ensureBucket('antigravity_manual', 'Antigravity（人工接手）', 'Antigravity (人工)', 'manual_handoff')
+    } else if (runner === 'codex_exec' || rid.startsWith('codex')) {
+      b = ensureBucket('codex', 'Codex (OpenAI GPT)', 'Codex (GPT)', 'native_cli_auth')
+    } else if (runner === 'qwen_headless' || prov.includes('bailian') || rid.startsWith('qwen-') || rid.startsWith('bailian-')) {
+      b = ensureBucket('bailian_token_plan', '阿里云百炼 Token Plan（统一 API Key）', '阿里云百炼 Token Plan', 'unified_api_key')
+    } else {
+      b = ensureBucket('deepseek_official', 'DeepSeek 官方', 'DeepSeek 官方', 'native_cli_or_api_key')
     }
+    b.models.push({
+      ...rt,
+      platform_id: b.platform_id,
+      display_model: rt.display_model || rt.label || rt.route_id,
+    })
   }
-  const rank = (rt) => {
-    if (rt.dispatch_mode !== 'manual_handoff' && rt.verification_valid) return 0
-    if (rt.dispatch_mode !== 'manual_handoff' && rt.route_group === 'primary_four') return 1
-    if (rt.dispatch_mode !== 'manual_handoff') return 2
-    return 3
+  const out = []
+  for (const b of buckets.values()) {
+    if (!b.models.length) continue
+    b.status_text = `${b.models.length} 个可用`
+    b.default_route_id = b.models[0].route_id
+    out.push(b)
   }
-  return usable.sort((a, b) => rank(a) - rank(b))
+  return out
+}
+
+const availablePlatforms = computed(() => {
+  const fromLive = liveCatalog.value?.platforms
+  if (Array.isArray(fromLive) && fromLive.length) {
+    return fromLive.filter((p) => p?.available !== false && (p.models || []).length > 0)
+  }
+  const fromProps = props.routes?.platforms
+  if (Array.isArray(fromProps) && fromProps.length) {
+    return fromProps.filter((p) => p?.available !== false && (p.models || []).length > 0)
+  }
+  return synthesizePlatformsFromLegacyRoutes(props.routes)
 })
 
+const selectableReviewRoutes = computed(() => {
+  const seen = new Set()
+  const flat = []
+  for (const plat of availablePlatforms.value) {
+    for (const m of plat.models || []) {
+      if (!m?.route_id || seen.has(m.route_id)) continue
+      seen.add(m.route_id)
+      flat.push(m)
+    }
+  }
+  return flat
+})
+
+const selectedPlatform = computed(
+  () => availablePlatforms.value.find((p) => p.platform_id === selectedPlatformId.value) || availablePlatforms.value[0] || null,
+)
+
+const activePlatformModels = computed(() => selectedPlatform.value?.models || [])
+
+const liveModelsMetaSummary = computed(() => {
+  const meta = liveCatalog.value || props.routes?.live_catalog_meta
+  if (!meta) return ''
+  const total = Number(meta.total_available || selectableReviewRoutes.value.length || 0)
+  if (!total) return ''
+  const liveTag = meta.allow_network ? '实时' : '本机缓存'
+  return `${liveTag} · 共 ${total} 个可用`
+})
+
+const liveModelsMetaTooltip = computed(() => {
+  const meta = liveCatalog.value || props.routes?.live_catalog_meta
+  if (!meta) return '并发刷新 Codex / 阿里云百炼 Token Plan / DeepSeek / 本地 Ollama 当前可用模型（0 Token）'
+  const sec = meta.elapsed_ms != null ? `${(meta.elapsed_ms / 1000).toFixed(1)}s` : ''
+  return `上次刷新：${meta.refreshed_at || '刚刚'}（${meta.platform_count || availablePlatforms.value.length} 平台 · ${meta.total_available || selectableReviewRoutes.value.length} 个可用${sec ? ` · ${sec}` : ''} · 0 Token）`
+})
+
+function persistSelectedRoute() {
+  try {
+    if (selectedPlatformId.value) {
+      globalThis.localStorage?.setItem('phoenix_review_platform_v2', selectedPlatformId.value)
+    }
+    if (reviewRouteId.value) {
+      globalThis.localStorage?.setItem('phoenix_review_route_v2', reviewRouteId.value)
+    }
+  } catch { /* ignore */ }
+}
+
+function onPlatformChange() {
+  const plat = availablePlatforms.value.find((p) => p.platform_id === selectedPlatformId.value)
+  if (plat && (plat.models || []).length) {
+    if (!plat.models.some((m) => m.route_id === reviewRouteId.value)) {
+      reviewRouteId.value = plat.default_route_id || plat.models[0].route_id
+    }
+  }
+  persistSelectedRoute()
+}
+
+async function refreshLiveModels({ force = false } = {}) {
+  if (busyRefreshModels.value) return
+  if (typeof studioApi?.refreshModels !== 'function' || typeof studioApi?.liveModels !== 'function') return
+  busyRefreshModels.value = true
+  if (force) localError.value = ''
+  try {
+    const res = force
+      ? await studioApi.refreshModels()
+      : await studioApi.liveModels({ refresh: false, allowNetwork: true })
+    if (res && Array.isArray(res.platforms) && res.platforms.length) {
+      liveCatalog.value = res
+      if (force) {
+        const sec = res.elapsed_ms != null ? `${(res.elapsed_ms / 1000).toFixed(1)}s` : ''
+        localNotice.value = `已实时刷新 ${res.platform_count || res.platforms.length} 个平台、${res.total_available || 0} 个当前可用模型（${sec ? `${sec} · ` : ''}0 Token）。`
+      }
+    }
+  } catch (err) {
+    if (force) {
+      localError.value = err?.message || '刷新可用模型失败'
+    }
+  } finally {
+    busyRefreshModels.value = false
+  }
+}
+
 watch(
-  selectableReviewRoutes,
-  (list) => {
-    if (!list.length) return
-    if (!reviewRouteId.value || !list.some((r) => r.route_id === reviewRouteId.value)) {
-      reviewRouteId.value = list[0].route_id
+  availablePlatforms,
+  (plats) => {
+    if (!plats.length) return
+    // If current reviewRouteId already belongs to one of the available platforms, align selectedPlatformId to it
+    if (reviewRouteId.value) {
+      const owner = plats.find((p) => (p.models || []).some((m) => m.route_id === reviewRouteId.value))
+      if (owner) {
+        selectedPlatformId.value = owner.platform_id
+        return
+      }
+    }
+    // Otherwise keep selectedPlatformId if valid, or pick the first platform (Codex with GPT-6.3-Astra first)
+    const curPlat = plats.find((p) => p.platform_id === selectedPlatformId.value) || plats[0]
+    selectedPlatformId.value = curPlat.platform_id
+    const models = curPlat.models || []
+    if (models.length && !models.some((m) => m.route_id === reviewRouteId.value)) {
+      reviewRouteId.value = curPlat.default_route_id || models[0].route_id
     }
   },
   { immediate: true },
 )
 
+onMounted(() => {
+  // Non-blocking background live discovery so newly launched models (e.g. glm-5.4 / gpt-6.3-astra) appear automatically
+  refreshLiveModels({ force: false })
+})
+
 const selectedReviewRoute = computed(
-  () => selectableReviewRoutes.value.find((r) => r.route_id === reviewRouteId.value) || null,
+  () => selectableReviewRoutes.value.find((r) => r.route_id === reviewRouteId.value) || activePlatformModels.value[0] || null,
 )
+
+const reviewEffortControlLabel = computed(() => {
+  const mode = selectedReviewRoute.value?.reasoning_capabilities?.mode
+  if (mode === 'toggle' || mode === 'toggle_locked') return '思考模式'
+  return '推理力度'
+})
+
+const reviewEffortModeTag = computed(() => {
+  const mode = selectedReviewRoute.value?.reasoning_capabilities?.mode
+  if (mode === 'prompt_guidance') return '提示词'
+  if (mode === 'toggle_locked') return '常开'
+  return ''
+})
 
 const reviewEffortOptions = computed(() => {
   const caps = selectedReviewRoute.value?.reasoning_capabilities
@@ -1500,12 +1707,15 @@ watch(
     if (cur && allowed.includes(cur)) return
     // Smooth nearest-tier fallback when switching between models with different ladders
     const fallbackChain = {
-      ultra: ['ultra', 'xhigh', 'max', 'high', 'low'],
-      xhigh: ['xhigh', 'max', 'high', 'medium', 'low'],
-      max: ['max', 'xhigh', 'high', 'medium', 'low'],
-      high: ['high', 'xhigh', 'max', 'medium', 'low'],
-      medium: ['medium', 'high', 'low'],
-      low: ['low', 'medium', 'high'],
+      persistent: ['persistent', 'ultra', 'xhigh', 'max', 'high', 'on', 'low'],
+      ultra: ['ultra', 'xhigh', 'max', 'high', 'on', 'low'],
+      xhigh: ['xhigh', 'max', 'high', 'on', 'medium', 'low'],
+      max: ['max', 'xhigh', 'high', 'on', 'medium', 'low'],
+      high: ['high', 'xhigh', 'max', 'on', 'medium', 'low'],
+      medium: ['medium', 'high', 'on', 'low'],
+      low: ['low', 'medium', 'high', 'off', 'on'],
+      on: ['on', 'xhigh', 'max', 'high'],
+      off: ['off', 'low', 'medium'],
     }
     const chain = fallbackChain[cur] || []
     const nearest = chain.find((c) => allowed.includes(c))
@@ -1519,7 +1729,8 @@ const reviewRouteStatusText = computed(() => {
   const rt = selectedReviewRoute.value
   if (!rt) return ''
   if (rt.dispatch_mode === 'manual_handoff') return '人工接手提示词'
-  return rt.verification_valid ? '✓ 已验收自动派发' : '○ 自动派发'
+  if (rt.is_new) return '★ 新上线 · 自动派发'
+  return rt.verification_valid ? '✓ 实时可用' : '○ 自动派发'
 })
 
 const reviewRouteBadgeClass = computed(() => {
@@ -1529,12 +1740,19 @@ const reviewRouteBadgeClass = computed(() => {
   return rt.verification_valid ? 'is-verified' : 'is-ready'
 })
 
-function formatReviewRouteOption(rt) {
+function formatPlatformOption(plat) {
+  if (!plat) return ''
+  const name = plat.short_label || plat.label || plat.platform_id
+  const count = (plat.models || []).length
+  return `${name} (${count})`
+}
+
+function formatPlatformModelOption(rt) {
   if (!rt) return ''
-  if (rt.dispatch_mode === 'manual_handoff') return `✎ ${rt.label}（人工接手）`
-  const prefix = rt.verification_valid ? '✓' : '○'
-  const tag = rt.verification_valid ? '已验收' : '自动'
-  return `${prefix} ${rt.label}（${tag}）`
+  const disp = rt.display_model || rt.model_id || rt.label || rt.route_id
+  if (rt.dispatch_mode === 'manual_handoff') return `✎ ${disp}`
+  if (rt.is_new) return `★ ${disp}（新）`
+  return `✓ ${disp}`
 }
 
 function severityLabel(sev) {
@@ -3429,9 +3647,55 @@ function promoteToMemory(cp) {
 
 .xch-ai-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.xch-ai-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.xch-refresh-models-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.xch-plat-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--x-muted);
+  padding: 0 2px;
+  flex-wrap: wrap;
+}
+
+.xch-plat-sync {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.xch-scope-hint-row {
+  display: grid;
+  grid-template-columns: minmax(145px, 0.85fr) minmax(0, 1.65fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.xch-scope-select {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface);
+  color: var(--x-ink);
+  font-size: 12px;
 }
 
 .xch-ai-head strong {
@@ -4177,7 +4441,7 @@ function promoteToMemory(cp) {
 .xch-effort-pills {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   padding: 2px;
   border-radius: 9px;
   border: 1px solid var(--x-border-strong);
@@ -4186,12 +4450,12 @@ function promoteToMemory(cp) {
 }
 
 .xch-effort-pill {
-  padding: 3px 9px;
+  padding: 3px 7px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--x-muted);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 650;
   cursor: pointer;
   transition: all 0.14s ease;
@@ -4210,11 +4474,21 @@ function promoteToMemory(cp) {
 }
 
 .xch.is-dark .xch-effort-pill.is-active {
+  background: #38bdf8;
+  border-color: #38bdf8;
   color: #06101c;
 }
 
-.xch-effort-pill.is-ultra.is-active {
+.xch-effort-pill.is-ultra.is-active,
+.xch.is-dark .xch-effort-pill.is-ultra.is-active {
   background: linear-gradient(135deg, #7c3aed, #db2777);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.xch-effort-pill.is-persistent.is-active,
+.xch.is-dark .xch-effort-pill.is-persistent.is-active {
+  background: linear-gradient(135deg, #b45309, #dc2626);
   border-color: transparent;
   color: #ffffff;
 }

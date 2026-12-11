@@ -34,13 +34,23 @@ def _loopback(host: str) -> bool:
         return False
 
 
+def _bailian_token_plan(host: str) -> bool:
+    """Official Alibaba Cloud Bailian / ModelStudio Token Plan endpoints."""
+    return (
+        host.endswith(".maas.aliyuncs.com")
+        or host == "dashscope.aliyuncs.com"
+        or host.endswith(".dashscope.aliyuncs.com")
+    )
+
+
 def deepseek_model_block_reason(model, *, provider_name="", base_url="") -> str | None:
     """Return a generic diagnostic only for remote DeepSeek Pro requests.
 
     Call this on the final outgoing model, after aliases and extra_body have
     been resolved. It never rewrites a model, inspects auth, or supplies a
     fallback. Only an explicitly local Ollama provider with a loopback endpoint
-    (or its default endpoint) is exempt. A generic local compatible proxy can
+    (or its default endpoint), or Alibaba Cloud Bailian / ModelStudio Token Plan
+    unified API endpoints, are exempt. A generic local compatible proxy can
     forward to a remote provider and is therefore still subject to this rule.
     """
     if not isinstance(model, str):
@@ -62,10 +72,12 @@ def deepseek_model_block_reason(model, *, provider_name="", base_url="") -> str 
     if not (explicit_pro or bare_alias):
         return None
     # A provider label cannot exempt an actual remote DeepSeek endpoint. Only
-    # genuinely local endpoints, or an endpoint-free Ollama local declaration,
-    # are outside this narrowly scoped remote rule.
+    # genuinely local endpoints, an endpoint-free Ollama local declaration, or
+    # official Alibaba Cloud Bailian Token Plan endpoints are outside this rule.
     if deepseek_endpoint:
         return _BLOCK_REASON
+    if _bailian_token_plan(host):
+        return None
     local_ollama = provider in {"ollama", "ollama_local", "local_ollama"}
     if local_ollama and (_loopback(host) or not host):
         return None

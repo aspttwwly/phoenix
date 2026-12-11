@@ -379,7 +379,7 @@ class StudioExchangeOrganizeTempRequest(StudioExchangeReadinessRequest):
 class StudioExchangeAiReviewRequest(StudioExchangeReadinessRequest):
     route_id: str = Field(min_length=1, max_length=120)
     reasoning_effort: str | None = Field(default=None, max_length=24)
-    timeout_seconds: int | None = Field(default=None, ge=30, le=480)
+    timeout_seconds: int | None = Field(default=None, ge=30, le=600)
 
 
 class StudioExchangeImportRequest(CollaborationRequest):
@@ -681,6 +681,24 @@ async def sync_studio_shadow_data(
     service: Any = Depends(get_studio_service),
 ) -> dict[str, Any]:
     return collaboration_call(service.shadow_sync_data, quest_id, track_id)
+
+
+@router.get("/models/live")
+async def get_studio_live_models(
+    refresh: bool = Query(default=False),
+    allow_network: bool = Query(default=True),
+    _owner: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.live_models, force_refresh=refresh, allow_network=allow_network)
+
+
+@router.post("/models/refresh")
+async def refresh_studio_live_models(
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(service.live_models, force_refresh=True, allow_network=True)
 
 
 @router.get("/models/governance")

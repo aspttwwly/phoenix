@@ -52,9 +52,47 @@ def _request_options(profile: dict, *, reasoning_effort: str | None = None) -> d
             raise ValueError("API thinking=disabled 与指定思考强度冲突。")
     if reasoning_effort is not None:
         raw_eff = str(reasoning_effort).strip().lower().replace("-", "_").replace(" ", "_")
-        raw_eff = {"extra_high": "xhigh", "extrahigh": "xhigh", "med": "medium"}.get(raw_eff, raw_eff)
+        raw_eff = {
+            "extra_high": "xhigh",
+            "extrahigh": "xhigh",
+            "med": "medium",
+            "thinking_on": "on",
+            "thinking_off": "off",
+        }.get(raw_eff, raw_eff)
+        reasoning_mode = str(profile.get("reasoning_mode") or "").strip().lower()
+        disable_field = str(profile.get("disable_field") or "").strip().lower()
+        is_bailian = str(profile.get("provider") or "").strip().lower() == "bailian_token_plan" or (
+            ".maas.aliyuncs.com" in str(profile.get("base_url") or "").lower()
+            or "dashscope.aliyuncs.com" in str(profile.get("base_url") or "").lower()
+        )
         is_deepseek = "deepseek" in str(profile.get("provider") or "").lower() or "deepseek" in str(profile.get("model") or "").lower()
-        if is_deepseek:
+        if reasoning_mode in {"toggle", "toggle_locked"} or raw_eff in {"on", "off"}:
+            if raw_eff == "off":
+                if profile.get("can_disable_thinking") is False:
+                    selected["enable_thinking"] = True
+                else:
+                    selected["enable_thinking"] = False
+            elif raw_eff == "on":
+                selected["enable_thinking"] = True
+            else:
+                # Graceful mapping if caller passed a tier label to a toggle-only model
+                selected["enable_thinking"] = True
+        elif is_bailian:
+            if raw_eff not in {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}:
+                raise ValueError("思考强度仅支持 low、medium、high、xhigh、max、ultra 或 persistent。")
+            allowed_effs = profile.get("reasoning_efforts")
+            mapped_eff = raw_eff
+            if isinstance(allowed_effs, list) and allowed_effs:
+                if mapped_eff not in allowed_effs:
+                    if mapped_eff == "xhigh" and "max" in allowed_effs:
+                        mapped_eff = "max"
+                    elif mapped_eff == "max" and "xhigh" in allowed_effs:
+                        mapped_eff = "xhigh"
+            if profile.get("enable_thinking_extra") is True or disable_field == "enable_thinking":
+                selected["enable_thinking"] = True
+            if selected.get("thinking", {}).get("type") != "disabled":
+                selected["reasoning_effort"] = mapped_eff
+        elif is_deepseek:
             if raw_eff == "xhigh":
                 mapped_eff = "max"
             elif raw_eff in {"low", "high", "max"}:
@@ -65,8 +103,8 @@ def _request_options(profile: dict, *, reasoning_effort: str | None = None) -> d
                 selected.setdefault("thinking", {"type": "enabled"})
                 selected["reasoning_effort"] = mapped_eff
         else:
-            if raw_eff not in {"low", "medium", "high", "xhigh", "max", "ultra"}:
-                raise ValueError("思考强度仅支持 low、medium、high、xhigh、max 或 ultra。")
+            if raw_eff not in {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}:
+                raise ValueError("思考强度仅支持 low、medium、high、xhigh、max、ultra 或 persistent。")
             if selected.get("thinking", {}).get("type") != "disabled":
                 selected["reasoning_effort"] = raw_eff
     return selected

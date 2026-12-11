@@ -37,7 +37,7 @@ PUBLIC_FIELDS = {
     "resume_native_session",
     "actual_model_reporting",
 }
-CODEX_NON_EXECUTING_TOOLS = frozenset({"request_user_input"})
+CODEX_NON_EXECUTING_TOOLS = frozenset({"request_user_input", "message_user"})
 DSH_DISABLED_PLUGINS = (
     "tool-bash",
     "tool-pwsh",
@@ -220,6 +220,22 @@ def resolve_credential(profile: dict, source_root: Path) -> str | None:
         model = next((item for item in models if isinstance(item, dict) and item.get("id") == ref.get("model")), {})
         value = model.get("apiKey")
         return value if isinstance(value, str) and value else None
+    if kind == "ollama_local":
+        return "ollama-local"
+    if kind == "bailian_token_plan":
+        env_name = str(ref.get("env_key") or "BAILIAN_TOKEN_PLAN_API_KEY")
+        value = _env(env_name)
+        if value:
+            return value
+        qwen_home = Path(os.environ.get("QWEN_HOME") or (Path.home() / ".qwen"))
+        for candidate_path in (qwen_home / "settings.json", source_root / ".qwen" / "settings.json"):
+            data = _json(candidate_path)
+            configured_env = data.get("env", {})
+            if isinstance(configured_env, dict):
+                v = configured_env.get(env_name)
+                if isinstance(v, str) and v.strip():
+                    return v.strip()
+        return None
     if kind == "dsh_native":
         value = _env("DEEPSEEK_API_KEY")
         if value:
@@ -273,11 +289,49 @@ def _file_identity(path: str | None) -> dict | None:
         return None
 
 
+def _codex_desktop_binary() -> str | None:
+    """Locate the newest installed OpenAI Codex Desktop bundled codex.exe in <1ms via Windows registry."""
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+
+        base = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"
+        candidates: list[tuple[tuple[int, ...], str]] = []
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base) as root:
+            idx = 0
+            while True:
+                try:
+                    pkg_name = winreg.EnumKey(root, idx)
+                    idx += 1
+                except OSError:
+                    break
+                if not pkg_name.startswith("OpenAI.Codex_"):
+                    continue
+                try:
+                    with winreg.OpenKey(root, pkg_name) as sub:
+                        loc, _ = winreg.QueryValueEx(sub, "PackageRootFolder")
+                except OSError:
+                    continue
+                exe = Path(str(loc)) / "app" / "resources" / "codex.exe"
+                if exe.is_file():
+                    ver = tuple(int(n) for n in re.findall(r"\d+", pkg_name)[:4])
+                    candidates.append((ver, str(exe)))
+        if candidates:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            return candidates[0][1]
+    except (OSError, ImportError, ValueError):
+        pass
+    return None
+
+
 def _runtime_paths() -> tuple[str | None, str | None, str | None]:
     if os.name == "nt":
-        npm = Path(os.environ.get("APPDATA", "")) / "npm" / "node_modules" / "@openai" / "codex"
-        binaries = list(npm.glob("node_modules/@openai/codex-win32-*/vendor/*/bin/codex.exe"))
-        codex = str(binaries[0]) if binaries else None
+        codex = _codex_desktop_binary()
+        if not codex:
+            npm = Path(os.environ.get("APPDATA", "")) / "npm" / "node_modules" / "@openai" / "codex"
+            binaries = list(npm.glob("node_modules/@openai/codex-win32-*/vendor/*/bin/codex.exe"))
+            codex = str(binaries[0]) if binaries else None
         qwen_root = Path(os.environ.get("LOCALAPPDATA", "")) / "qwen-code" / "qwen-code"
         node = qwen_root / "node" / "node.exe"
         entry = qwen_root / "lib" / "cli.js"

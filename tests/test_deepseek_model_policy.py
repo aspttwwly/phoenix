@@ -67,6 +67,31 @@ class DeepSeekModelPolicyTests(unittest.TestCase):
         ):
             self.assertIsNone(deepseek_model_block_reason(model, provider_name=provider, base_url=endpoint))
 
+    def test_bailian_token_plan_allows_deepseek_v4_pro_while_official_deepseek_remains_blocked(self):
+        for model in ("deepseek-v4-pro", "deepseek-v4-pro-0813"):
+            with self.subTest(model=model):
+                self.assertIsNone(
+                    deepseek_model_block_reason(
+                        model,
+                        provider_name="bailian_token_plan",
+                        base_url="https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+                    )
+                )
+                self.assertIsNone(
+                    deepseek_model_block_reason(
+                        model,
+                        provider_name="openai",
+                        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+                    )
+                )
+                self.assertIsNotNone(
+                    deepseek_model_block_reason(
+                        model,
+                        provider_name="deepseek_main",
+                        base_url="https://api.deepseek.com",
+                    )
+                )
+
     def test_remote_deepseek_endpoint_cannot_be_exempted_by_a_local_provider_label(self):
         with self.assertRaises(ValueError):
             assert_deepseek_model_allowed(

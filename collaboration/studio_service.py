@@ -262,8 +262,19 @@ class StudioService:
 
     # ── Catalogs & Routing ───────────────────────────────────────────
 
+    def live_models(self, *, force_refresh: bool = False, allow_network: bool = True) -> dict[str, Any]:
+        from runners.discovery import discover_live_catalog, public_live_catalog
+
+        catalog = discover_live_catalog(
+            self.source_root,
+            force_refresh=force_refresh,
+            allow_network=allow_network,
+        )
+        return public_live_catalog(catalog)
+
     def routes(self) -> dict[str, Any]:
         from runners.cli import reasoning_capabilities_for_profile
+        from runners.discovery import discover_live_catalog, public_live_catalog
         from runners.profiles import load_profiles
 
         catalog = self._quant_service.routes()
@@ -284,22 +295,45 @@ class StudioService:
                     "reasoning_capabilities": reasoning_capabilities_for_profile(prof, route=rt),
                 })
             enriched[key] = items
+        try:
+            # Non-blocking fast local/cached platform discovery for instant bootstrap (0 network wait)
+            live = public_live_catalog(discover_live_catalog(self.source_root, force_refresh=False, allow_network=False))
+            enriched["platforms"] = live.get("platforms") or []
+            enriched["live_catalog_meta"] = {
+                "refreshed_at": live.get("refreshed_at"),
+                "elapsed_ms": live.get("elapsed_ms"),
+                "from_cache": live.get("from_cache"),
+                "allow_network": live.get("allow_network"),
+                "total_available": live.get("total_available", 0),
+                "platform_count": live.get("platform_count", 0),
+            }
+        except Exception:
+            enriched["platforms"] = []
         return enriched
 
     def _find_route(self, route_id: str) -> dict[str, Any]:
+        from runners.discovery import resolve_dynamic_route
+
         catalog = self.routes()
         all_routes = [*catalog.get("primary_routes", []), *catalog.get("alternate_routes", [])]
         for item in all_routes:
             if item.get("route_id") == route_id:
                 return item
+        dyn = resolve_dynamic_route(self.source_root, route_id)
+        if dyn is not None:
+            return dyn
         raise _err("unknown_studio_route", f"未找到模型路线：{route_id}", 404)
 
     def _find_profile(self, route_id: str) -> dict[str, Any]:
+        from runners.discovery import resolve_dynamic_profile
         from runners.profiles import load_profiles
 
         for profile in load_profiles(self.source_root):
             if profile.get("profile_id") == route_id:
                 return profile
+        dyn = resolve_dynamic_profile(self.source_root, route_id)
+        if dyn is not None:
+            return dyn
         raise _err("unknown_studio_profile", f"服务端未配置执行器：{route_id}", 404)
 
     def bootstrap(self) -> dict[str, Any]:
@@ -6313,7 +6347,7 @@ class StudioService:
             }
 
         rec_timeout = int(effort_meta.get("timeout_seconds") or 240)
-        eff_timeout = max(30, min(480, int(timeout_seconds) if timeout_seconds is not None else rec_timeout))
+        eff_timeout = max(30, min(600, int(timeout_seconds) if timeout_seconds is not None else rec_timeout))
         receipt = self._invoke_route(
             route_id,
             prompt,

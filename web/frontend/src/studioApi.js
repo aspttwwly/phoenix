@@ -48,6 +48,11 @@ export function createStudioApi(options = {}) {
     lockShadow: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/shadow/lock`, data, reqOptions),
     refreshShadow: (questId, trackId, reqOptions) => send('POST', `/quests/${id(questId)}/shadow/${id(trackId)}/refresh`, {}, reqOptions),
     syncShadowData: (questId, trackId, reqOptions) => send('POST', `/quests/${id(questId)}/shadow/${id(trackId)}/sync-data`, {}, reqOptions),
+    liveModels: ({ refresh = false, allowNetwork = true } = {}, reqOptions) => read(
+      `/models/live?refresh=${refresh ? 'true' : 'false'}&allow_network=${allowNetwork ? 'true' : 'false'}`,
+      reqOptions,
+    ),
+    refreshModels: (reqOptions) => send('POST', '/models/refresh', {}, { timeoutMs: 30000, ...(reqOptions || {}) }),
     modelGovernance: (questId, reqOptions) => read(questId ? `/models/governance?quest_id=${encodeURIComponent(questId)}` : '/models/governance', reqOptions),
     lineage: (questId = '', scope = 'all', reqOptions) => {
       const qs = new URLSearchParams()

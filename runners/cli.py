@@ -48,12 +48,15 @@ ENVIRONMENT_NAMES = {
 
 
 _REASONING_OPTION_META: dict[str, dict[str, Any]] = {
+    "off": {"value": "off", "label": "标准直出", "zh": "关闭思考", "timeout_seconds": 120},
+    "on": {"value": "on", "label": "深度思考", "zh": "开启思考", "timeout_seconds": 240},
     "low": {"value": "low", "label": "Low", "zh": "低", "timeout_seconds": 120},
     "medium": {"value": "medium", "label": "Med", "zh": "中", "timeout_seconds": 180},
     "high": {"value": "high", "label": "High", "zh": "高", "timeout_seconds": 240},
     "xhigh": {"value": "xhigh", "label": "Extra High", "zh": "极高", "timeout_seconds": 300},
     "max": {"value": "max", "label": "Max", "zh": "最高", "timeout_seconds": 300},
     "ultra": {"value": "ultra", "label": "Ultra", "zh": "超强", "timeout_seconds": 420},
+    "persistent": {"value": "persistent", "label": "Persistent", "zh": "持续深思", "timeout_seconds": 600},
 }
 
 _CODEX_MODELS_CACHE: tuple[float, dict[str, list[str]]] = (0.0, {})
@@ -130,7 +133,51 @@ def reasoning_capabilities_for_profile(profile: dict | None, *, route: dict | No
     model_id = str(prof.get("model") or rt.get("requested_model") or "").strip()
     model_low = model_id.lower()
     provider_low = str(prof.get("provider") or "").lower()
+    reasoning_mode = str(prof.get("reasoning_mode") or "").strip().lower()
     is_deepseek = "deepseek" in model_low or "deepseek" in provider_low
+
+    if reasoning_mode in {"toggle", "toggle_locked"}:
+        if reasoning_mode == "toggle_locked" or prof.get("can_disable_thinking") is False:
+            levels = ["on"]
+            return {
+                "supported": True,
+                "mode": "toggle_locked",
+                "default_effort": "on",
+                "options": [dict(_REASONING_OPTION_META["on"], native="on")],
+            }
+        levels = ["off", "on"]
+        return {
+            "supported": True,
+            "mode": "toggle",
+            "default_effort": "on",
+            "options": [dict(_REASONING_OPTION_META[k], native=k) for k in levels],
+        }
+
+    if reasoning_mode == "none":
+        return {"supported": False, "mode": "none", "default_effort": None, "options": []}
+
+    explicit_efforts = prof.get("reasoning_efforts")
+    if isinstance(explicit_efforts, list) and explicit_efforts:
+        levels = [str(v).strip().lower() for v in explicit_efforts if str(v).strip().lower() in _REASONING_OPTION_META]
+        if "xhigh" in levels and "ultra" in levels and "max" in levels:
+            levels = [v for v in levels if v != "max"]
+        levels = list(dict.fromkeys(levels))
+        if levels:
+            pref = str(prof.get("default_reasoning_effort") or "").strip().lower()
+            if pref in levels:
+                default_eff = pref
+            elif "xhigh" in levels:
+                default_eff = "xhigh"
+            elif "max" in levels:
+                default_eff = "max"
+            else:
+                default_eff = levels[-1]
+            return {
+                "supported": True,
+                "mode": "native",
+                "default_effort": default_eff,
+                "options": [dict(_REASONING_OPTION_META[k], native=k) for k in levels],
+            }
 
     if runner == "codex_exec" or "gpt-6" in model_low or "astra" in model_low or "sol" in model_low:
         levels = _codex_efforts_for_model(model_id)
@@ -142,14 +189,8 @@ def reasoning_capabilities_for_profile(profile: dict | None, *, route: dict | No
         levels = ["low", "high", "max"]
         default_eff = "max"
     elif runner == "qwen_headless" or "qwen" in model_low:
-        raw_efforts = prof.get("reasoning_efforts")
-        if isinstance(raw_efforts, list):
-            levels = [str(v).strip().lower() for v in raw_efforts if str(v).strip().lower() in _REASONING_OPTION_META]
-        else:
-            levels = []
-        if not levels:
-            levels = ["low", "high", "xhigh"]
-        default_eff = "xhigh" if "xhigh" in levels else levels[-1]
+        levels = ["low", "high", "xhigh"]
+        default_eff = "xhigh"
     else:
         levels = ["low", "medium", "high", "xhigh"]
         default_eff = "xhigh"
@@ -173,7 +214,13 @@ def normalize_reasoning_effort(
         effort = default
     else:
         raw = str(value).strip().lower().replace("-", "_").replace(" ", "_")
-        aliases = {"extra_high": "xhigh", "extrahigh": "xhigh", "med": "medium"}
+        aliases = {
+            "extra_high": "xhigh",
+            "extrahigh": "xhigh",
+            "med": "medium",
+            "thinking_on": "on",
+            "thinking_off": "off",
+        }
         effort = aliases.get(raw, raw)
     if allowed is not None:
         allowed_set = list(allowed)
@@ -184,6 +231,10 @@ def normalize_reasoning_effort(
             return "max"
         if effort == "max" and "xhigh" in allowed_set:
             return "xhigh"
+        # Toggle-only models map tier requests cleanly to 'on'
+        if set(allowed_set) <= {"on", "off"}:
+            if effort in {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"} and "on" in allowed_set:
+                return "on"
         raise ValueError(f"当前模型不支持推理力度 '{effort}'，可选档位：{', '.join(allowed_set)}。")
     if effort not in _REASONING_OPTION_META:
         return default
