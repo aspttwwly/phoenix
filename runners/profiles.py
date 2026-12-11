@@ -82,6 +82,16 @@ QWEN_EXCLUDED_TOOLS = (
     "structured_output",
     "record_source",
     "report_findings",
+    "read_mcp_resource",
+    "search_memory",
+    "cron_list",
+    "cron_delete",
+    "autofix_pr",
+    "web_fetch",
+    "record_artifact",
+    "cron_create",
+    "loop_wakeup",
+    "manage_memory",
 )
 CODEX_CONFIG = (
     # Built-in `openai` entries ignore overrides in 0.157. Use the same native
@@ -586,6 +596,8 @@ def load_profiles(source_root: str | Path) -> list[dict]:
                     continue
                 found_qwen.add(identifier)
                 is_qwen_native = identifier in {"qwen3.8-max", "qwen4-max"}
+                cap_reasoning = (item.get("capabilities") or {}).get("reasoning") if isinstance(item.get("capabilities"), dict) else None
+                raw_efforts = cap_reasoning.get("efforts") if isinstance(cap_reasoning, dict) and isinstance(cap_reasoning.get("efforts"), list) else None
                 profiles.append(
                     {
                         "profile_id": "qwen-" + identifier,
@@ -606,6 +618,7 @@ def load_profiles(source_root: str | Path) -> list[dict]:
                         "base_url": safe_endpoint(item.get("baseUrl")),
                         "executable": qwen_node,
                         "entry": qwen_entry,
+                        **({"reasoning_efforts": [str(e).strip().lower() for e in raw_efforts if str(e).strip()]} if raw_efforts else {}),
                         "credential_ref": {
                             "kind": "qwen_model",
                             "source": str(source),

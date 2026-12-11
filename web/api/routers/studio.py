@@ -374,7 +374,8 @@ class StudioExchangeOrganizeTempRequest(StudioExchangeReadinessRequest):
 
 class StudioExchangeAiReviewRequest(StudioExchangeReadinessRequest):
     route_id: str = Field(min_length=1, max_length=120)
-    timeout_seconds: int = Field(default=180, ge=30, le=420)
+    reasoning_effort: str | None = Field(default=None, max_length=24)
+    timeout_seconds: int | None = Field(default=None, ge=30, le=480)
 
 
 class StudioExchangeImportRequest(CollaborationRequest):
@@ -1333,6 +1334,7 @@ async def review_studio_exchange_with_model(
         local_bermuda_dir=request.local_bermuda_dir,
         include_pending_branches=request.include_pending_branches,
         include_local_workspace_files=request.include_local_workspace_files,
+        reasoning_effort=request.reasoning_effort,
         timeout_seconds=request.timeout_seconds,
         actor=context.actor,
     )

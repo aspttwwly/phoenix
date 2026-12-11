@@ -24,33 +24,51 @@ HTTP_ERRORS = {
 }
 
 
-def _request_options(profile: dict) -> dict:
+def _request_options(profile: dict, *, reasoning_effort: str | None = None) -> dict:
     """Copy only explicitly frozen text-generation controls, never tool policy."""
-    if "request_options" not in profile:
-        return {}
-    options = profile["request_options"]
-    if not isinstance(options, dict) or set(options) - {"thinking", "reasoning_effort", "max_tokens"}:
-        raise ValueError("API request_options 仅允许 thinking、reasoning_effort 和 max_tokens。")
     selected = {}
-    if "thinking" in options:
-        thinking = options["thinking"]
-        if (not isinstance(thinking, dict) or set(thinking) != {"type"}
-                or not isinstance(thinking["type"], str) or thinking["type"] not in {"enabled", "disabled"}):
-            raise ValueError("API thinking 必须是仅包含 type=enabled 或 disabled 的对象。")
-        selected["thinking"] = {"type": thinking["type"]}
-    if "reasoning_effort" in options:
-        effort = options["reasoning_effort"]
-        if not isinstance(effort, str) or effort not in {"none", "low", "high", "max"}:
-            raise ValueError("API reasoning_effort 必须是 none、low、high 或 max。")
-        selected["reasoning_effort"] = effort
-    if "max_tokens" in options:
-        limit = options["max_tokens"]
-        if type(limit) is not int or not 1 <= limit <= 32768:
-            raise ValueError("API max_tokens 必须是 1 到 32768 的整数。")
-        selected["max_tokens"] = limit
-    if (selected.get("thinking", {}).get("type") == "disabled"
-            and selected.get("reasoning_effort") in {"low", "high", "max"}):
-        raise ValueError("API thinking=disabled 与指定思考强度冲突。")
+    if "request_options" in profile:
+        options = profile["request_options"]
+        if not isinstance(options, dict) or set(options) - {"thinking", "reasoning_effort", "max_tokens"}:
+            raise ValueError("API request_options 仅允许 thinking、reasoning_effort 和 max_tokens。")
+        if "thinking" in options:
+            thinking = options["thinking"]
+            if (not isinstance(thinking, dict) or set(thinking) != {"type"}
+                    or not isinstance(thinking["type"], str) or thinking["type"] not in {"enabled", "disabled"}):
+                raise ValueError("API thinking 必须是仅包含 type=enabled 或 disabled 的对象。")
+            selected["thinking"] = {"type": thinking["type"]}
+        if "reasoning_effort" in options:
+            effort = options["reasoning_effort"]
+            if not isinstance(effort, str) or effort not in {"none", "low", "high", "max"}:
+                raise ValueError("API reasoning_effort 必须是 none、low、high 或 max。")
+            selected["reasoning_effort"] = effort
+        if "max_tokens" in options:
+            limit = options["max_tokens"]
+            if type(limit) is not int or not 1 <= limit <= 32768:
+                raise ValueError("API max_tokens 必须是 1 到 32768 的整数。")
+            selected["max_tokens"] = limit
+        if (selected.get("thinking", {}).get("type") == "disabled"
+                and selected.get("reasoning_effort") in {"low", "high", "max"}):
+            raise ValueError("API thinking=disabled 与指定思考强度冲突。")
+    if reasoning_effort is not None:
+        raw_eff = str(reasoning_effort).strip().lower().replace("-", "_").replace(" ", "_")
+        raw_eff = {"extra_high": "xhigh", "extrahigh": "xhigh", "med": "medium"}.get(raw_eff, raw_eff)
+        is_deepseek = "deepseek" in str(profile.get("provider") or "").lower() or "deepseek" in str(profile.get("model") or "").lower()
+        if is_deepseek:
+            if raw_eff == "xhigh":
+                mapped_eff = "max"
+            elif raw_eff in {"low", "high", "max"}:
+                mapped_eff = raw_eff
+            else:
+                raise ValueError("DeepSeek 思考强度仅支持 low、high 或 max。")
+            if selected.get("thinking", {}).get("type") != "disabled":
+                selected.setdefault("thinking", {"type": "enabled"})
+                selected["reasoning_effort"] = mapped_eff
+        else:
+            if raw_eff not in {"low", "medium", "high", "xhigh", "max", "ultra"}:
+                raise ValueError("思考强度仅支持 low、medium、high、xhigh、max 或 ultra。")
+            if selected.get("thinking", {}).get("type") != "disabled":
+                selected["reasoning_effort"] = raw_eff
     return selected
 
 
@@ -64,7 +82,7 @@ class ApiChatRunner:
         if error:
             return RunnerResult("failed", error=error, provider=self.profile.get("provider"))
         try:
-            options = _request_options(self.profile)
+            options = _request_options(self.profile, reasoning_effort=request.reasoning_effort)
         except ValueError as failure:
             return RunnerResult("failed", error=str(failure), provider=self.profile.get("provider"))
         endpoint = safe_endpoint(self.profile.get("base_url"))

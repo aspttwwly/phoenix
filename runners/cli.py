@@ -6,6 +6,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 from deepseek_model_policy import assert_deepseek_model_allowed
 
@@ -46,8 +47,235 @@ ENVIRONMENT_NAMES = {
 }
 
 
-def dsh_patch_yaml() -> str:
-    return "\n".join(f"- op: patch\n  id: {plugin_id}\n  disabled: true" for plugin_id in DSH_DISABLED_PLUGINS) + "\n"
+_REASONING_OPTION_META: dict[str, dict[str, Any]] = {
+    "low": {"value": "low", "label": "Low", "zh": "低", "timeout_seconds": 120},
+    "medium": {"value": "medium", "label": "Med", "zh": "中", "timeout_seconds": 180},
+    "high": {"value": "high", "label": "High", "zh": "高", "timeout_seconds": 240},
+    "xhigh": {"value": "xhigh", "label": "Extra High", "zh": "极高", "timeout_seconds": 300},
+    "max": {"value": "max", "label": "Max", "zh": "最高", "timeout_seconds": 300},
+    "ultra": {"value": "ultra", "label": "Ultra", "zh": "超强", "timeout_seconds": 420},
+}
+
+_CODEX_MODELS_CACHE: tuple[float, dict[str, list[str]]] = (0.0, {})
+
+
+def _load_codex_cached_efforts() -> dict[str, list[str]]:
+    """Read non-secret supported_reasoning_levels from ~/.codex/models_cache.json if present."""
+    global _CODEX_MODELS_CACHE
+    cache_path = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")) / "models_cache.json"
+    try:
+        if not cache_path.is_file():
+            return {}
+        mtime = cache_path.stat().st_mtime
+        if _CODEX_MODELS_CACHE[0] == mtime and _CODEX_MODELS_CACHE[1]:
+            return _CODEX_MODELS_CACHE[1]
+        data = json.loads(cache_path.read_text(encoding="utf-8", errors="ignore"))
+        out: dict[str, list[str]] = {}
+        for item in data.get("models") or []:
+            if not isinstance(item, dict):
+                continue
+            slug = str(item.get("slug") or "").strip().lower()
+            raw_lvls = item.get("supported_reasoning_levels") or []
+            lvls = [
+                str(x.get("effort") if isinstance(x, dict) else x).strip().lower()
+                for x in raw_lvls
+            ]
+            clean = [v for v in lvls if v in _REASONING_OPTION_META]
+            if slug and clean:
+                out[slug] = clean
+        _CODEX_MODELS_CACHE = (mtime, out)
+        return out
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _codex_efforts_for_model(model_id: str) -> list[str]:
+    low = str(model_id or "").strip().lower()
+    cached = _load_codex_cached_efforts()
+    raw: list[str] | None = None
+    if low in cached:
+        raw = cached[low]
+    else:
+        # Match family slug (e.g. gpt-6.2-astra -> gpt-6-astra, gpt-6.1-sol -> gpt-6-sol)
+        for token in ("astra", "sol", "terra", "luna"):
+            if token in low:
+                fam = next((v for k, v in cached.items() if token in k and "gpt-6" in k), None)
+                if fam is None:
+                    fam = next((v for k, v in cached.items() if token in k), None)
+                if fam:
+                    raw = fam
+                    break
+    if not raw:
+        raw = ["low", "medium", "high", "xhigh", "ultra"] if ("astra" in low or "sol" in low) else ["low", "medium", "high", "xhigh"]
+    # Present the crisp 5-step ladder (Low | Med | High | Extra High | Ultra) without redundant max when both xhigh & ultra exist
+    if "xhigh" in raw and "ultra" in raw and "max" in raw:
+        raw = [v for v in raw if v != "max"]
+    return list(dict.fromkeys(v for v in raw if v in _REASONING_OPTION_META))
+
+
+def reasoning_capabilities_for_profile(profile: dict | None, *, route: dict | None = None) -> dict[str, Any]:
+    """Return dynamic per-model reasoning effort capabilities (Plan A: only show truly supported levels)."""
+    rt = route or {}
+    prof = profile or {}
+    if rt.get("dispatch_mode") == "manual_handoff":
+        levels = ["low", "medium", "high", "xhigh"]
+        return {
+            "supported": True,
+            "mode": "prompt_guidance",
+            "default_effort": "xhigh",
+            "options": [dict(_REASONING_OPTION_META[k], native=k) for k in levels],
+        }
+
+    runner = str(prof.get("runner") or "").strip().lower()
+    model_id = str(prof.get("model") or rt.get("requested_model") or "").strip()
+    model_low = model_id.lower()
+    provider_low = str(prof.get("provider") or "").lower()
+    is_deepseek = "deepseek" in model_low or "deepseek" in provider_low
+
+    if runner == "codex_exec" or "gpt-6" in model_low or "astra" in model_low or "sol" in model_low:
+        levels = _codex_efforts_for_model(model_id)
+        default_eff = "xhigh" if "xhigh" in levels else levels[-1]
+    elif runner == "dsh_headless" or is_deepseek:
+        req_opts = prof.get("request_options") if isinstance(prof.get("request_options"), dict) else {}
+        if isinstance(req_opts.get("thinking"), dict) and req_opts["thinking"].get("type") == "disabled":
+            return {"supported": False, "mode": "disabled", "default_effort": None, "options": []}
+        levels = ["low", "high", "max"]
+        default_eff = "max"
+    elif runner == "qwen_headless" or "qwen" in model_low:
+        raw_efforts = prof.get("reasoning_efforts")
+        if isinstance(raw_efforts, list):
+            levels = [str(v).strip().lower() for v in raw_efforts if str(v).strip().lower() in _REASONING_OPTION_META]
+        else:
+            levels = []
+        if not levels:
+            levels = ["low", "high", "xhigh"]
+        default_eff = "xhigh" if "xhigh" in levels else levels[-1]
+    else:
+        levels = ["low", "medium", "high", "xhigh"]
+        default_eff = "xhigh"
+
+    return {
+        "supported": bool(levels),
+        "mode": "native",
+        "default_effort": default_eff,
+        "options": [dict(_REASONING_OPTION_META[k], native=k) for k in levels],
+    }
+
+
+def normalize_reasoning_effort(
+    value: str | None,
+    *,
+    allowed: tuple[str, ...] | list[str] | None = None,
+    default: str = "xhigh",
+) -> str:
+    """Normalize reasoning effort while preserving 'xhigh' as the default deep R&D level."""
+    if value is None or not str(value).strip():
+        effort = default
+    else:
+        raw = str(value).strip().lower().replace("-", "_").replace(" ", "_")
+        aliases = {"extra_high": "xhigh", "extrahigh": "xhigh", "med": "medium"}
+        effort = aliases.get(raw, raw)
+    if allowed is not None:
+        allowed_set = list(allowed)
+        if effort in allowed_set:
+            return effort
+        # Backward-compatible mapping for DeepSeek routes: xhigh -> max
+        if effort == "xhigh" and "max" in allowed_set:
+            return "max"
+        if effort == "max" and "xhigh" in allowed_set:
+            return "xhigh"
+        raise ValueError(f"当前模型不支持推理力度 '{effort}'，可选档位：{', '.join(allowed_set)}。")
+    if effort not in _REASONING_OPTION_META:
+        return default
+    return effort
+
+
+def resolve_reasoning_effort_for_profile(
+    profile: dict | None,
+    value: str | None,
+    *,
+    route: dict | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Validate and resolve a requested reasoning effort against the route's real capability manifest."""
+    caps = reasoning_capabilities_for_profile(profile, route=route)
+    opts = caps.get("options") or []
+    allowed = [o["value"] for o in opts]
+    default_eff = str(caps.get("default_effort") or (allowed[-1] if allowed else "xhigh"))
+    if not allowed:
+        return default_eff, {"value": default_eff, "label": default_eff, "timeout_seconds": 180}
+    resolved = normalize_reasoning_effort(value, allowed=allowed, default=default_eff)
+    meta = next((o for o in opts if o["value"] == resolved), opts[-1])
+    return resolved, meta
+
+
+def qwen_isolated_settings(profile: dict, reasoning_effort: str | None = None) -> dict:
+    """Build a zero-secret, tool-free per-session Qwen settings payload honoring reasoningEffort."""
+    model_id = str(profile.get("model") or "")
+    protocol = str(profile.get("protocol") or "openai")
+    is_deepseek = "deepseek" in model_id.lower()
+    if is_deepseek:
+        efforts = ["low", "high", "max"]
+        default_effort = "max"
+        disable_field = "enable_thinking"
+        selected_effort = normalize_reasoning_effort(reasoning_effort, allowed=efforts, default=default_effort)
+    else:
+        raw_efforts = profile.get("reasoning_efforts")
+        if isinstance(raw_efforts, list) and raw_efforts:
+            efforts = [str(v).strip().lower() for v in raw_efforts if str(v).strip().lower() in _REASONING_OPTION_META]
+        else:
+            efforts = ["low", "high", "xhigh"]
+        if not efforts:
+            efforts = ["low", "high", "xhigh"]
+        default_effort = "xhigh" if "xhigh" in efforts else efforts[-1]
+        disable_field = "reasoning_effort"
+        selected_effort = normalize_reasoning_effort(reasoning_effort, allowed=efforts, default=default_effort)
+    return {
+        "model": {"reasoningEffort": selected_effort},
+        "tools": {"core": [], "exclude": list(QWEN_EXCLUDED_TOOLS)},
+        "mcpServers": {},
+        "hooks": {},
+        "modelProviders": {
+            protocol: [
+                {
+                    "id": model_id,
+                    "name": model_id,
+                    "baseUrl": str(profile.get("base_url") or ""),
+                    "envKey": "OPENAI_API_KEY",
+                    "capabilities": {
+                        "reasoning": {
+                            "thinking": True,
+                            "efforts": efforts,
+                            "defaultEffort": default_effort,
+                            "disableField": disable_field,
+                        }
+                    },
+                }
+            ]
+        },
+    }
+
+
+def dsh_patch_yaml(reasoning_effort: str | None = None, *, model: str | None = None) -> str:
+    # DeepSeek Harness enum accepts off | low | high | max; map legacy xhigh -> max.
+    dsh_effort = normalize_reasoning_effort(reasoning_effort, allowed=("low", "high", "max"), default="max")
+    selected_model = str(model or "deepseek-flash")
+    lines = [f"- op: patch\n  id: {plugin_id}\n  disabled: true" for plugin_id in DSH_DISABLED_PLUGINS]
+    lines.append(
+        "- op: patch\n"
+        "  id: llm-deepseek\n"
+        "  config:\n"
+        "    thinking: enabled\n"
+        f"    reasoningEffort: {dsh_effort}"
+    )
+    lines.append(
+        "- op: patch\n"
+        "  id: agent-default-model\n"
+        "  config:\n"
+        "    provider: deepseek-official\n"
+        f"    model: {selected_model}\n"
+        f"    reasoningEffort: {dsh_effort}"
+    )
+    return "\n".join(lines) + "\n"
 
 
 def runtime_environment(
@@ -57,6 +285,7 @@ def runtime_environment(
     credential: str | None = None,
     work_dir: Path | None = None,
     fixture_url: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if key in ENVIRONMENT_NAMES}
     env.update(
@@ -77,6 +306,17 @@ def runtime_environment(
             env["OPENAI_API_KEY"] = secret
         env["OPENAI_BASE_URL"] = profile["base_url"]
         env["OPENAI_MODEL"] = profile["model"]
+        if work_dir is not None:
+            qhome = work_dir / ".phoenix_qwen_home"
+            qhome.mkdir(parents=True, exist_ok=True)
+            settings_path = qhome / "settings.json"
+            settings_path.write_text(
+                json.dumps(qwen_isolated_settings(profile, reasoning_effort), ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            env["QWEN_HOME"] = str(qhome)
+            env["QWEN_CODE_SYSTEM_SETTINGS_PATH"] = str(settings_path)
+            env["QWEN_CODE_SYSTEM_DEFAULTS_PATH"] = str(settings_path)
     elif profile["runner"] == "dsh_headless":
         env["ELECTRON_RUN_AS_NODE"] = "1"
         secret = credential if credential is not None else resolve_credential(profile, source_root)
@@ -116,6 +356,9 @@ def codex_command(profile: dict, request: RunnerRequest, *, fixture_url: str | N
     config = list(CODEX_CONFIG)
     proxy_enabled = profile.get("codex_network_policy", {}).get("respect_system_proxy") is True
     config.append("features.respect_system_proxy=" + ("true" if proxy_enabled else "false"))
+    codex_allowed = _codex_efforts_for_model(str(profile.get("model") or ""))
+    effort = normalize_reasoning_effort(request.reasoning_effort, allowed=codex_allowed, default="xhigh")
+    config.append("model_reasoning_effort=" + json.dumps(effort))
     if fixture_url:
         endpoint = safe_endpoint(fixture_url)
         if not endpoint or not endpoint.startswith("http://127.0.0.1:"):
@@ -161,7 +404,6 @@ def qwen_command(profile: dict, request: RunnerRequest) -> list[str]:
     arguments = [
         profile["executable"],
         profile["entry"],
-        "--bare",
         "--safe-mode",
         "--approval-mode",
         "plan",
@@ -179,7 +421,7 @@ def qwen_command(profile: dict, request: RunnerRequest) -> list[str]:
         "--max-wall-time",
         f"{request.timeout_seconds}s",
     ]
-    # In Qwen 0.23.4 safe/bare ignore --core-tools. Explicit exclusions survive.
+    # In Qwen safe-mode with isolated QWEN_HOME, explicit tool exclusions survive and reasoning_effort is honored.
     for name in QWEN_EXCLUDED_TOOLS:
         arguments.extend(["--exclude-tools", name])
     if request.native_session_id:
@@ -404,13 +646,21 @@ class DiscussionCliRunner:
             elif self.kind == "dsh_headless":
                 request.work_dir.mkdir(parents=True, exist_ok=True)
                 patch_path = request.work_dir / ".phoenix_dsh_readonly_patch.yaml"
-                patch_path.write_text(dsh_patch_yaml(), encoding="utf-8")
+                patch_path.write_text(
+                    dsh_patch_yaml(request.reasoning_effort, model=self.profile.get("model")), encoding="utf-8"
+                )
                 command = dsh_command(self.profile, request, patch_path=patch_path)
             else:
                 command = qwen_command(self.profile, request)
             outcome = run_process(
                 command,
-                runtime_environment(self.profile, self.source_root, credential=credential, work_dir=request.work_dir),
+                runtime_environment(
+                    self.profile,
+                    self.source_root,
+                    credential=credential,
+                    work_dir=request.work_dir,
+                    reasoning_effort=request.reasoning_effort,
+                ),
                 request,
                 DISCUSSION_INSTRUCTION + request.prompt,
                 output.consume,

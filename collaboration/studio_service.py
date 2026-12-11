@@ -256,7 +256,28 @@ class StudioService:
     # ── Catalogs & Routing ───────────────────────────────────────────
 
     def routes(self) -> dict[str, Any]:
-        return self._quant_service.routes()
+        from runners.cli import reasoning_capabilities_for_profile
+        from runners.profiles import load_profiles
+
+        catalog = self._quant_service.routes()
+        try:
+            profiles_by_id = {p.get("profile_id"): p for p in load_profiles(self.source_root) if isinstance(p, dict)}
+        except Exception:
+            profiles_by_id = {}
+
+        enriched: dict[str, Any] = dict(catalog)
+        for key in ("primary_routes", "alternate_routes"):
+            items = []
+            for rt in catalog.get(key) or []:
+                if not isinstance(rt, dict):
+                    continue
+                prof = profiles_by_id.get(rt.get("route_id"))
+                items.append({
+                    **rt,
+                    "reasoning_capabilities": reasoning_capabilities_for_profile(prof, route=rt),
+                })
+            enriched[key] = items
+        return enriched
 
     def _find_route(self, route_id: str) -> dict[str, Any]:
         catalog = self.routes()
@@ -1325,7 +1346,10 @@ class StudioService:
         deterministic: bool = False,
         seed: int | None = None,
         prewarm_quest: dict[str, Any] | None = None,
+        reasoning_effort: str | None = None,
     ) -> dict[str, Any]:
+        from runners.cli import resolve_reasoning_effort_for_profile
+
         route = self._find_route(route_id)
         if route["dispatch_mode"] == "manual_handoff":
             raise _err(
@@ -1336,6 +1360,17 @@ class StudioService:
         if prewarm_quest is not None:
             self._prewarm_wfo_async(prewarm_quest)
         pmeta = prefix_meta or {}
+        try:
+            profile_for_cap = self._find_profile(route_id)
+        except CollaborationError:
+            profile_for_cap = None
+        try:
+            resolved_effort, effort_meta = resolve_reasoning_effort_for_profile(
+                profile_for_cap, reasoning_effort, route=route
+            )
+        except ValueError as exc:
+            raise _err("unsupported_reasoning_effort", str(exc), 422) from exc
+
         if self._route_invoker is not None:
             call_kwargs: dict[str, Any] = {
                 "route_id": route_id,
@@ -1354,9 +1389,16 @@ class StudioService:
                     call_kwargs["deterministic"] = deterministic
                 if accepts_var_kw or "seed" in params:
                     call_kwargs["seed"] = seed
+                if accepts_var_kw or "reasoning_effort" in params:
+                    call_kwargs["reasoning_effort"] = resolved_effort
             except (TypeError, ValueError):
                 pass
             receipt = self._route_invoker(**call_kwargs)
+            receipt = {
+                **receipt,
+                "reasoning_effort": receipt.get("reasoning_effort") or resolved_effort,
+                "reasoning_effort_label": receipt.get("reasoning_effort_label") or effort_meta.get("label") or resolved_effort,
+            }
             cost_info = calculate_usage_cost(
                 str(receipt.get("actual_model") or receipt.get("requested_model") or ""),
                 receipt.get("usage"),
@@ -1417,6 +1459,7 @@ class StudioService:
             data_root=data_root,
             deterministic=bool(deterministic),
             seed=seed if (deterministic or seed is not None) else None,
+            reasoning_effort=resolved_effort,
         )
         runner = create_runner(profile, self.source_root)
         started = time.monotonic()
@@ -1466,6 +1509,8 @@ class StudioService:
             "requested_model": profile.get("model"),
             "actual_model": actual_model,
             "actual_model_display": actual_model or "未确认",
+            "reasoning_effort": resolved_effort,
+            "reasoning_effort_label": effort_meta.get("label") or resolved_effort,
             "native_session_id": result.native_session_id,
             "elapsed_seconds": elapsed,
             "elapsed_ms": elapsed_ms,
@@ -5837,12 +5882,25 @@ class StudioService:
         local_bermuda_dir: str = "",
         include_pending_branches: bool = True,
         include_local_workspace_files: bool = True,
-        timeout_seconds: int = 180,
+        reasoning_effort: str | None = None,
+        timeout_seconds: int | None = None,
         actor: str = "local_owner",
     ) -> dict[str, Any]:
         """Use any configured Studio model route (GPT/DeepSeek/Qwen/manual Gemini) to red-team review
         imported Bermuda logs & consensus points and auto-draft right-column STOP/TARGET feedback."""
+        from runners.cli import resolve_reasoning_effort_for_profile
+
         route = self._find_route(route_id)
+        try:
+            profile_for_cap = self._find_profile(route_id) if route["dispatch_mode"] != "manual_handoff" else None
+        except CollaborationError:
+            profile_for_cap = None
+        try:
+            resolved_effort, effort_meta = resolve_reasoning_effort_for_profile(
+                profile_for_cap, reasoning_effort, route=route
+            )
+        except ValueError as exc:
+            raise _err("unsupported_reasoning_effort", str(exc), 422) from exc
 
         # Guarantee temp/ is automatically distributed and emptied BEFORE every AI model submission!
         auto_temp_organize: dict[str, Any] | None = None
@@ -5902,6 +5960,7 @@ class StudioService:
         readiness_summary = {k: v for k, v in bundle["readiness"].items() if k != "preview_prompt"}
 
         if route["dispatch_mode"] == "manual_handoff":
+            depth_hint = f"[推理力度指引：{effort_meta.get('label', resolved_effort)}（{effort_meta.get('zh', '')}）]\n\n"
             return {
                 "quest_id": quest_id,
                 "mode": "manual_packet",
@@ -5912,20 +5971,25 @@ class StudioService:
                     "route_label": f"{route['display_model']} · {route['client_name']}",
                     "requested_model": route.get("requested_model"),
                     "actual_model_display": "人工接手",
+                    "reasoning_effort": resolved_effort,
+                    "reasoning_effort_label": effort_meta.get("label") or resolved_effort,
                 },
                 "context_stats": context_stats,
                 "readiness": readiness_summary,
                 "auto_temp_organize": auto_temp_organize,
-                "manual_prompt": prompt,
+                "manual_prompt": depth_hint + prompt,
                 "review": None,
             }
 
+        rec_timeout = int(effort_meta.get("timeout_seconds") or 240)
+        eff_timeout = max(30, min(480, int(timeout_seconds) if timeout_seconds is not None else rec_timeout))
         receipt = self._invoke_route(
             route_id,
             prompt,
             quest_id=quest_id,
             role="reviewer",
-            timeout_seconds=max(30, min(420, int(timeout_seconds or 180))),
+            timeout_seconds=eff_timeout,
+            reasoning_effort=resolved_effort,
         )
         review_obj, parse_mode = self._parse_exchange_ai_review_output(receipt.get("text") or "")
         return {
@@ -5940,6 +6004,8 @@ class StudioService:
                 "requested_model": receipt.get("requested_model"),
                 "actual_model": receipt.get("actual_model"),
                 "actual_model_display": receipt.get("actual_model_display") or "未确认",
+                "reasoning_effort": receipt.get("reasoning_effort") or resolved_effort,
+                "reasoning_effort_label": receipt.get("reasoning_effort_label") or effort_meta.get("label") or resolved_effort,
                 "elapsed_seconds": receipt.get("elapsed_seconds"),
                 "cost_usd": receipt.get("cost_usd"),
                 "receipt_id": receipt.get("receipt_id"),

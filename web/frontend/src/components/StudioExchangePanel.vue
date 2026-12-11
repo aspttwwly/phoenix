@@ -434,6 +434,29 @@
               </label>
             </div>
 
+            <!-- Plan A: Dynamic Per-Model Reasoning Effort Segmented Pills (Only Truly Supported Levels) -->
+            <div v-if="reviewEffortOptions.length" class="xch-effort-row">
+              <span class="xch-effort-label">
+                推理力度
+                <em v-if="selectedReviewRoute?.reasoning_capabilities?.mode === 'prompt_guidance'" class="xch-effort-mode">提示词</em>
+              </span>
+              <div class="xch-effort-pills" role="radiogroup" aria-label="推理力度">
+                <button
+                  v-for="opt in reviewEffortOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="xch-effort-pill"
+                  :class="{ 'is-active': reviewReasoningEffort === opt.value, 'is-ultra': opt.value === 'ultra' }"
+                  :aria-pressed="reviewReasoningEffort === opt.value"
+                  :disabled="busyAiReview"
+                  :title="`${opt.label}（${opt.zh} · 超时上限 ${opt.timeout_seconds || 240}s）`"
+                  @click="selectReviewEffort(opt.value)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </div>
+
             <input
               v-model="reviewExtraHint"
               type="text"
@@ -697,13 +720,13 @@
                 @click="runExchangeAiReview"
               >
                 <template v-if="busyAiReview">
-                  ⏳ {{ selectedReviewRoute?.display_model || '模型' }} 红队审阅中（{{ aiReviewElapsedSec }}s）…
+                  ⏳ {{ selectedReviewRoute?.display_model || '模型' }}（{{ selectedEffortMeta?.label || '' }}）审阅中（{{ aiReviewElapsedSec }}s）…
                 </template>
                 <template v-else-if="selectedReviewRoute?.dispatch_mode === 'manual_handoff'">
-                  📋 生成 {{ selectedReviewRoute?.display_model }} 审阅提示词
+                  📋 生成 {{ selectedReviewRoute?.display_model }}（{{ selectedEffortMeta?.label || 'Extra High' }}）审阅提示词
                 </template>
                 <template v-else>
-                  🧠 用 {{ selectedReviewRoute?.display_model || '指定模型' }} 红队审阅并填草稿
+                  🧠 用 {{ selectedReviewRoute?.display_model || '指定模型' }}<template v-if="selectedEffortMeta"> · {{ selectedEffortMeta.label }}</template> 红队审阅并填草稿
                 </template>
               </button>
             </div>
@@ -739,6 +762,7 @@
                   <span v-if="aiReviewResult.context_stats?.draft_files_count">· 暂存文件 {{ aiReviewResult.context_stats.draft_files_count }} 份</span>
                   <span v-if="aiReviewResult.context_stats?.consensus_items_count">· 共识 {{ aiReviewResult.context_stats.consensus_items_count }} 条</span>
                   <span v-if="aiReviewResult.route?.actual_model_display">· 回执模型：{{ aiReviewResult.route.actual_model_display }}</span>
+                  <span v-if="aiReviewResult.route?.reasoning_effort_label">· 推理力度：{{ aiReviewResult.route.reasoning_effort_label }}</span>
                 </div>
 
                 <!-- Manual handoff prompt view -->
@@ -1107,6 +1131,15 @@ const busyImport = ref(false)
 // Multi-Model AI Red-Team Review & Feedback Auto-Draft State
 const reviewRouteId = ref('')
 const reviewScope = ref('both')
+const reviewReasoningEffort = ref('')
+const routeEffortMemory = ref({})
+try {
+  const savedEff = globalThis.localStorage?.getItem('phoenix_review_effort_by_route_v1')
+  if (savedEff) {
+    const parsed = JSON.parse(savedEff)
+    if (parsed && typeof parsed === 'object') routeEffortMemory.value = parsed
+  }
+} catch { /* ignore */ }
 const reviewExtraHint = ref('')
 const busyAiReview = ref(false)
 const aiReviewElapsedSec = ref(0)
@@ -1365,6 +1398,66 @@ const selectedReviewRoute = computed(
   () => selectableReviewRoutes.value.find((r) => r.route_id === reviewRouteId.value) || null,
 )
 
+const reviewEffortOptions = computed(() => {
+  const caps = selectedReviewRoute.value?.reasoning_capabilities
+  if (caps?.supported === false) return []
+  const opts = Array.isArray(caps?.options) ? caps.options : []
+  if (opts.length) return opts
+  // Graceful fallback if an older route payload omits reasoning_capabilities
+  return [
+    { value: 'low', label: 'Low', zh: '低', timeout_seconds: 120 },
+    { value: 'high', label: 'High', zh: '高', timeout_seconds: 240 },
+    { value: 'xhigh', label: 'Extra High', zh: '极高', timeout_seconds: 300 },
+  ]
+})
+
+const selectedEffortMeta = computed(
+  () => reviewEffortOptions.value.find((o) => o.value === reviewReasoningEffort.value) || reviewEffortOptions.value[reviewEffortOptions.value.length - 1] || null,
+)
+
+function selectReviewEffort(effortVal) {
+  reviewReasoningEffort.value = effortVal
+  const rid = reviewRouteId.value
+  if (rid) {
+    routeEffortMemory.value = { ...routeEffortMemory.value, [rid]: effortVal }
+    try {
+      globalThis.localStorage?.setItem('phoenix_review_effort_by_route_v1', JSON.stringify(routeEffortMemory.value))
+    } catch { /* ignore */ }
+  }
+}
+
+watch(
+  [selectedReviewRoute, reviewEffortOptions],
+  ([rt, opts]) => {
+    if (!rt || !opts.length) {
+      reviewReasoningEffort.value = ''
+      return
+    }
+    const allowed = opts.map((o) => o.value)
+    const remembered = routeEffortMemory.value[rt.route_id]
+    if (remembered && allowed.includes(remembered)) {
+      reviewReasoningEffort.value = remembered
+      return
+    }
+    const cur = reviewReasoningEffort.value
+    if (cur && allowed.includes(cur)) return
+    // Smooth nearest-tier fallback when switching between models with different ladders
+    const fallbackChain = {
+      ultra: ['ultra', 'xhigh', 'max', 'high', 'low'],
+      xhigh: ['xhigh', 'max', 'high', 'medium', 'low'],
+      max: ['max', 'xhigh', 'high', 'medium', 'low'],
+      high: ['high', 'xhigh', 'max', 'medium', 'low'],
+      medium: ['medium', 'high', 'low'],
+      low: ['low', 'medium', 'high'],
+    }
+    const chain = fallbackChain[cur] || []
+    const nearest = chain.find((c) => allowed.includes(c))
+    const def = rt.reasoning_capabilities?.default_effort
+    reviewReasoningEffort.value = nearest || (def && allowed.includes(def) ? def : allowed[allowed.length - 1])
+  },
+  { immediate: true },
+)
+
 const reviewRouteStatusText = computed(() => {
   const rt = selectedReviewRoute.value
   if (!rt) return ''
@@ -1430,20 +1523,26 @@ async function runExchangeAiReview() {
     aiReviewElapsedSec.value += 1
   }, 1000)
   try {
-    const res = await studioApi.aiReviewExchange(props.quest.quest_id, {
-      route_id: reviewRouteId.value,
-      day_number: activeDay.value,
-      scope: reviewScope.value,
-      candidate_id: exportCandidateId.value || null,
-      raw_text: importRawText.value,
-      consensus_items: activeConsensusPayload.value,
-      files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
-      extra_instruction: reviewExtraHint.value.trim(),
-      local_bermuda_dir: localBermudaDir.value.trim(),
-      include_pending_branches: includePendingBranches.value,
-      include_local_workspace_files: includeLocalWorkspaceFiles.value,
-      timeout_seconds: 180,
-    })
+    const effTimeoutSec = Number(selectedEffortMeta.value?.timeout_seconds || 240)
+    const res = await studioApi.aiReviewExchange(
+      props.quest.quest_id,
+      {
+        route_id: reviewRouteId.value,
+        day_number: activeDay.value,
+        scope: reviewScope.value,
+        candidate_id: exportCandidateId.value || null,
+        raw_text: importRawText.value,
+        consensus_items: activeConsensusPayload.value,
+        files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
+        extra_instruction: reviewExtraHint.value.trim(),
+        local_bermuda_dir: localBermudaDir.value.trim(),
+        include_pending_branches: includePendingBranches.value,
+        include_local_workspace_files: includeLocalWorkspaceFiles.value,
+        reasoning_effort: reviewReasoningEffort.value || null,
+        timeout_seconds: effTimeoutSec,
+      },
+      { timeoutMs: Math.max(180000, (effTimeoutSec + 60) * 1000) },
+    )
     aiReviewResult.value = res
     if (res.readiness) {
       readinessData.value = { ...(readinessData.value || {}), ...res.readiness }
@@ -3946,5 +4045,79 @@ function promoteToMemory(cp) {
 
 .xch-mini-btn--go:hover:not(:disabled) {
   filter: brightness(1.06);
+}
+
+/* Plan A: Dynamic Per-Model Reasoning Effort Pills */
+.xch-effort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.xch-effort-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--x-muted);
+  white-space: nowrap;
+}
+
+.xch-effort-mode {
+  font-style: normal;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--x-surface);
+  border: 1px solid var(--x-border);
+  color: var(--x-muted);
+}
+
+.xch-effort-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface);
+  flex-wrap: wrap;
+}
+
+.xch-effort-pill {
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--x-muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  white-space: nowrap;
+}
+
+.xch-effort-pill:hover:not(:disabled) {
+  color: var(--x-ink);
+  background: var(--x-surface-alt);
+}
+
+.xch-effort-pill.is-active {
+  background: var(--x-accent);
+  color: #ffffff;
+  border-color: var(--x-accent);
+}
+
+.xch.is-dark .xch-effort-pill.is-active {
+  color: #06101c;
+}
+
+.xch-effort-pill.is-ultra.is-active {
+  background: linear-gradient(135deg, #7c3aed, #db2777);
+  border-color: transparent;
+  color: #ffffff;
 }
 </style>

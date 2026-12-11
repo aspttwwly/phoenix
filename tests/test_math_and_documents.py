@@ -922,6 +922,119 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
             self.assertTrue((local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s11" / "design_B.md").is_file())
             self.assertEqual(list(temp_dir.iterdir()), [])
 
+    def test_per_model_reasoning_effort_capabilities_and_strict_passthrough(self):
+        from fastapi.testclient import TestClient
+        from runners.cli import codex_command, dsh_patch_yaml, qwen_isolated_settings
+        from runners.base import RunnerRequest
+        from collaboration.studio_service import StudioService
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+        from web.api.routers.studio import get_studio_service
+
+        # 1) Direct runner command/settings verification across models
+        codex_prof = {"profile_id": "codex-astra-discussion", "runner": "codex_exec", "model": "gpt-6.2-astra", "executable": "codex.exe"}
+        for lvl in ("low", "medium", "high", "xhigh", "ultra"):
+            req = RunnerRequest(
+                run_id="r1", task_id="t1", session_id="s1", role="reviewer",
+                profile=codex_prof, native_session_id=None, prompt="hi",
+                messages=[{"role": "user", "content": "hi"}], work_dir=Path(self.tmp.name),
+                reasoning_effort=lvl,
+            )
+            self.assertIn(f'model_reasoning_effort="{lvl}"', codex_command(codex_prof, req))
+
+        self.assertIn("reasoningEffort: low", dsh_patch_yaml("low", model="deepseek-flash"))
+        self.assertIn("reasoningEffort: high", dsh_patch_yaml("high", model="deepseek-flash"))
+        self.assertIn("reasoningEffort: max", dsh_patch_yaml("max", model="deepseek-flash"))
+        self.assertIn("reasoningEffort: max", dsh_patch_yaml("xhigh", model="deepseek-flash"))
+        with self.assertRaises(ValueError):
+            dsh_patch_yaml("ultra", model="deepseek-flash")
+        with self.assertRaises(ValueError):
+            dsh_patch_yaml("medium", model="deepseek-flash")
+
+        qwen_prof = {"model": "qwen4-max", "protocol": "openai", "base_url": "https://example.test/v1", "reasoning_efforts": ["low", "high", "xhigh"]}
+        self.assertEqual(qwen_isolated_settings(qwen_prof, "high")["model"]["reasoningEffort"], "high")
+        with self.assertRaises(ValueError):
+            qwen_isolated_settings(qwen_prof, "ultra")
+
+        # 2) Studio bootstrap & /exchange/ai-review Plan-A capability contract
+        calls: list[dict] = []
+
+        def fake_invoker(**kwargs):
+            calls.append(kwargs)
+            return {
+                "receipt_id": f"sturun_{len(calls)}",
+                "route_id": kwargs["route_id"],
+                "route_label": kwargs["route_id"],
+                "requested_model": "mock-model",
+                "actual_model": "mock-model",
+                "actual_model_display": "mock-model",
+                "elapsed_seconds": 1.2,
+                "cost_usd": 0.0,
+                "text": '{"executive_summary":"ok","consensus_comprehension":[],"redteam_findings":[],"verdict_recommendations":[],"stop_directives":[],"target_question":"next"}',
+            }
+
+        svc = StudioService(self.store, Path(__file__).resolve().parents[1], route_invoker=fake_invoker)
+        q = svc.create_quest(title="推理力度分模型能力测试", domain="physics", template_id="physics_envelope_inverse")
+        qid = q["quest_id"]
+
+        routes = svc.routes()
+        by_id = {r["route_id"]: r for r in [*routes["primary_routes"], *routes["alternate_routes"]]}
+        astra_lvls = [o["value"] for o in by_id["codex-astra-discussion"]["reasoning_capabilities"]["options"]]
+        qwen_lvls = [o["value"] for o in by_id["qwen-qwen4-max"]["reasoning_capabilities"]["options"]]
+        ds_lvls = [o["value"] for o in by_id["dsh-deepseek-flash"]["reasoning_capabilities"]["options"]]
+        self.assertEqual(astra_lvls, ["low", "medium", "high", "xhigh", "ultra"])
+        self.assertEqual(qwen_lvls, ["low", "high", "xhigh"])
+        self.assertEqual(ds_lvls, ["low", "high", "max"])
+        self.assertEqual(by_id["antigravity-gemini-4-neon"]["reasoning_capabilities"]["mode"], "prompt_guidance")
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        app.dependency_overrides[get_studio_service] = lambda: svc
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_studio_service, None))
+
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+
+            # Astra accepts 'ultra' and forwards it + records in receipt
+            r_ultra = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/ai-review",
+                json={"route_id": "codex-astra-discussion", "day_number": 5, "scope": "draft", "raw_text": "Day 5 测试", "reasoning_effort": "ultra"},
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "eff-ultra-1"},
+            )
+            self.assertEqual(r_ultra.status_code, 200, r_ultra.text)
+            self.assertEqual(calls[-1]["reasoning_effort"], "ultra")
+            self.assertEqual(r_ultra.json()["route"]["reasoning_effort"], "ultra")
+            self.assertEqual(r_ultra.json()["route"]["reasoning_effort_label"], "Ultra")
+
+            # DeepSeek accepts 'high' natively
+            r_dsh = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/ai-review",
+                json={"route_id": "dsh-deepseek-flash", "day_number": 5, "scope": "draft", "raw_text": "Day 5 测试", "reasoning_effort": "high"},
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "eff-dsh-high-1"},
+            )
+            self.assertEqual(r_dsh.status_code, 200, r_dsh.text)
+            self.assertEqual(calls[-1]["reasoning_effort"], "high")
+            self.assertEqual(r_dsh.json()["route"]["reasoning_effort_label"], "High")
+
+            # DeepSeek strictly rejects unsupported 'ultra' with HTTP 422!
+            r_bad = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/ai-review",
+                json={"route_id": "dsh-deepseek-flash", "day_number": 5, "scope": "draft", "raw_text": "Day 5 测试", "reasoning_effort": "ultra"},
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "eff-dsh-bad-1"},
+            )
+            self.assertEqual(r_bad.status_code, 422)
+
+            # Gemini manual handoff injects depth guidance into manual_prompt
+            r_gem = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/ai-review",
+                json={"route_id": "antigravity-gemini-4-neon", "day_number": 5, "scope": "draft", "raw_text": "Day 5 测试", "reasoning_effort": "medium"},
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "eff-gem-med-1"},
+            )
+            self.assertEqual(r_gem.status_code, 200, r_gem.text)
+            self.assertIn("[推理力度指引：Med（中）]", r_gem.json()["manual_prompt"])
+
 
 if __name__ == "__main__":
     unittest.main()
