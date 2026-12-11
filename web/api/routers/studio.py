@@ -353,8 +353,7 @@ class StudioExchangeMathAuditRequest(CollaborationRequest):
     extra_bounds: dict[str, list[float]] | None = None
 
 
-class StudioExchangeAiReviewRequest(CollaborationRequest):
-    route_id: str = Field(min_length=1, max_length=120)
+class StudioExchangeReadinessRequest(CollaborationRequest):
     day_number: int = Field(default=1, ge=1, le=365)
     scope: Literal["ledger", "draft", "both"] = "both"
     checkpoint_ids: list[str] = Field(default_factory=list, max_length=20)
@@ -363,6 +362,13 @@ class StudioExchangeAiReviewRequest(CollaborationRequest):
     consensus_items: list[StudioExchangeConsensusItem] = Field(default_factory=list, max_length=30)
     files: list[StudioExchangeUploadFileItem] = Field(default_factory=list, max_length=20)
     extra_instruction: str = Field(default="", max_length=4000)
+    local_bermuda_dir: str = Field(default="", max_length=500)
+    include_pending_branches: bool = True
+    include_local_workspace_files: bool = True
+
+
+class StudioExchangeAiReviewRequest(StudioExchangeReadinessRequest):
+    route_id: str = Field(min_length=1, max_length=120)
     timeout_seconds: int = Field(default=180, ge=30, le=420)
 
 
@@ -1250,6 +1256,30 @@ async def update_studio_exchange_verdict(
     )
 
 
+@router.post("/quests/{quest_id}/exchange/readiness-check")
+async def check_studio_exchange_readiness(
+    quest_id: str,
+    request: StudioExchangeReadinessRequest,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.inspect_research_exchange_readiness,
+        quest_id,
+        day_number=request.day_number,
+        scope=request.scope,
+        checkpoint_ids=request.checkpoint_ids,
+        candidate_id=request.candidate_id,
+        raw_text=request.raw_text,
+        consensus_items=[item.model_dump() for item in request.consensus_items],
+        files=[item.model_dump() for item in request.files],
+        extra_instruction=request.extra_instruction,
+        local_bermuda_dir=request.local_bermuda_dir,
+        include_pending_branches=request.include_pending_branches,
+        include_local_workspace_files=request.include_local_workspace_files,
+    )
+
+
 @router.post("/quests/{quest_id}/exchange/ai-review")
 async def review_studio_exchange_with_model(
     quest_id: str,
@@ -1269,6 +1299,9 @@ async def review_studio_exchange_with_model(
         consensus_items=[item.model_dump() for item in request.consensus_items],
         files=[item.model_dump() for item in request.files],
         extra_instruction=request.extra_instruction,
+        local_bermuda_dir=request.local_bermuda_dir,
+        include_pending_branches=request.include_pending_branches,
+        include_local_workspace_files=request.include_local_workspace_files,
         timeout_seconds=request.timeout_seconds,
         actor=context.actor,
     )

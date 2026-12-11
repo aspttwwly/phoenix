@@ -454,6 +454,154 @@
               />
             </label>
 
+            <!-- Pre-Flight Context Readiness Traffic-Light Indicator & Bermuda Missing-Path Radar -->
+            <div class="xch-pf-box" :class="`is-${readinessData?.status || 'idle'}`">
+              <div class="xch-pf-head" @click="readinessExpanded = !readinessExpanded">
+                <div class="xch-pf-title">
+                  <span class="xch-fold-caret">{{ readinessExpanded ? '▾' : '▸' }}</span>
+                  <span class="xch-pf-light" :class="`is-${readinessData?.status || 'idle'}`">
+                    {{ readinessLightLabel }}
+                  </span>
+                  <span class="xch-pf-counts">
+                    <template v-if="readinessData">
+                      必下 {{ manifestRequiredReadyCount }}/{{ manifestRequiredCount }}
+                      · 可选 {{ manifestOptionalReadyCount }}/{{ manifestOptionalCount }}
+                      <template v-if="(readinessData.missing_consensus || []).length">
+                        · <b class="is-bad">缺共识 {{ readinessData.missing_consensus.length }}</b>
+                      </template>
+                      <template v-if="(readinessData.pending_branches || []).length">
+                        · 待立项 {{ readinessData.pending_branches.length }}
+                      </template>
+                      · {{ Math.round((readinessData.context_stats?.prompt_chars || 0) / 100) / 10 }}k字
+                    </template>
+                    <template v-else>
+                      {{ busyReadiness ? '正在扫描缺件与依赖链…' : '点击刷新体检投喂完备度' }}
+                    </template>
+                  </span>
+                </div>
+                <div class="xch-pf-btns" @click.stop>
+                  <button
+                    type="button"
+                    class="xch-mini-btn"
+                    :disabled="busyReadiness || !quest"
+                    title="重新扫描本地 Bermuda 镜像目录与共识依赖链"
+                    @click="refreshReadiness"
+                  >
+                    {{ busyReadiness ? '扫描中…' : '↻ 刷新体检' }}
+                  </button>
+                  <button type="button" class="xch-mini-btn" @click="readinessExpanded = !readinessExpanded">
+                    {{ readinessExpanded ? '折叠' : '展开清单' }}
+                  </button>
+                </div>
+              </div>
+
+              <template v-if="readinessExpanded && readinessData">
+                <!-- Local Bermuda 1:1 Mirror Binding & Context Switches -->
+                <div class="xch-pf-dir-row">
+                  <label class="xch-field">
+                    <span>本地 Bermuda 镜像目录（自动核对 workspace/ 缺件与读取必下报告）</span>
+                    <input
+                      v-model="localBermudaDir"
+                      type="text"
+                      class="xch-ai-input"
+                      placeholder="例如：D:\AI_APP\02_分布式射流蒙皮可控姿态力矩\Bermuda"
+                      @change="saveLocalBermudaDirAndRefresh"
+                    />
+                  </label>
+                </div>
+                <div class="xch-checks-inline xch-pf-toggles">
+                  <label><input v-model="includePendingBranches" type="checkbox" @change="refreshReadiness" /> 自动附带画布待立项新分支（如 G.5a/G.5b）</label>
+                  <label><input v-model="includeLocalWorkspaceFiles" type="checkbox" @change="refreshReadiness" /> 自动读入本地镜像必下报告/Spec</label>
+                </div>
+
+                <!-- 5-Gate Readiness Checklist -->
+                <div class="xch-pf-checks">
+                  <div
+                    v-for="ck in readinessData.checks || []"
+                    :key="ck.id"
+                    class="xch-pf-check"
+                    :class="`is-${ck.severity}`"
+                  >
+                    <span class="xch-pf-ck-icon">{{ ck.severity === 'ok' ? '✓' : (ck.severity === 'blocker' ? '✕' : '⚠') }}</span>
+                    <div class="xch-pf-ck-body">
+                      <strong>{{ ck.title }}</strong>
+                      <span>{{ ck.detail }}</span>
+                    </div>
+                    <button
+                      v-if="ck.id === 'focus_and_pending' && readinessData.focus_is_stale && readinessData.recommended_focus?.candidate_id"
+                      type="button"
+                      class="xch-mini-btn is-accent"
+                      @click="applyRecommendedFocus"
+                    >
+                      ⚡ 切至最新节点
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Missing Consensus Quick Callout -->
+                <div v-if="(readinessData.missing_consensus || []).length" class="xch-pf-subsec">
+                  <div class="xch-sec-mini">⚠ 缺失的前置共识依赖（{{ readinessData.missing_consensus.length }} 条）</div>
+                  <div class="xch-pf-miss-cons">
+                    <div v-for="mc in readinessData.missing_consensus" :key="mc.tag" class="xch-pf-mc-row">
+                      <span class="xch-cons-tag-pill">{{ mc.tag }}</span>
+                      <span class="xch-pf-mc-badge" :class="mc.status === 'local_only_not_imported' ? 'is-warn' : 'is-bad'">
+                        {{ mc.status === 'local_only_not_imported' ? '本地已有·待导入' : '待从 Bermuda 下载' }}
+                      </span>
+                      <span class="xch-pf-mc-hint">{{ mc.hint }}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Bermuda Path Missing-File Download Checklist (Required + Optional, Default Collapsed) -->
+                <div v-if="(readinessData.manifest_files || []).length" class="xch-pf-subsec">
+                  <button type="button" class="xch-fold-toggle" @click="manifestFilesExpanded = !manifestFilesExpanded">
+                    <span>
+                      {{ manifestFilesExpanded ? '▾' : '▸' }}
+                      📥 Bermuda 路径下载补齐清单（{{ readinessData.manifest_found ? '来自 HANDOFF_MANIFEST' : '自动从共识抽取' }} · 必下 {{ manifestRequiredReadyCount }}/{{ manifestRequiredCount }} · 可选 {{ manifestOptionalReadyCount }}/{{ manifestOptionalCount }}）
+                    </span>
+                    <span class="xch-mono">{{ manifestFilesExpanded ? '收起' : '点击展开' }}</span>
+                  </button>
+                  <div v-if="manifestFilesExpanded" class="xch-pf-filelist">
+                    <div
+                      v-for="mf in readinessData.manifest_files"
+                      :key="mf.rel_path"
+                      class="xch-pf-frow"
+                      :class="`is-${mf.status}`"
+                    >
+                      <span class="xch-pf-fstat" :class="`is-${mf.status}`">
+                        {{ mf.status === 'ready_local' ? '✅ 本地就绪' : (mf.status === 'ready_uploaded' ? '✅ 已上传' : '⬜ 待下载') }}
+                      </span>
+                      <span class="xch-pf-fprio" :class="`is-${mf.priority}`">
+                        {{ mf.priority === 'required' ? '★ 必下' : '○ 可选' }}
+                      </span>
+                      <code class="xch-pf-fpath" :title="mf.path">{{ mf.rel_path }}</code>
+                      <span v-if="mf.source_ref" class="xch-pf-fsrc">{{ mf.source_ref }}</span>
+                      <button
+                        type="button"
+                        class="xch-mini-btn"
+                        title="复制 Bermuda 相对路径"
+                        @click="copyTextQuick(mf.rel_path, `已复制路径：${mf.rel_path}`)"
+                      >
+                        复制
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Exact Context Prompt Preview Drawer (Default Collapsed) -->
+                <div class="xch-pf-subsec">
+                  <button type="button" class="xch-fold-toggle" @click="promptPreviewExpanded = !promptPreviewExpanded">
+                    <span>
+                      {{ promptPreviewExpanded ? '▾' : '▸' }}
+                      👁 预览将发给模型的实际完整上下文（{{ (readinessData.context_stats?.prompt_chars || 0).toLocaleString() }} 字 · 最新 {{ readinessData.context_stats?.consensus_full_count || 0 }} 条共识无截断）
+                    </span>
+                    <span class="xch-mono">{{ promptPreviewExpanded ? '收起' : '展开核对' }}</span>
+                  </button>
+                  <pre v-if="promptPreviewExpanded" class="xch-code xch-code--short xch-pf-prompt-pre">{{ readinessData.preview_prompt }}</pre>
+                </div>
+              </template>
+            </div>
+
             <div class="xch-ai-actions">
               <button
                 type="button"
@@ -882,6 +1030,116 @@ let aiReviewTimer = null
 const aiReviewResult = ref(null)
 const aiReviewExpanded = ref(false)
 
+// Pre-Flight Context Readiness Indicator & Bermuda Missing-Path Radar State
+const localBermudaDir = ref('')
+try {
+  localBermudaDir.value = globalThis.localStorage?.getItem('phoenix_local_bermuda_dir_v1') || ''
+} catch { /* ignore */ }
+const includePendingBranches = ref(true)
+const includeLocalWorkspaceFiles = ref(true)
+const busyReadiness = ref(false)
+const readinessData = ref(null)
+const readinessExpanded = ref(false)
+const manifestFilesExpanded = ref(false)
+const promptPreviewExpanded = ref(false)
+let readinessDebounceTimer = null
+
+const manifestRequiredCount = computed(
+  () => (readinessData.value?.manifest_files || []).filter((f) => f.priority === 'required').length,
+)
+const manifestRequiredReadyCount = computed(
+  () => (readinessData.value?.manifest_files || []).filter((f) => f.priority === 'required' && f.status !== 'missing').length,
+)
+const manifestOptionalCount = computed(
+  () => (readinessData.value?.manifest_files || []).filter((f) => f.priority !== 'required').length,
+)
+const manifestOptionalReadyCount = computed(
+  () => (readinessData.value?.manifest_files || []).filter((f) => f.priority !== 'required' && f.status !== 'missing').length,
+)
+
+const readinessLightLabel = computed(() => {
+  const st = readinessData.value?.status
+  if (st === 'ready') return '🟢 投喂完备'
+  if (st === 'warning') return '🟡 存在缺件/提示'
+  if (st === 'blocked') return '🔴 高危漏喂/重复'
+  return '⚪ 待体检'
+})
+
+function saveLocalBermudaDirAndRefresh() {
+  try {
+    globalThis.localStorage?.setItem('phoenix_local_bermuda_dir_v1', localBermudaDir.value.trim())
+  } catch { /* ignore */ }
+  refreshReadiness()
+}
+
+function applyRecommendedFocus() {
+  const rec = readinessData.value?.recommended_focus
+  if (!rec?.candidate_id) return
+  exportCandidateId.value = rec.candidate_id
+  localNotice.value = `已将焦点节点切换至最新节点：${rec.name}`
+  scheduleReadinessRefresh()
+}
+
+async function copyTextQuick(txt, okMsg) {
+  if (!txt) return
+  try {
+    await navigator.clipboard.writeText(txt)
+    localNotice.value = okMsg || '已复制到剪贴板。'
+  } catch {
+    localError.value = '浏览器剪贴板受限，请手动复制。'
+  }
+}
+
+async function refreshReadiness() {
+  if (!props.quest?.quest_id) return
+  busyReadiness.value = true
+  try {
+    const res = await studioApi.checkExchangeReadiness(props.quest.quest_id, {
+      day_number: activeDay.value,
+      scope: reviewScope.value,
+      candidate_id: exportCandidateId.value || null,
+      raw_text: importRawText.value,
+      consensus_items: activeConsensusPayload.value,
+      files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
+      extra_instruction: reviewExtraHint.value.trim(),
+      local_bermuda_dir: localBermudaDir.value.trim(),
+      include_pending_branches: includePendingBranches.value,
+      include_local_workspace_files: includeLocalWorkspaceFiles.value,
+    })
+    readinessData.value = res
+    if (!localBermudaDir.value && res.local_bermuda_dir) {
+      localBermudaDir.value = res.local_bermuda_dir
+    }
+  } catch {
+    // Non-blocking diagnostic check
+  } finally {
+    busyReadiness.value = false
+  }
+}
+
+function scheduleReadinessRefresh() {
+  if (readinessDebounceTimer) clearTimeout(readinessDebounceTimer)
+  readinessDebounceTimer = setTimeout(() => {
+    refreshReadiness()
+  }, 260)
+}
+
+watch(
+  () => [
+    props.quest?.quest_id,
+    activeDay.value,
+    reviewScope.value,
+    exportCandidateId.value,
+    queuedFiles.value.length,
+    consensusEntries.value.length,
+    (props.checkpoints || []).length,
+  ],
+  ([qid]) => {
+    if (qid) scheduleReadinessRefresh()
+  },
+  { immediate: true },
+)
+
 const selectableReviewRoutes = computed(() => {
   const seen = new Set()
   const merged = [
@@ -959,6 +1217,7 @@ function stopAiReviewTimer() {
 
 onBeforeUnmount(() => {
   stopAiReviewTimer()
+  if (readinessDebounceTimer) clearTimeout(readinessDebounceTimer)
 })
 
 function applyAiReviewToForm() {
@@ -993,9 +1252,15 @@ async function runExchangeAiReview() {
       consensus_items: activeConsensusPayload.value,
       files: queuedFiles.value.map((f) => ({ filename: f.filename, content_base64: f.content_base64 })),
       extra_instruction: reviewExtraHint.value.trim(),
+      local_bermuda_dir: localBermudaDir.value.trim(),
+      include_pending_branches: includePendingBranches.value,
+      include_local_workspace_files: includeLocalWorkspaceFiles.value,
       timeout_seconds: 180,
     })
     aiReviewResult.value = res
+    if (res.readiness) {
+      readinessData.value = { ...(readinessData.value || {}), ...res.readiness }
+    }
     aiReviewExpanded.value = true
     if (res.mode === 'manual_packet') {
       localNotice.value = `已为 ${res.route?.route_label || '人工路线'} 生成完整红队审阅提示词包（共 ${res.context_stats?.prompt_chars || 0} 字），点击下方复制按钮即可发往该模型。`
@@ -2986,5 +3251,260 @@ function promoteToMemory(cp) {
   margin-right: 5px;
   background: var(--x-accent-soft);
   color: var(--x-accent);
+}
+
+/* Pre-Flight Context Readiness Indicator & Missing-Path Radar */
+.xch-pf-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--x-border-strong);
+  background: var(--x-surface);
+  min-width: 0;
+}
+
+.xch-pf-box.is-ready {
+  border-color: color-mix(in srgb, var(--x-go) 48%, var(--x-border));
+}
+
+.xch-pf-box.is-warning {
+  border-color: rgba(217, 119, 6, 0.55);
+}
+
+.xch-pf-box.is-blocked {
+  border-color: color-mix(in srgb, var(--x-bad) 62%, var(--x-border));
+}
+
+.xch-pf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+
+.xch-pf-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.xch-pf-light {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.xch-pf-light.is-ready {
+  background: var(--x-go-soft);
+  color: var(--x-go);
+}
+
+.xch-pf-light.is-warning {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+}
+
+.xch.is-dark .xch-pf-light.is-warning {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+}
+
+.xch-pf-light.is-blocked {
+  background: var(--x-bad-soft);
+  color: var(--x-bad);
+}
+
+.xch-pf-light.is-idle {
+  background: var(--x-surface-alt);
+  color: var(--x-muted);
+}
+
+.xch-pf-counts {
+  font-size: 11.5px;
+  color: var(--x-muted);
+}
+
+.xch-pf-counts .is-bad {
+  color: var(--x-bad);
+}
+
+.xch-pf-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.xch-pf-dir-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.xch-pf-toggles {
+  font-size: 11.5px;
+}
+
+.xch-pf-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.xch-pf-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--x-border);
+  background: var(--x-surface-alt);
+  font-size: 11.5px;
+}
+
+.xch-pf-check.is-blocker {
+  border-color: color-mix(in srgb, var(--x-bad) 45%, var(--x-border));
+  background: color-mix(in srgb, var(--x-bad-soft) 50%, var(--x-surface));
+}
+
+.xch-pf-check.is-warning {
+  border-color: rgba(217, 119, 6, 0.42);
+}
+
+.xch-pf-ck-icon {
+  font-weight: 800;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.xch-pf-check.is-ok .xch-pf-ck-icon {
+  color: var(--x-go);
+}
+
+.xch-pf-check.is-warning .xch-pf-ck-icon {
+  color: #d97706;
+}
+
+.xch-pf-check.is-blocker .xch-pf-ck-icon {
+  color: var(--x-bad);
+}
+
+.xch-pf-ck-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.xch-pf-ck-body strong {
+  color: var(--x-ink);
+  font-size: 11.5px;
+}
+
+.xch-pf-ck-body span {
+  color: var(--x-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.xch-pf-subsec {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.xch-pf-miss-cons,
+.xch-pf-filelist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.xch-pf-mc-row,
+.xch-pf-frow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--x-border);
+  background: var(--x-surface-alt);
+  font-size: 11px;
+  min-width: 0;
+}
+
+.xch-pf-mc-badge,
+.xch-pf-fstat,
+.xch-pf-fprio {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.xch-pf-fstat.is-ready_local,
+.xch-pf-fstat.is-ready_uploaded {
+  background: var(--x-go-soft);
+  color: var(--x-go);
+}
+
+.xch-pf-fstat.is-missing,
+.xch-pf-mc-badge.is-bad {
+  background: var(--x-bad-soft);
+  color: var(--x-bad);
+}
+
+.xch-pf-mc-badge.is-warn,
+.xch-pf-fprio.is-required {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+}
+
+.xch.is-dark .xch-pf-mc-badge.is-warn,
+.xch.is-dark .xch-pf-fprio.is-required {
+  color: #fbbf24;
+}
+
+.xch-pf-fprio.is-optional {
+  background: var(--x-accent-soft);
+  color: var(--x-accent);
+}
+
+.xch-pf-fpath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.xch-pf-fsrc,
+.xch-pf-mc-hint {
+  color: var(--x-muted);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xch-pf-prompt-pre {
+  max-height: 260px;
+  overflow-y: auto;
+  font-size: 11px;
 }
 </style>

@@ -91,6 +91,7 @@ export function createStudioApi(options = {}) {
     importExchange: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/import`, data, reqOptions),
     importExchangeUpload: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/upload-import`, data, reqOptions),
     auditExchangeMath: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/math-audit`, data, reqOptions),
+    checkExchangeReadiness: (questId, data = {}, reqOptions) => send('POST', `/quests/${id(questId)}/exchange/readiness-check`, data, reqOptions),
     aiReviewExchange: (questId, data = {}, reqOptions) => send(
       'POST',
       `/quests/${id(questId)}/exchange/ai-review`,

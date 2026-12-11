@@ -4164,6 +4164,172 @@ class StudioService:
         return {"checkpoint": updated}
 
     @staticmethod
+    def _memory_body(mem: dict[str, Any]) -> str:
+        return str(mem.get("summary") or mem.get("content") or "").strip()
+
+    @staticmethod
+    def _extract_bermuda_manifest_and_refs(
+        sources: list[tuple[str, str]],
+        *,
+        default_node: str = "N4",
+    ) -> dict[str, Any]:
+        """Extract structured HANDOFF_MANIFEST entries, /workspace/... paths, and #N consensus refs."""
+        manifest_entries: dict[str, dict[str, Any]] = {}
+        manifest_found = False
+        manifest_meta: dict[str, Any] = {}
+        consensus_refs: set[int] = set()
+        status_refs: set[str] = set()
+
+        def _norm_ws_path(raw_path: str, node_hint: str) -> tuple[str, str]:
+            p = str(raw_path or "").strip().strip("`'\"),.;:）】》")
+            p = p.replace("\\", "/")
+            if p.startswith("/workspace/"):
+                rel = p[len("/workspace/"):].lstrip("/")
+            elif p.startswith("workspace/"):
+                rel = p[len("workspace/"):].lstrip("/")
+            elif p.startswith("nodes/") or p.startswith("shared/") or p.startswith("reports/"):
+                rel = p.lstrip("/")
+            elif p.startswith("agents/"):
+                rel = f"nodes/{node_hint}/{p.lstrip('/')}"
+            else:
+                rel = p.lstrip("/")
+            return f"/workspace/{rel}", rel
+
+        def _register_file(raw_path: str, *, priority: str, role: str, source_ref: str, change: str = "", node_hint: str = "N4") -> None:
+            raw_clean = str(raw_path or "").strip().strip("`'\"),.;:）】》")
+            if not raw_clean or len(raw_clean) < 5:
+                return
+            # Expand Bermuda '+' shorthand like /workspace/nodes/N4/agents/N4.s3/fanno_model.py+results.md+grid_results.csv
+            expanded: list[str] = []
+            if "+" in raw_clean and "/" in raw_clean:
+                parent_dir, tail = raw_clean.rsplit("/", 1)
+                parts = [seg.strip() for seg in tail.split("+") if seg.strip()]
+                if len(parts) > 1 and all("." in seg for seg in parts):
+                    expanded = [f"{parent_dir}/{seg}" for seg in parts]
+            if not expanded:
+                expanded = [raw_clean]
+
+            for item_p in expanded:
+                full_p, rel_p = _norm_ws_path(item_p, node_hint)
+                # Infer priority if auto
+                eff_prio = priority
+                if eff_prio not in {"required", "optional"}:
+                    low = rel_p.lower()
+                    is_core = (
+                        bool(re.search(r"/(stage\d+_report|report|conclusion|phoenix_spec|handoff_manifest)[^/]*\.(md|json)$", "/" + low))
+                        and "/agents/" not in ("/" + low)
+                    )
+                    eff_prio = "required" if is_core else "optional"
+                prev = manifest_entries.get(rel_p)
+                if prev is None:
+                    manifest_entries[rel_p] = {
+                        "path": full_p,
+                        "rel_path": rel_p,
+                        "filename": rel_p.rstrip("/").rsplit("/", 1)[-1] if "/" in rel_p else rel_p,
+                        "is_dir": full_p.endswith("/"),
+                        "priority": eff_prio,
+                        "change": change,
+                        "role": role,
+                        "source_ref": source_ref,
+                    }
+                else:
+                    if eff_prio == "required":
+                        prev["priority"] = "required"
+                    if role and not prev.get("role"):
+                        prev["role"] = role
+                    if change and not prev.get("change"):
+                        prev["change"] = change
+                    if source_ref and source_ref not in str(prev.get("source_ref") or ""):
+                        prev["source_ref"] = f"{prev['source_ref']}, {source_ref}"[:80]
+
+        for src_label, text in sources:
+            if not text or not text.strip():
+                continue
+            # Detect node hint from text (prefer N4 / latest N\d+)
+            m_nodes = re.findall(r"\b(N\d+)\b", f"{src_label} {text[:400]}")
+            node_hint = m_nodes[-1] if m_nodes else default_node
+
+            # 1) Check for explicit bermuda-handoff-manifest/v1 JSON block
+            for block in re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL | re.IGNORECASE):
+                if "bermuda-handoff-manifest" not in block:
+                    continue
+                try:
+                    mobj = json.loads(block)
+                except ValueError:
+                    continue
+                if isinstance(mobj, dict) and "bermuda-handoff-manifest" in str(mobj.get("schema") or ""):
+                    manifest_found = True
+                    m_node = str(mobj.get("node_id") or node_hint)
+                    manifest_meta = {
+                        "day": mobj.get("day"),
+                        "node_id": m_node,
+                        "top_report_updated": mobj.get("top_report_updated"),
+                        "new_status_reports": mobj.get("new_status_reports") or [],
+                        "new_consensus_ids": mobj.get("new_consensus_ids") or [],
+                        "depends_on_consensus": mobj.get("depends_on_consensus") or [],
+                    }
+                    for cid in list(mobj.get("new_consensus_ids") or []) + list(mobj.get("depends_on_consensus") or []):
+                        m_c = re.search(r"(\d{1,2})", str(cid))
+                        if m_c:
+                            consensus_refs.add(int(m_c.group(1)))
+                    for sr in mobj.get("new_status_reports") or []:
+                        if str(sr).strip():
+                            status_refs.add(str(sr).strip())
+                    for fitem in mobj.get("files") or []:
+                        if isinstance(fitem, dict) and fitem.get("path"):
+                            _register_file(
+                                str(fitem["path"]),
+                                priority=str(fitem.get("priority") or "optional").lower(),
+                                role=str(fitem.get("role") or ""),
+                                change=str(fitem.get("change") or ""),
+                                source_ref="HANDOFF_MANIFEST",
+                                node_hint=m_node,
+                            )
+
+            # 2) Extract consensus #N references
+            for m_num in re.findall(r"(?<![A-Za-z0-9_])#(\d{1,2})(?!\d)", text):
+                n = int(m_num)
+                if 1 <= n <= 99:
+                    consensus_refs.add(n)
+
+            # 3) Extract status S\d+ references
+            for m_st in re.findall(r"(?<![A-Za-z0-9])(S[1-9]\d?)(?![A-Za-z0-9])", text):
+                status_refs.add(m_st)
+
+            # 4) Extract /workspace/... and agents/N... paths
+            for m_path in re.findall(
+                r"(?:/workspace/[A-Za-z0-9_./\-+]+|(?<![A-Za-z0-9_/])nodes/N\d+/[A-Za-z0-9_./\-+]+|(?<![A-Za-z0-9_/])agents/N\d+\.s\d+/[A-Za-z0-9_./\-+]*)",
+                text,
+            ):
+                _register_file(m_path, priority="auto", role="", source_ref=src_label, node_hint=node_hint)
+
+        # Sort files: required first, then missing/directories last, alphabetically
+        files_sorted = sorted(
+            manifest_entries.values(),
+            key=lambda x: (0 if x["priority"] == "required" else 1, 1 if x["is_dir"] else 0, x["rel_path"]),
+        )
+        return {
+            "manifest_found": manifest_found,
+            "manifest_meta": manifest_meta,
+            "files": files_sorted,
+            "consensus_refs": sorted(consensus_refs),
+            "status_refs": sorted(status_refs, key=lambda s: int(s[1:]) if s[1:].isdigit() else 999),
+        }
+
+    def _resolve_local_bermuda_dir(self, quest: dict[str, Any], explicit_dir: str = "") -> Path | None:
+        raw = str(explicit_dir or "").strip()
+        if raw:
+            p = Path(raw).expanduser()
+            return p.resolve() if p.exists() and p.is_dir() else None
+        # Sensible project default for the jet-skin workspace if present locally
+        title_blob = f"{quest.get('project_title') or ''} {quest.get('title') or ''}"
+        if quest.get("quest_id") == "qst_e5e9a8c495b94525b7f39808e460fcc7" or "射流蒙皮" in title_blob:
+            cand = Path(r"D:\AI_APP\02_分布式射流蒙皮可控姿态力矩\Bermuda")
+            if cand.exists() and cand.is_dir():
+                return cand.resolve()
+        return None
+
+    @staticmethod
     def _build_exchange_ai_review_prompt(
         *,
         quest: dict[str, Any],
@@ -4172,11 +4338,13 @@ class StudioService:
         memories: list[dict[str, Any]],
         checkpoints: list[dict[str, Any]],
         focus_candidate: dict[str, Any] | None,
+        pending_branches: list[dict[str, Any]],
         draft_text: str,
         draft_consensus: list[dict[str, Any]],
         draft_filenames: list[str],
+        local_workspace_docs: list[dict[str, Any]],
         extra_instruction: str,
-    ) -> str:
+    ) -> tuple[str, dict[str, Any]]:
         rev = quest.get("revision") or 1
         title = quest.get("title") or quest.get("project_title") or "未命名课题"
         objective = str(quest.get("objective") or "").strip()
@@ -4186,14 +4354,15 @@ class StudioService:
         min_margin = float((quest.get("gates") or {}).get("min_margin_pct", vcfg.get("min_margin_pct", 5.0)))
 
         lines: list[str] = [
-            "你是 Phoenix Research Studio 的资深跨学科红队审稿与物理/工程第一性原理核验专家。",
-            "请深度审阅以下外部科研平台（如阿里百慕大）的阶段性产出、共识条目与数学推导，执行严格红队挑刺与核验，",
-            f"并直接起草面向 Day {day_number + 1} 的「STOP 剪枝令」与「TARGET 次日求解靶点」反馈草稿。",
+            "你是 Phoenix Research Studio 的资深跨学科红队审稿与物理/工程首席架构师。",
+            "请深度审阅以下外部科研平台（如阿里百慕大）的阶段性产出、共识条目、本地镜像报告与数学推导，",
+            f"执行严格红队核验，并直接起草面向 Day {day_number + 1} 的高质量「STOP 剪枝令」与「TARGET 次日推进靶点」指导包。",
             "",
-            "【审核铁律】",
-            "1. 零盲信：绝不轻信报告自报结论，优先审查量纲一致、能量/动量/质量守恒、隐含假设、工艺容差裕度与遗漏的硬边界。",
-            "2. 紧扣契约：每条质疑尽量指明受影响的契约硬约束字段名（metrics.*）与数量级差距。",
-            "3. 节省 Token：STOP 剪枝令必须果断叫停已证伪、低收益或越界方向；TARGET 必须具体、可计算、给出算力分配与必填 JSON spec 指标。",
+            "【审核与推进铁律（必须同时满足严谨性与推进力）】",
+            "1. 零盲信红队核验：优先检查量纲一致、能量/动量/质量守恒、隐含假设、工艺容差裕度、面积/半展口径与待机能耗，严格区分「降阶模型数值预测」与「CFD/台架实测」。",
+            "2. 禁止“纯审计官瘫痪”：严禁建议“新增仿真 0%、暂停全部构型推进仅做台账核对”！必须清晰区分：① 已通过确定性验真的成果（明确验收）与 ② 真正卡脖子的物理/工程缺口（定向收口），确保次日算力高效向前推进。",
+            "3. 必带科学家已立项新分支：若下文第六B节列出了科学家在画布上预先立项的待推进分支（如 G.5a / G.5b），除非已被数学严格证伪，否则必须在 `target_question` 中明确安排其立项或同口径定量 PK！",
+            "4. 节省 Token 与标准交付：STOP 剪枝令果断封存已证伪/越界路线；TARGET 按 TARGET 1/2/3 写明算力占比、必填 JSON spec 字段，并提醒百慕大在结尾输出全量 `HANDOFF_MANIFEST` 路径清单。",
             "",
             f"## 一、课题目标与冻结契约（Contract v{rev}）",
             f"- 课题：{title}",
@@ -4218,32 +4387,52 @@ class StudioService:
                 "",
                 "## 二、当前选定焦点节点",
                 f"- 名称：{focus_candidate.get('name')} | 裁决：{focus_candidate.get('verdict')} | 得分：{focus_candidate.get('score')}",
-                f"- 摘要：{str(focus_candidate.get('hypothesis') or focus_candidate.get('summary') or '')[:600]}",
+                f"- 摘要：{str(focus_candidate.get('hypothesis') or focus_candidate.get('summary') or '')[:900]}",
             ])
 
         if candidates:
-            lines.extend(["", "## 三、画布最新候选验真快照（Top 8）"])
-            for c in candidates[:8]:
-                vr = c.get("verifier_result") or {}
+            lines.extend(["", "## 三、画布最新候选验真快照（Top 10）"])
+            for c in candidates[:10]:
+                vr = c.get("evaluation") or c.get("verifier_result") or {}
                 fails = "; ".join((vr.get("failure_reasons") or [])[:2])
+                r_idx = (c.get("provenance") or {}).get("round_index")
+                r_tag = f"R{r_idx} · " if r_idx else ""
                 lines.append(
-                    f"- [{c.get('verdict') or 'PENDING'} · {c.get('score', 0)}] {str(c.get('name') or '')[:90]}"
-                    + (f" | 拦截/问题：{fails[:180]}" if fails else "")
+                    f"- [{r_tag}{c.get('verdict') or 'PENDING'} · {c.get('score', 0)}] {str(c.get('name') or '')[:100]}"
+                    + (f" | 拦截/问题：{fails[:200]}" if fails else "")
                 )
 
-        pitfalls = [m for m in memories if str(m.get("kind") or "").lower() in {"pitfall", "falsified", "dead_end", "anti_pattern"}]
+        # Fix memory body lookup (summary OR content) and remove brutal 220-char truncation on recent memories!
+        pitfall_kinds = {"pitfall", "failure", "falsified", "dead_end", "anti_pattern"}
+        pitfalls = [m for m in memories if str(m.get("kind") or "").lower() in pitfall_kinds]
         cons_mems = [m for m in memories if m not in pitfalls]
+
+        consensus_full_count = 0
+        truncated_recent = 0
+
         if pitfalls:
-            lines.extend(["", "## 四、已证伪禁区 / 历史避坑（Top 8）"])
-            for m in pitfalls[:8]:
-                lines.append(f"- × {str(m.get('title') or m.get('memory_key') or '')[:90]}：{str(m.get('content') or '')[:220]}")
+            lines.extend(["", "## 四、已证伪禁区 / 历史避坑（最新 4 条详版 + 历史摘要）"])
+            for idx, m in enumerate(pitfalls[:10]):
+                body = StudioService._memory_body(m)
+                cap = 1400 if idx < 4 else 320
+                if idx < 4 and len(body) > cap:
+                    truncated_recent += 1
+                lines.append(f"- × {str(m.get('title') or m.get('memory_key') or '')[:120]}\n  {body[:cap]}")
+
         if cons_mems:
-            lines.extend(["", "## 五、已沉淀共识记忆（Top 10）"])
-            for m in cons_mems[:10]:
-                lines.append(f"- ✓ {str(m.get('title') or m.get('memory_key') or '')[:90]}：{str(m.get('content') or '')[:220]}")
+            lines.extend(["", "## 五、已沉淀共识与知识卡（最新 6 条完整保留，严禁丢数）"])
+            for idx, m in enumerate(cons_mems[:14]):
+                body = StudioService._memory_body(m)
+                cap = 2600 if idx < 6 else 360
+                if idx < 6:
+                    if len(body) <= cap:
+                        consensus_full_count += 1
+                    else:
+                        truncated_recent += 1
+                lines.append(f"- ✓ {str(m.get('title') or m.get('memory_key') or '')[:140]}\n  {body[:cap]}")
 
         lines.extend(["", f"## 六、本轮待审阅的外部产出（Day {day_number}）"])
-        budget_chars = 16000
+        budget_chars = 24000
         used_chars = 0
 
         if draft_consensus:
@@ -4252,7 +4441,7 @@ class StudioService:
                 tag = str(item.get("tag") or f"#{idx}").strip()
                 ctitle = str(item.get("title") or "").strip()
                 ctype = str(item.get("card_type") or "").strip()
-                body = str(item.get("text") or "").strip()[:800]
+                body = str(item.get("text") or "").strip()[:2200]
                 block = f"- {tag} [{ctype or '共识'}] {ctitle}\n  {body}"
                 if used_chars + len(block) > budget_chars:
                     break
@@ -4260,15 +4449,26 @@ class StudioService:
                 used_chars += len(block)
 
         if draft_text.strip():
-            rem = max(1200, min(6500, budget_chars - used_chars))
+            rem = max(1600, min(9000, budget_chars - used_chars))
             fnames = ", ".join(draft_filenames[:8]) if draft_filenames else "粘贴文本"
             lines.append(f"### 6.2 暂存报告 / 上传文件正文（{fnames}）")
             snippet = draft_text.strip()[:rem]
             lines.append(snippet)
             used_chars += len(snippet)
 
+        if local_workspace_docs:
+            lines.append(f"### 6.3 自动挂载的本地 Bermuda 镜像必下文件（{len(local_workspace_docs)} 份）")
+            for doc in local_workspace_docs[:4]:
+                rem = budget_chars - used_chars
+                if rem < 500:
+                    break
+                excerpt = str(doc.get("text") or "").strip()[: min(4000, rem)]
+                block = f"#### 本地镜像：{doc['rel_path']}\n{excerpt}"
+                lines.append(block)
+                used_chars += len(block)
+
         if checkpoints:
-            lines.append(f"### 6.3 互证台账已入库记录（{len(checkpoints)} 条）")
+            lines.append(f"### 6.4 互证台账已入库记录（{len(checkpoints)} 条）")
             for cp in checkpoints[:6]:
                 rem = budget_chars - used_chars
                 if rem < 400:
@@ -4278,7 +4478,7 @@ class StudioService:
                 cp_verdict = cp.get("verdict_state") or "PENDING"
                 claims = [str(x).strip() for x in (cp.get("claims") or [])[:6] if str(x).strip()]
                 eqs = [str(e.get("latex") or "").strip() for e in (cp.get("equations") or [])[:6] if isinstance(e, dict) and str(e.get("latex") or "").strip()]
-                raw_excerpt = str(cp.get("content") or cp.get("summary") or "").strip()[: min(2400, rem)]
+                raw_excerpt = str(cp.get("content") or cp.get("summary") or "").strip()[: min(4500, rem)]
                 chunk_lines = [f"#### [Day {cp_day} · {cp_verdict}] {cp_title}"]
                 if claims:
                     chunk_lines.append("核心主张：" + " | ".join(claims))
@@ -4290,6 +4490,12 @@ class StudioService:
                 lines.append(block)
                 used_chars += len(block)
 
+        if pending_branches:
+            lines.extend(["", "## 六B、科学家已立项待推进的新分支（次日 TARGET 必含项）"])
+            for pb in pending_branches[:6]:
+                pb_hyp = str(pb.get("hypothesis") or pb.get("summary") or "").strip()[:600]
+                lines.append(f"- [R{pb.get('round_index', '?')} · PENDING] {pb.get('name')}：{pb_hyp}")
+
         if extra_instruction.strip():
             lines.extend(["", "## 七、科学家特别关注的审核重点", extra_instruction.strip()])
 
@@ -4299,9 +4505,9 @@ class StudioService:
             "请只输出严格合法的 JSON（用 ```json ... ``` 包裹），字段定义如下：",
             "```json",
             "{",
-            '  "executive_summary": "2-4句精炼总评：本轮核心进展、已证实部分、最致命的红队隐患与整体方向判断",',
+            '  "executive_summary": "2-4句精炼总评：明确区分①已通过契约验收的里程碑、②最核心的红队物理/工程缺口、③明日明确推进主线",',
             '  "consensus_comprehension": [',
-            '    {"tag": "#10", "title": "共识短标题", "meaning": "第一性原理物理/逻辑实质解读", "trust_level": "verified|conditional|disputed|falsified", "evidence_note": "适用条件或边界约束"}',
+            '    {"tag": "#18", "title": "共识短标题", "meaning": "第一性原理物理/逻辑实质解读", "trust_level": "verified|conditional|disputed|falsified", "evidence_note": "适用条件或边界约束"}',
             "  ],",
             '  "redteam_findings": [',
             '    {"severity": "critical|warning|info", "title": "抓出的具体漏洞/隐藏假设/量纲风险", "detail": "定量推导或工程核验依据", "affected_metric": "对应契约字段名或空串"}',
@@ -4313,12 +4519,20 @@ class StudioService:
             '    "STOP 具体叫停项1（注明为何停以节省明日 Token）",',
             '    "STOP 具体叫停项2"',
             "  ],",
-            f'  "target_question": "面向 Day {day_number + 1} 的完整 TARGET 校正与求解指令（分 TARGET 1/2/3、含算力占比、支持 LaTeX 公式并明确要求输出契约全部必填 JSON spec 指标）",',
+            f'  "target_question": "面向 Day {day_number + 1} 的完整清晰 TARGET 推进指令（严格按 TARGET 1 / TARGET 2 / TARGET 3 分配算力占比，既包含遗留缺口收口又包含第六B节待推进新分支，要求交付契约全部必填 JSON spec 与全量 HANDOFF_MANIFEST）",',
             '  "suggested_focus_title": "建议明日聚焦的主干方向标题"',
             "}",
             "```",
         ])
-        return "\n".join(lines)
+        prompt = "\n".join(lines)
+        meta = {
+            "prompt_chars": len(prompt),
+            "consensus_full_count": consensus_full_count,
+            "consensus_total": len(cons_mems),
+            "truncated_recent_consensus": truncated_recent,
+            "local_files_auto_loaded": [d["rel_path"] for d in local_workspace_docs],
+        }
+        return prompt, meta
 
     @staticmethod
     def _parse_exchange_ai_review_output(raw_text: str) -> tuple[dict[str, Any], str]:
@@ -4433,6 +4647,519 @@ class StudioService:
         }
         return normalized, parse_mode
 
+    def _prepare_exchange_review_bundle(
+        self,
+        quest_id: str,
+        *,
+        day_number: int = 1,
+        scope: str = "both",
+        checkpoint_ids: list[str] | None = None,
+        candidate_id: str | None = None,
+        raw_text: str = "",
+        consensus_items: list[dict[str, Any]] | None = None,
+        files: list[dict[str, Any]] | None = None,
+        extra_instruction: str = "",
+        local_bermuda_dir: str = "",
+        include_pending_branches: bool = True,
+        include_local_workspace_files: bool = True,
+        allow_empty: bool = False,
+    ) -> dict[str, Any]:
+        """Shared Pre-Flight readiness + context bundle builder used by BOTH the Readiness Radar
+        and actual multi-model AI red-team invocation (zero divergence between preview and dispatch)."""
+        detail = self.get_quest_detail(quest_id)
+        quest = detail["quest"]
+        candidates = detail["candidates"]
+        memories = detail["memories"]
+        eff_day = max(1, int(day_number or 1))
+        eff_scope = scope if scope in {"ledger", "draft", "both"} else "both"
+
+        with self.store._connection() as conn:
+            _ensure_schema(conn)
+            all_checkpoints = list_exchange_checkpoints(conn, quest_id, limit=80)
+
+        inbound_all = [cp for cp in all_checkpoints if cp.get("direction") == "FORWARD_DERIVATION_IN"]
+        day_hits = [cp for cp in inbound_all if int(cp.get("day_number") or 0) == eff_day]
+        day_fallback_used = False
+        selected_checkpoints: list[dict[str, Any]] = []
+        if checkpoint_ids:
+            wanted = {str(x).strip() for x in checkpoint_ids if str(x).strip()}
+            selected_checkpoints = [cp for cp in all_checkpoints if cp.get("checkpoint_id") in wanted]
+        elif eff_scope in {"ledger", "both"}:
+            if day_hits:
+                selected_checkpoints = day_hits
+            elif inbound_all:
+                selected_checkpoints = inbound_all[:3]
+                day_fallback_used = True
+
+        draft_text = ""
+        draft_filenames: list[str] = []
+        draft_file_hashes: list[dict[str, str]] = []
+        draft_consensus = [
+            it for it in (consensus_items or [])
+            if isinstance(it, dict) and (str(it.get("text") or "").strip() or str(it.get("title") or "").strip())
+        ]
+        if eff_scope in {"draft", "both"} and (files or str(raw_text or "").strip() or draft_consensus):
+            merged_text, _eqs, _tbls, _props, attachments, _decoded = self._decode_uploaded_batch(
+                files or [],
+                raw_text=str(raw_text or ""),
+                consensus_items=draft_consensus,
+            )
+            draft_text = merged_text
+            draft_filenames = [str(a.get("filename") or "") for a in attachments if a.get("filename")]
+            for a in attachments:
+                asha = str(a.get("file_sha256") or a.get("sha256") or "").strip()
+                if a.get("filename") and asha:
+                    draft_file_hashes.append({"filename": str(a["filename"]), "sha256": asha})
+
+        # ── 1) SHA-256 Duplicate Old-File Detector ──
+        prior_sha_map: dict[str, dict[str, Any]] = {}
+        for cp in inbound_all:
+            cp_sha = str(cp.get("content_sha256") or "").strip()
+            cp_day = int(cp.get("day_number") or 0)
+            if cp_sha and cp_day < eff_day and cp_sha not in prior_sha_map:
+                prior_sha_map[cp_sha] = {"checkpoint_id": cp.get("checkpoint_id"), "day": cp_day, "title": cp.get("title") or ""}
+            for att in cp.get("attachments") or []:
+                asha = str(att.get("file_sha256") or att.get("sha256") or "").strip()
+                if asha and cp_day < eff_day and asha not in prior_sha_map:
+                    prior_sha_map[asha] = {"checkpoint_id": cp.get("checkpoint_id"), "day": cp_day, "title": att.get("filename") or cp.get("title") or ""}
+
+        duplicate_alerts: list[dict[str, Any]] = []
+        for item in draft_file_hashes:
+            hit = prior_sha_map.get(item["sha256"])
+            if hit:
+                duplicate_alerts.append({
+                    "filename": item["filename"],
+                    "sha256": item["sha256"][:12],
+                    "matches_day": hit["day"],
+                    "matches_title": hit["title"],
+                    "message": f"上传文件 `{item['filename']}` 与 Day {hit['day']} 已入库的「{hit['title'][:40]}」字节 100% 相同（SHA {item['sha256'][:10]}），可能未从 Bermuda 导出最新文件！",
+                })
+        # Also detect duplicate between selected checkpoints and earlier checkpoints
+        seen_cp_shas: dict[str, dict[str, Any]] = {}
+        for cp in sorted(inbound_all, key=lambda x: (int(x.get("day_number") or 0), str(x.get("created_at") or ""))):
+            csha = str(cp.get("content_sha256") or "").strip()
+            if not csha:
+                continue
+            if csha in seen_cp_shas and cp in selected_checkpoints:
+                prev = seen_cp_shas[csha]
+                duplicate_alerts.append({
+                    "filename": str(cp.get("title") or cp.get("checkpoint_id")),
+                    "sha256": csha[:12],
+                    "matches_day": prev["day"],
+                    "matches_title": prev["title"],
+                    "message": f"台账记录「{str(cp.get('title') or '')[:36]}」与 Day {prev['day']} 记录字节完全一致，已标注防重复审阅。",
+                })
+            else:
+                seen_cp_shas[csha] = {"day": int(cp.get("day_number") or 0), "title": str(cp.get("title") or "")}
+
+        # ── 2) Resolve Local Bermuda Mirror Directory (Read-Only) ──
+        local_dir = self._resolve_local_bermuda_dir(quest, local_bermuda_dir)
+
+        # Collect text sources for Bermuda HANDOFF_MANIFEST & /workspace/ path scanning
+        scan_sources: list[tuple[str, str]] = []
+        if draft_text.strip():
+            scan_sources.append(("当前暂存", draft_text))
+        for dc in draft_consensus:
+            scan_sources.append((str(dc.get("tag") or "暂存共识"), f"{dc.get('title') or ''}\n{dc.get('text') or ''}"))
+        for cp in selected_checkpoints:
+            scan_sources.append((f"Day {cp.get('day_number') or eff_day} 台账", f"{cp.get('title') or ''}\n{cp.get('content') or cp.get('summary') or ''}"))
+        # Also scan latest 12 stored consensus memories, local manifests/*.json, and latest 6 local 共识池/*.md files
+        for m in memories[:12]:
+            m_title = str(m.get("title") or "")
+            m_tag_m = re.match(r"^(#\d{1,2})\b", m_title.strip())
+            lbl = m_tag_m.group(1) if m_tag_m else m_title[:18]
+            scan_sources.append((lbl, f"{m_title}\n{self._memory_body(m)}"))
+        if local_dir is not None:
+            mdir = local_dir / "manifests"
+            if mdir.exists() and mdir.is_dir():
+                for mf in sorted(mdir.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:2]:
+                    try:
+                        scan_sources.insert(0, (mf.name, f"```json\n{mf.read_text(encoding='utf-8', errors='replace')}\n```"))
+                    except OSError:
+                        pass
+            pool_dir = local_dir / "共识池"
+            if pool_dir.exists() and pool_dir.is_dir():
+                pool_files = sorted(
+                    [pf for pf in pool_dir.glob("*.md") if pf.is_file()],
+                    key=lambda x: int(re.match(r"^#(\d{1,2})\b", x.name.strip()).group(1)) if re.match(r"^#(\d{1,2})\b", x.name.strip()) else 0,
+                    reverse=True,
+                )[:6]
+                for pf in pool_files:
+                    try:
+                        m_pt = re.match(r"^(#\d{1,2})\b", pf.name.strip())
+                        plbl = m_pt.group(1) if m_pt else pf.name[:16]
+                        scan_sources.append((plbl, pf.read_text(encoding="utf-8", errors="replace")[:8000]))
+                    except OSError:
+                        pass
+
+        extracted = self._extract_bermuda_manifest_and_refs(scan_sources)
+
+        # ── 3) Match Manifest / Referenced /workspace/... Files Against Local Mirror & Uploads ──
+        uploaded_name_set = {Path(fn).name.lower() for fn in draft_filenames}
+        for cp in selected_checkpoints:
+            for att in cp.get("attachments") or []:
+                if att.get("filename"):
+                    uploaded_name_set.add(Path(str(att["filename"])).name.lower())
+
+        ambiguous_names = {"results.md", "results.json", "summary.md", "notes.md", "output.txt", "run.log"}
+        manifest_files: list[dict[str, Any]] = []
+        local_workspace_docs: list[dict[str, Any]] = []
+        for fentry in extracted["files"]:
+            rel_p = fentry["rel_path"]
+            fname_low = fentry["filename"].lower()
+            status = "missing"
+            local_match: Path | None = None
+            local_size = 0
+
+            if local_dir is not None:
+                cands = [
+                    local_dir / "workspace" / rel_p,
+                    local_dir / rel_p,
+                ]
+                if "manifest" in fname_low:
+                    cands.append(local_dir / "manifests" / fentry["filename"])
+                for cand_p in cands:
+                    try:
+                        resolved = cand_p.resolve()
+                        if not resolved.is_relative_to(local_dir):
+                            continue
+                    except (OSError, ValueError):
+                        continue
+                    if fentry["is_dir"]:
+                        if resolved.exists() and resolved.is_dir() and any(resolved.iterdir()):
+                            local_match = resolved
+                            status = "ready_local"
+                            break
+                    elif resolved.exists() and resolved.is_file():
+                        local_match = resolved
+                        local_size = resolved.stat().st_size
+                        status = "ready_local"
+                        break
+
+            if status == "missing" and not fentry["is_dir"] and fname_low not in ambiguous_names and fname_low in uploaded_name_set:
+                status = "ready_uploaded"
+
+            # Auto-load required local text/json files into model context if enabled
+            if (
+                include_local_workspace_files
+                and status == "ready_local"
+                and local_match is not None
+                and not fentry["is_dir"]
+                and fentry["priority"] == "required"
+                and local_match.suffix.lower() in {".md", ".json", ".txt", ".csv"}
+                and len(local_workspace_docs) < 4
+            ):
+                try:
+                    txt = local_match.read_text(encoding="utf-8", errors="replace")[:5000]
+                    if txt.strip():
+                        local_workspace_docs.append({"rel_path": rel_p, "text": txt, "size_bytes": local_size})
+                except OSError:
+                    pass
+
+            manifest_files.append({
+                **fentry,
+                "status": status,
+                "local_path": str(local_match) if local_match is not None else "",
+                "local_size_bytes": local_size,
+            })
+
+        # ── 4) Consensus #N Dependency Chain Completeness Check ──
+        phoenix_consensus_nums: set[int] = set()
+        for m in memories:
+            t_str = str(m.get("title") or "").strip()
+            m_head = re.match(r"^#(\d{1,2})\b", t_str)
+            if m_head:
+                phoenix_consensus_nums.add(int(m_head.group(1)))
+            for tg in m.get("tags") or []:
+                m_tg = re.match(r"^#?(\d{1,2})$", str(tg).strip())
+                if m_tg:
+                    phoenix_consensus_nums.add(int(m_tg.group(1)))
+        for dc in draft_consensus:
+            m_dc = re.search(r"(\d{1,2})", str(dc.get("tag") or ""))
+            if m_dc:
+                phoenix_consensus_nums.add(int(m_dc.group(1)))
+
+        local_pool_nums: dict[int, str] = {}
+        if local_dir is not None:
+            pool_dir = local_dir / "共识池"
+            if pool_dir.exists() and pool_dir.is_dir():
+                for pf in pool_dir.iterdir():
+                    if pf.is_file():
+                        m_pf = re.match(r"^#(\d{1,2})\b", pf.name.strip())
+                        if m_pf:
+                            local_pool_nums[int(m_pf.group(1))] = pf.name
+
+        missing_consensus: list[dict[str, Any]] = []
+        for n in extracted["consensus_refs"]:
+            if n not in phoenix_consensus_nums:
+                if n in local_pool_nums:
+                    missing_consensus.append({
+                        "tag": f"#{n}",
+                        "status": "local_only_not_imported",
+                        "local_filename": local_pool_nums[n],
+                        "hint": f"已在本地 共识池\\{local_pool_nums[n]} 中，尚未导入 Phoenix 共识池",
+                    })
+                else:
+                    missing_consensus.append({
+                        "tag": f"#{n}",
+                        "status": "missing_from_bermuda",
+                        "local_filename": "",
+                        "hint": f"被正文引用但未在 Phoenix 与本地 共识池\\ 中找到，请从 Bermuda 共识池下载 #{n}",
+                    })
+
+        # ── 5) Focus Node Staleness & Pending Scientist Branches ──
+        def _cand_round(c: dict[str, Any]) -> int:
+            return max(1, int((c.get("provenance") or {}).get("round_index") or 1))
+
+        max_round = max((_cand_round(c) for c in candidates), default=1)
+        focus_candidate = next((c for c in candidates if c.get("candidate_id") == candidate_id), None) if candidate_id else None
+        # Recommend latest GO or highest-round living candidate
+        living_cands = [c for c in candidates if str(c.get("verdict") or "").upper() not in {"NO_EFFECT", "FAIL_CLOSED"}]
+        rec_sorted = sorted(
+            living_cands or candidates,
+            key=lambda c: (
+                1 if str(c.get("verdict") or "").upper() == "GO" and _cand_round(c) >= max_round - 1 else 0,
+                _cand_round(c),
+                float(c.get("score") or 0.0),
+            ),
+            reverse=True,
+        )
+        recommended_focus = None
+        if rec_sorted:
+            top_c = rec_sorted[0]
+            recommended_focus = {
+                "candidate_id": top_c.get("candidate_id"),
+                "name": top_c.get("name"),
+                "verdict": top_c.get("verdict") or "PENDING",
+                "round_index": _cand_round(top_c),
+            }
+        focus_is_stale = bool(
+            focus_candidate
+            and recommended_focus
+            and (_cand_round(focus_candidate) <= max_round - 2)
+        )
+
+        # Queued PENDING frontier branches (e.g., G.5a / G.5b)
+        pending_branches: list[dict[str, Any]] = []
+        if include_pending_branches:
+            pending_sorted = sorted(
+                [c for c in candidates if str(c.get("verdict") or "PENDING").upper() == "PENDING"],
+                key=lambda c: (_cand_round(c), str(c.get("created_at") or "")),
+                reverse=True,
+            )
+            for pc in pending_sorted[:6]:
+                if _cand_round(pc) >= max(2, max_round - 1):
+                    pending_branches.append({
+                        "candidate_id": pc.get("candidate_id"),
+                        "name": pc.get("name"),
+                        "round_index": _cand_round(pc),
+                        "hypothesis": str(pc.get("hypothesis") or pc.get("summary") or "")[:600],
+                    })
+
+        has_any_material = bool(selected_checkpoints or draft_text.strip() or draft_consensus or local_workspace_docs)
+        if not has_any_material and not allow_empty:
+            raise _err(
+                "empty_review_context",
+                "当前没有可供模型审阅的材料：请先在左侧拖入报告/共识文件，或切换至已有入库记录的 Day 轮次。",
+                422,
+            )
+
+        prompt, prompt_meta = self._build_exchange_ai_review_prompt(
+            quest=quest,
+            day_number=eff_day,
+            candidates=candidates,
+            memories=memories,
+            checkpoints=selected_checkpoints,
+            focus_candidate=focus_candidate,
+            pending_branches=pending_branches,
+            draft_text=draft_text,
+            draft_consensus=draft_consensus,
+            draft_filenames=draft_filenames,
+            local_workspace_docs=local_workspace_docs,
+            extra_instruction=str(extra_instruction or ""),
+        )
+
+        # ── 6) Synthesize 5-Check Pre-Flight Traffic Light ──
+        req_files = [f for f in manifest_files if f["priority"] == "required"]
+        req_missing = [f for f in req_files if f["status"] == "missing"]
+        opt_files = [f for f in manifest_files if f["priority"] != "required"]
+        opt_ready = [f for f in opt_files if f["status"] != "missing"]
+
+        checks: list[dict[str, Any]] = []
+        # Check A: Duplicate SHA-256
+        if duplicate_alerts:
+            checks.append({
+                "id": "duplicate_sha",
+                "severity": "blocker",
+                "title": f"重复旧文档拦截（{len(duplicate_alerts)} 处）",
+                "detail": duplicate_alerts[0]["message"],
+            })
+        else:
+            checks.append({
+                "id": "duplicate_sha",
+                "severity": "ok",
+                "title": "无重复旧版文档",
+                "detail": "SHA-256 校验通过，未混入前几日相同旧报告。",
+            })
+
+        # Check B: Consensus Chain
+        if missing_consensus:
+            tags_txt = ", ".join(m["tag"] for m in missing_consensus[:8])
+            checks.append({
+                "id": "consensus_refs",
+                "severity": "blocker",
+                "title": f"前置共识断链（缺 {len(missing_consensus)} 条：{tags_txt}）",
+                "detail": missing_consensus[0]["hint"],
+            })
+        else:
+            checks.append({
+                "id": "consensus_refs",
+                "severity": "ok",
+                "title": f"共识依赖链完整（{len(extracted['consensus_refs'])} 条引用全齐）",
+                "detail": f"最新 {prompt_meta['consensus_full_count']} 条共识已全文无截断纳入上下文。",
+            })
+
+        # Check C: Workspace Required & Optional File Radar
+        if req_missing:
+            miss_names = ", ".join(f["rel_path"] for f in req_missing[:3])
+            checks.append({
+                "id": "workspace_files",
+                "severity": "warning",
+                "title": f"Bermuda 必下文件缺 {len(req_missing)}/{len(req_files)} 份（可选已就绪 {len(opt_ready)}/{len(opt_files)}）",
+                "detail": f"请从 Bermuda「文件」页签补下至本地镜像目录：{miss_names}",
+            })
+        elif manifest_files:
+            checks.append({
+                "id": "workspace_files",
+                "severity": "ok",
+                "title": f"核心交付文件就绪（必下 {len(req_files)}/{len(req_files)} · 可选 {len(opt_ready)}/{len(opt_files)}）",
+                "detail": f"本地镜像目录：{str(local_dir) if local_dir else '未绑定（按上传文件匹配）'}",
+            })
+        else:
+            checks.append({
+                "id": "workspace_files",
+                "severity": "ok",
+                "title": "未检测到未下载的外部工作区路径",
+                "detail": "等待 Bermuda 输出 HANDOFF_MANIFEST 或 /workspace/ 路径引用。",
+            })
+
+        # Check D: Day Alignment
+        if not has_any_material:
+            checks.append({
+                "id": "day_alignment",
+                "severity": "blocker",
+                "title": f"Day {eff_day} 暂无可审阅材料",
+                "detail": "请先在左侧拖入报告/共识，或切换至已有入库记录的 Day 轮次。",
+            })
+        elif day_fallback_used:
+            checks.append({
+                "id": "day_alignment",
+                "severity": "warning",
+                "title": f"Day {eff_day} 尚无新入库（已回退旧日台账）",
+                "detail": f"当前 Day {eff_day} 无入库报告，审阅将读取前几日台账；若新文件导错了 Day 轮次请核对。",
+            })
+        else:
+            checks.append({
+                "id": "day_alignment",
+                "severity": "ok",
+                "title": f"Day {eff_day} 轮次对齐（台账 {len(selected_checkpoints)} 条 + 暂存 {len(draft_filenames)} 文件）",
+                "detail": f"共组装 {prompt_meta['prompt_chars']:,} 字符完整上下文。",
+            })
+
+        # Check E: Focus Node & Pending New Branches
+        if focus_is_stale:
+            checks.append({
+                "id": "focus_and_pending",
+                "severity": "warning",
+                "title": f"焦点节点滞后（当前 R{_cand_round(focus_candidate)} vs 最新 R{max_round}）",
+                "detail": f"建议切换焦点至最新节点「{recommended_focus['name'][:44]}」；已自动附带 {len(pending_branches)} 个待推进新分支。",
+            })
+        else:
+            pb_note = f"已自动挂载 {len(pending_branches)} 个待推进新分支（" + "、".join(p["name"][:18] for p in pending_branches[:3]) + "）" if pending_branches else "无额外待立项分支"
+            checks.append({
+                "id": "focus_and_pending",
+                "severity": "ok",
+                "title": f"焦点对齐 · {len(pending_branches)} 个待立项新分支已挂入",
+                "detail": pb_note,
+            })
+
+        has_blocker = any(c["severity"] == "blocker" for c in checks)
+        has_warning = any(c["severity"] == "warning" for c in checks)
+        if has_blocker:
+            overall_status = "blocked"
+            status_label = "高危漏喂/重复旧档 · 建议先补齐再派发"
+        elif has_warning:
+            overall_status = "warning"
+            status_label = "存在缺件或焦点滞后 · 可先补齐后派发"
+        else:
+            overall_status = "ready"
+            status_label = "投喂完备 · 可放心派发指定模型"
+
+        context_stats = {
+            "day_number": eff_day,
+            "scope": eff_scope,
+            "contract_revision": quest.get("revision") or 1,
+            "checkpoints_reviewed": len(selected_checkpoints),
+            "checkpoint_titles": [str(cp.get("title") or cp.get("checkpoint_id") or "") for cp in selected_checkpoints[:6]],
+            "draft_files_count": len(draft_filenames),
+            "draft_filenames": draft_filenames[:8],
+            "consensus_items_count": len(draft_consensus),
+            **prompt_meta,
+        }
+        readiness = {
+            "quest_id": quest_id,
+            "status": overall_status,
+            "status_label": status_label,
+            "local_bermuda_dir": str(local_dir) if local_dir else "",
+            "manifest_found": extracted["manifest_found"],
+            "manifest_meta": extracted["manifest_meta"],
+            "checks": checks,
+            "missing_consensus": missing_consensus,
+            "manifest_files": manifest_files,
+            "duplicate_alerts": duplicate_alerts,
+            "recommended_focus": recommended_focus,
+            "focus_is_stale": focus_is_stale,
+            "pending_branches": pending_branches,
+            "context_stats": context_stats,
+            "preview_prompt": prompt,
+        }
+        return {"prompt": prompt, "context_stats": context_stats, "readiness": readiness, "eff_day": eff_day}
+
+    def inspect_research_exchange_readiness(
+        self,
+        quest_id: str,
+        *,
+        day_number: int = 1,
+        scope: str = "both",
+        checkpoint_ids: list[str] | None = None,
+        candidate_id: str | None = None,
+        raw_text: str = "",
+        consensus_items: list[dict[str, Any]] | None = None,
+        files: list[dict[str, Any]] | None = None,
+        extra_instruction: str = "",
+        local_bermuda_dir: str = "",
+        include_pending_branches: bool = True,
+        include_local_workspace_files: bool = True,
+    ) -> dict[str, Any]:
+        """Pre-Flight completeness radar: scans HANDOFF_MANIFEST, /workspace/ paths, #N consensus chain,
+        SHA-256 duplicates, stale focus, and exact prompt preview before invoking any LLM."""
+        bundle = self._prepare_exchange_review_bundle(
+            quest_id,
+            day_number=day_number,
+            scope=scope,
+            checkpoint_ids=checkpoint_ids,
+            candidate_id=candidate_id,
+            raw_text=raw_text,
+            consensus_items=consensus_items,
+            files=files,
+            extra_instruction=extra_instruction,
+            local_bermuda_dir=local_bermuda_dir,
+            include_pending_branches=include_pending_branches,
+            include_local_workspace_files=include_local_workspace_files,
+            allow_empty=True,
+        )
+        return bundle["readiness"]
+
     def review_research_exchange_with_model(
         self,
         quest_id: str,
@@ -4446,75 +5173,34 @@ class StudioService:
         consensus_items: list[dict[str, Any]] | None = None,
         files: list[dict[str, Any]] | None = None,
         extra_instruction: str = "",
+        local_bermuda_dir: str = "",
+        include_pending_branches: bool = True,
+        include_local_workspace_files: bool = True,
         timeout_seconds: int = 180,
         actor: str = "local_owner",
     ) -> dict[str, Any]:
         """Use any configured Studio model route (GPT/DeepSeek/Qwen/manual Gemini) to red-team review
         imported Bermuda logs & consensus points and auto-draft right-column STOP/TARGET feedback."""
         route = self._find_route(route_id)
-        detail = self.get_quest_detail(quest_id)
-        quest = detail["quest"]
-        candidates = detail["candidates"]
-        memories = detail["memories"]
-        eff_day = max(1, int(day_number or 1))
-        eff_scope = scope if scope in {"ledger", "draft", "both"} else "both"
-
-        with self.store._connection() as conn:
-            _ensure_schema(conn)
-            all_checkpoints = list_exchange_checkpoints(conn, quest_id, limit=80)
-
-        selected_checkpoints: list[dict[str, Any]] = []
-        if checkpoint_ids:
-            wanted = {str(x).strip() for x in checkpoint_ids if str(x).strip()}
-            selected_checkpoints = [cp for cp in all_checkpoints if cp.get("checkpoint_id") in wanted]
-        elif eff_scope in {"ledger", "both"}:
-            inbound = [cp for cp in all_checkpoints if cp.get("direction") == "FORWARD_DERIVATION_IN"]
-            day_hits = [cp for cp in inbound if int(cp.get("day_number") or 0) == eff_day]
-            selected_checkpoints = day_hits if day_hits else inbound[:3]
-
-        draft_text = ""
-        draft_filenames: list[str] = []
-        draft_consensus = [it for it in (consensus_items or []) if isinstance(it, dict) and (str(it.get("text") or "").strip() or str(it.get("title") or "").strip())]
-        if eff_scope in {"draft", "both"} and (files or str(raw_text or "").strip() or draft_consensus):
-            merged_text, _eqs, _tbls, _props, attachments, _decoded = self._decode_uploaded_batch(
-                files or [],
-                raw_text=str(raw_text or ""),
-                consensus_items=draft_consensus,
-            )
-            draft_text = merged_text
-            draft_filenames = [str(a.get("filename") or "") for a in attachments if a.get("filename")]
-
-        if not selected_checkpoints and not draft_text.strip() and not draft_consensus:
-            raise _err(
-                "empty_review_context",
-                "当前没有可供模型审阅的材料：请先在左侧拖入报告/共识文件，或切换至已有入库记录的 Day 轮次。",
-                422,
-            )
-
-        focus_candidate = next((c for c in candidates if c.get("candidate_id") == candidate_id), None) if candidate_id else None
-        prompt = self._build_exchange_ai_review_prompt(
-            quest=quest,
-            day_number=eff_day,
-            candidates=candidates,
-            memories=memories,
-            checkpoints=selected_checkpoints,
-            focus_candidate=focus_candidate,
-            draft_text=draft_text,
-            draft_consensus=draft_consensus,
-            draft_filenames=draft_filenames,
-            extra_instruction=str(extra_instruction or ""),
+        bundle = self._prepare_exchange_review_bundle(
+            quest_id,
+            day_number=day_number,
+            scope=scope,
+            checkpoint_ids=checkpoint_ids,
+            candidate_id=candidate_id,
+            raw_text=raw_text,
+            consensus_items=consensus_items,
+            files=files,
+            extra_instruction=extra_instruction,
+            local_bermuda_dir=local_bermuda_dir,
+            include_pending_branches=include_pending_branches,
+            include_local_workspace_files=include_local_workspace_files,
+            allow_empty=False,
         )
-        context_stats = {
-            "day_number": eff_day,
-            "scope": eff_scope,
-            "contract_revision": quest.get("revision") or 1,
-            "checkpoints_reviewed": len(selected_checkpoints),
-            "checkpoint_titles": [str(cp.get("title") or cp.get("checkpoint_id") or "") for cp in selected_checkpoints[:6]],
-            "draft_files_count": len(draft_filenames),
-            "draft_filenames": draft_filenames[:8],
-            "consensus_items_count": len(draft_consensus),
-            "prompt_chars": len(prompt),
-        }
+        prompt = bundle["prompt"]
+        context_stats = bundle["context_stats"]
+        eff_day = bundle["eff_day"]
+        readiness_summary = {k: v for k, v in bundle["readiness"].items() if k != "preview_prompt"}
 
         if route["dispatch_mode"] == "manual_handoff":
             return {
@@ -4529,6 +5215,7 @@ class StudioService:
                     "actual_model_display": "人工接手",
                 },
                 "context_stats": context_stats,
+                "readiness": readiness_summary,
                 "manual_prompt": prompt,
                 "review": None,
             }
@@ -4558,6 +5245,7 @@ class StudioService:
                 "receipt_id": receipt.get("receipt_id"),
             },
             "context_stats": context_stats,
+            "readiness": readiness_summary,
             "review": review_obj,
         }
 

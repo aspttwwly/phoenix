@@ -566,7 +566,124 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
             m_body = r_manual.json()
             self.assertEqual(m_body["mode"], "manual_packet")
             self.assertEqual(len(calls), prev_calls)
-            self.assertIn("审核铁律", m_body["manual_prompt"])
+            self.assertIn("审核与推进铁律", m_body["manual_prompt"])
+
+    def test_exchange_readiness_radar_manifest_and_zero_truncation(self):
+        from fastapi.testclient import TestClient
+        from collaboration.studio_service import StudioService
+        from web.api.app import app
+        from web.api.routers.collaboration import get_collaboration_store
+        from web.api.routers.studio import get_studio_service
+
+        svc = StudioService(self.store, Path(__file__).resolve().parents[1])
+        q = svc.create_quest(title="Pre-Flight 缺件路径雷达测试", domain="physics", template_id="physics_envelope_inverse")
+        qid = q["quest_id"]
+
+        # Create an old round-1 candidate + a latest round-6 GO + a round-7 PENDING branch (G.5a)
+        c_old = svc.create_manual_candidate(qid, name="旧节点 #7", trunk_label="旧主干", round_index=1, hypothesis="旧基线", auto_verify=False)["candidate"]
+        c_new = svc.create_manual_candidate(qid, name="G.3 最新方案", trunk_label="M2主攻", round_index=6, hypothesis="11km 冷涵道比例阀", verdict_hint="GO", auto_verify=False)["candidate"]
+        c_pending = svc.create_manual_candidate(qid, name="G.5a 双向吹吸同口换向", trunk_label="M2主攻", round_index=7, hypothesis="待立项同口径 PK 分支", verdict_hint="PENDING", auto_verify=False)["candidate"]
+
+        # Create a long (>600 chars) consensus memory #18 so we verify ZERO 220-char truncation!
+        long_marker = "UNIQUE_FULL_BODY_MARKER_8862_NO_TRUNCATION"
+        long_body = ("详细推导：" + ("11km 冷涵道 PR=2.5 可压缩计算链。" * 25) + f" {long_marker}")
+        svc.create_memory(
+            kind="finding",
+            domain="physics",
+            quest_id=qid,
+            title="#18 契约v6终版裁决 G.3 GO",
+            summary=long_body,
+            tags=["#18"],
+        )
+
+        # Build a temporary 1:1 local Bermuda mirror directory
+        mirror_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(mirror_tmp.cleanup)
+        local_mirror = Path(mirror_tmp.name) / "BermudaMirror"
+        (local_mirror / "共识池").mkdir(parents=True)
+        (local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s3").mkdir(parents=True)
+        (local_mirror / "共识池" / "#14 · N4 · 统一设计点.md").write_text("#14 local file", encoding="utf-8")
+        (local_mirror / "workspace" / "nodes" / "N4" / "stage2_report.md").write_text(
+            "# Stage 2 Report\nLOCAL_MIRROR_STAGE2_REPORT_CONTENT_9911", encoding="utf-8"
+        )
+        (local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s3" / "fanno_model.py").write_text("# fanno", encoding="utf-8")
+
+        # Seed Day 4 inbound checkpoint with a known file content to test SHA-256 duplicate blocking
+        old_doc = b"# Legacy Round-2 Report V1\nExactly identical bytes from Day 4."
+        svc.import_research_exchange_upload(
+            qid,
+            files=[{"filename": "V1_20261209.md", "content_base64": base64.b64encode(old_doc).decode("ascii")}],
+            day_number=4,
+            auto_create_candidate=False,
+        )
+
+        manifest_block = json.dumps({
+            "schema": "bermuda-handoff-manifest/v1",
+            "day": 5,
+            "node_id": "N4",
+            "top_report_updated": False,
+            "new_consensus_ids": ["#18"],
+            "depends_on_consensus": ["#14", "#15"],
+            "files": [
+                {"path": "/workspace/nodes/N4/stage2_report.md", "priority": "required", "change": "new", "role": "Stage 2 总报告"},
+                {"path": "/workspace/nodes/N4/phoenix_spec_v6.json", "priority": "required", "change": "new", "role": "契约 v6 Spec"},
+                {"path": "/workspace/nodes/N4/agents/N4.s3/fanno_model.py+results.md", "priority": "optional", "change": "new", "role": "Fanno 模型"},
+            ],
+        }, ensure_ascii=False)
+
+        app.dependency_overrides[get_collaboration_store] = lambda: self.store
+        app.dependency_overrides[get_studio_service] = lambda: svc
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_collaboration_store, None))
+        self.addCleanup(lambda: app.dependency_overrides.pop(get_studio_service, None))
+
+        with patch.dict(os.environ, {"PHOENIX_API_KEY": ""}):
+            client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+            self.addCleanup(client.close)
+            csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+            hdr = {"X-Phoenix-CSRF": csrf, "Idempotency-Key": "readiness-radar-1"}
+
+            res = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/readiness-check",
+                json={
+                    "day_number": 5,
+                    "scope": "both",
+                    "candidate_id": c_old["candidate_id"],
+                    "raw_text": f"交付清单：\n```json\n{manifest_block}\n```",
+                    "files": [{"filename": "V1_20261211.md", "content_base64": base64.b64encode(old_doc).decode("ascii")}],
+                    "local_bermuda_dir": str(local_mirror),
+                    "include_pending_branches": True,
+                    "include_local_workspace_files": True,
+                },
+                headers=hdr,
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+            data = res.json()
+
+            # 1) Blocked because of duplicate old file + missing #14/#15 consensus!
+            self.assertEqual(data["status"], "blocked")
+            self.assertTrue(data["manifest_found"])
+            self.assertEqual(len(data["duplicate_alerts"]), 1)
+            self.assertIn("V1_20261211.md", data["duplicate_alerts"][0]["filename"])
+
+            # 2) Missing consensus distinguishes local_only_not_imported (#14) vs missing_from_bermuda (#15)
+            mc_by_tag = {m["tag"]: m["status"] for m in data["missing_consensus"]}
+            self.assertEqual(mc_by_tag["#14"], "local_only_not_imported")
+            self.assertEqual(mc_by_tag["#15"], "missing_from_bermuda")
+            self.assertNotIn("#18", mc_by_tag)
+
+            # 3) Manifest files expand '+' shorthand AND match local 1:1 mirror accurately!
+            f_by_rel = {f["rel_path"]: f for f in data["manifest_files"]}
+            self.assertEqual(f_by_rel["nodes/N4/stage2_report.md"]["status"], "ready_local")
+            self.assertEqual(f_by_rel["nodes/N4/phoenix_spec_v6.json"]["status"], "missing")
+            self.assertEqual(f_by_rel["nodes/N4/agents/N4.s3/fanno_model.py"]["status"], "ready_local")
+            self.assertEqual(f_by_rel["nodes/N4/agents/N4.s3/results.md"]["status"], "missing")
+
+            # 4) Stale focus detection + PENDING branch auto-injection + ZERO truncation of #18 & local stage2_report!
+            self.assertTrue(data["focus_is_stale"])
+            self.assertIn(data["recommended_focus"]["candidate_id"], {c_new["candidate_id"], c_pending["candidate_id"]})
+            self.assertIn(long_marker, data["preview_prompt"])
+            self.assertIn("LOCAL_MIRROR_STAGE2_REPORT_CONTENT_9911", data["preview_prompt"])
+            self.assertIn("G.5a 双向吹吸同口换向", data["preview_prompt"])
 
 
 if __name__ == "__main__":
