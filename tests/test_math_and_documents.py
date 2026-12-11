@@ -884,6 +884,43 @@ class SixFormatDocumentCodecAndDailyRelayTests(unittest.TestCase):
             )
             # Caches cleaned from temp/
             self.assertFalse((temp_dir / "N4.s10").exists())
+            self.assertEqual(list(temp_dir.iterdir()), [])
+
+            # Deep multi-level nesting inside temp/ + pointing local_bermuda_dir mistakenly to temp/ + auto-flush before AI review!
+            deep_dir = temp_dir / "Day6导出包" / "子文件夹A" / "N4.s11"
+            deep_dir.mkdir(parents=True)
+            (deep_dir / "design_B.md").write_text("# Deep nested design B", encoding="utf-8")
+            (deep_dir / "__pycache__").mkdir(parents=True)
+            (deep_dir / "__pycache__" / "junk.cpython-311.pyc").write_bytes(b"pyc")
+
+            # Passing local_bermuda_dir=str(temp_dir) MUST auto-normalize back to local_mirror and detect staged files!
+            r5_rd = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/readiness-check",
+                json={"day_number": 5, "local_bermuda_dir": str(temp_dir)},
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "org-temp-5-rd"},
+            )
+            self.assertEqual(r5_rd.status_code, 200, r5_rd.text)
+            rd5 = r5_rd.json()
+            self.assertEqual(Path(rd5["local_bermuda_dir"]).resolve(), local_mirror.resolve())
+            self.assertEqual(rd5["temp_file_count"], 1)
+
+            # Submitting to AI model MUST automatically distribute all files out of temp/ and leave temp/ 100% EMPTY!
+            r5_ai = client.post(
+                f"/api/collaboration/studio/quests/{qid}/exchange/ai-review",
+                json={
+                    "route_id": "antigravity-gemini-4-neon",
+                    "day_number": 5,
+                    "scope": "both",
+                    "local_bermuda_dir": str(temp_dir),
+                },
+                headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "org-temp-5-ai"},
+            )
+            self.assertEqual(r5_ai.status_code, 200, r5_ai.text)
+            ai5 = r5_ai.json()
+            self.assertEqual(ai5["auto_temp_organize"]["processed_count"], 1)
+            self.assertEqual(ai5["auto_temp_organize"]["temp_file_count_after"], 0)
+            self.assertTrue((local_mirror / "workspace" / "nodes" / "N4" / "agents" / "N4.s11" / "design_B.md").is_file())
+            self.assertEqual(list(temp_dir.iterdir()), [])
 
 
 if __name__ == "__main__":

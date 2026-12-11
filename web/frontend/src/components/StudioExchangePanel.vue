@@ -454,6 +454,9 @@
                     <template v-if="readinessData">
                       必下 {{ manifestRequiredReadyCount }}/{{ manifestRequiredCount }}
                       · 可选 {{ manifestOptionalReadyCount }}/{{ manifestOptionalCount }}
+                      <template v-if="(readinessData.staged_in_temp_count || 0) > 0">
+                        · <b class="is-staged">temp待移 {{ readinessData.staged_in_temp_count }}</b>
+                      </template>
                       <template v-if="(readinessData.missing_consensus || []).length">
                         · <b class="is-bad">缺共识 {{ readinessData.missing_consensus.length }}</b>
                       </template>
@@ -653,8 +656,8 @@
                       class="xch-pf-frow"
                       :class="`is-${mf.status}`"
                     >
-                      <span class="xch-pf-fstat" :class="`is-${mf.status}`">
-                        {{ mf.status === 'ready_local' ? '✅ 就绪' : (mf.status === 'ready_uploaded' ? '✅ 已传' : '⬜ 缺失') }}
+                      <span class="xch-pf-fstat" :class="`is-${mf.status}`" :title="mf.staged_temp_path ? `temp/${mf.staged_temp_path}` : mf.local_path">
+                        {{ mf.status === 'ready_local' ? '✅ 就绪' : (mf.status === 'ready_uploaded' ? '✅ 已传' : (mf.status === 'staged_temp' ? '📦 temp待移' : '⬜ 缺失')) }}
                       </span>
                       <span class="xch-pf-fprio" :class="`is-${mf.priority}`">
                         {{ mf.priority === 'required' ? '★ 必下' : '○ 可选' }}
@@ -1153,17 +1156,18 @@ const projectedLightLabel = computed(() => {
   return '🔍 预检中'
 })
 
+const READY_FILE_STATUSES = new Set(['ready_local', 'ready_uploaded'])
 const manifestRequiredCount = computed(
   () => (readinessData.value?.manifest_files || []).filter((f) => f.priority === 'required').length,
 )
 const manifestRequiredReadyCount = computed(
-  () => (readinessData.value?.manifest_files || []).filter((f) => f.priority === 'required' && f.status !== 'missing').length,
+  () => (readinessData.value?.manifest_files || []).filter((f) => f.priority === 'required' && READY_FILE_STATUSES.has(f.status)).length,
 )
 const manifestOptionalCount = computed(
   () => (readinessData.value?.manifest_files || []).filter((f) => f.priority !== 'required').length,
 )
 const manifestOptionalReadyCount = computed(
-  () => (readinessData.value?.manifest_files || []).filter((f) => f.priority !== 'required' && f.status !== 'missing').length,
+  () => (readinessData.value?.manifest_files || []).filter((f) => f.priority !== 'required' && READY_FILE_STATUSES.has(f.status)).length,
 )
 
 const readinessLightLabel = computed(() => {
@@ -1199,8 +1203,11 @@ async function organizeTempFiles({ dryRun = true, manualAssignments = null } = {
     organizeResult.value = res
     if (res.readiness) {
       readinessData.value = res.readiness
-      if (!localBermudaDir.value && res.readiness.local_bermuda_dir) {
+      if (res.readiness.local_bermuda_dir && res.readiness.local_bermuda_dir !== localBermudaDir.value.trim()) {
         localBermudaDir.value = res.readiness.local_bermuda_dir
+        try {
+          globalThis.localStorage?.setItem('phoenix_local_bermuda_dir_v1', res.readiness.local_bermuda_dir)
+        } catch { /* ignore */ }
       }
     }
     const nextMap = {}
@@ -1284,8 +1291,11 @@ async function refreshReadiness() {
       include_local_workspace_files: includeLocalWorkspaceFiles.value,
     })
     readinessData.value = res
-    if (!localBermudaDir.value && res.local_bermuda_dir) {
+    if (res.local_bermuda_dir && res.local_bermuda_dir !== localBermudaDir.value.trim()) {
       localBermudaDir.value = res.local_bermuda_dir
+      try {
+        globalThis.localStorage?.setItem('phoenix_local_bermuda_dir_v1', res.local_bermuda_dir)
+      } catch { /* ignore */ }
     }
   } catch {
     // Non-blocking diagnostic check
@@ -1438,14 +1448,20 @@ async function runExchangeAiReview() {
     if (res.readiness) {
       readinessData.value = { ...(readinessData.value || {}), ...res.readiness }
     }
+    if (res.auto_temp_organize?.processed_count > 0) {
+      organizeResult.value = null
+    }
     aiReviewExpanded.value = true
+    const autoOrgNote = res.auto_temp_organize?.processed_count
+      ? `（已先自动将 temp/ 中 ${res.auto_temp_organize.processed_count} 份文件移出归位并清空 temp/）`
+      : ''
     if (res.mode === 'manual_packet') {
-      localNotice.value = `已为 ${res.route?.route_label || '人工路线'} 生成完整红队审阅提示词包（共 ${res.context_stats?.prompt_chars || 0} 字），点击下方复制按钮即可发往该模型。`
+      localNotice.value = `已为 ${res.route?.route_label || '人工路线'} 生成完整红队审阅提示词包（共 ${res.context_stats?.prompt_chars || 0} 字）${autoOrgNote}，点击下方复制按钮即可发往该模型。`
     } else {
       applyAiReviewToForm()
       const fCount = (res.review?.redteam_findings || []).length
       const cCount = (res.review?.consensus_comprehension || []).length
-      localNotice.value = `${res.route?.route_label || '指定模型'} 红队审阅完成（${res.route?.elapsed_seconds ?? 0}s）：解读 ${cCount} 条共识、捕获 ${fCount} 项红队质疑，已自动填好下方 STOP / TARGET 草稿！`
+      localNotice.value = `${res.route?.route_label || '指定模型'} 红队审阅完成（${res.route?.elapsed_seconds ?? 0}s）：解读 ${cCount} 条共识、捕获 ${fCount} 项红队质疑${autoOrgNote}，已自动填好下方 STOP / TARGET 草稿！`
     }
   } catch (err) {
     localError.value = err?.message || '调用指定模型进行红队审阅失败'
@@ -3513,6 +3529,10 @@ function promoteToMemory(cp) {
   color: var(--x-bad);
 }
 
+.xch-pf-counts .is-staged {
+  color: var(--x-accent);
+}
+
 .xch-pf-btns {
   display: flex;
   align-items: center;
@@ -3637,6 +3657,11 @@ function promoteToMemory(cp) {
 .xch-pf-fstat.is-ready_uploaded {
   background: var(--x-go-soft);
   color: var(--x-go);
+}
+
+.xch-pf-fstat.is-staged_temp {
+  background: var(--x-accent-soft);
+  color: var(--x-accent);
 }
 
 .xch-pf-fstat.is-missing,

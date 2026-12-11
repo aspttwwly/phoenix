@@ -4321,13 +4321,51 @@ class StudioService:
         raw = str(explicit_dir or "").strip()
         if raw:
             p = Path(raw).expanduser()
-            return p.resolve() if p.exists() and p.is_dir() else None
+            if p.exists() and p.is_dir():
+                resolved = p.resolve()
+                # Guard: if user accidentally pointed the mirror path to Bermuda/temp or Bermuda/workspace,
+                # automatically normalize back to the parent Bermuda root so recursive temp/ scanning works!
+                if resolved.name.lower() in {"temp", "workspace", "manifests", "共识池"}:
+                    parent = resolved.parent
+                    if parent != resolved and (
+                        parent.name.lower() == "bermuda"
+                        or (parent / "workspace").is_dir()
+                        or (parent / "共识池").is_dir()
+                    ):
+                        return parent
+                return resolved
+            return None
         # Sensible project default for the jet-skin workspace if present locally
         title_blob = f"{quest.get('project_title') or ''} {quest.get('title') or ''}"
         if quest.get("quest_id") == "qst_e5e9a8c495b94525b7f39808e460fcc7" or "射流蒙皮" in title_blob:
             cand = Path(r"D:\AI_APP\02_分布式射流蒙皮可控姿态力矩\Bermuda")
             if cand.exists() and cand.is_dir():
                 return cand.resolve()
+        return None
+
+    @staticmethod
+    def _infer_temp_subpath_rel(rel_from_temp: str) -> tuple[str, str] | None:
+        """Infer canonical workspace relative path from ANY nesting depth inside temp/."""
+        norm = str(rel_from_temp or "").strip().replace("\\", "/").lstrip("/")
+        if not norm or "/" not in norm:
+            return None
+        # 1) Any nested workspace/nodes/... or nodes/... or shared/... or reports/...
+        m_ws = re.search(r"(?:^|/)(?:workspace/)?(?P<full>(?:nodes|shared|reports)/.+)$", norm)
+        if m_ws:
+            return m_ws.group("full").lstrip("/"), "nested_workspace_path"
+        # 2) Any nested agent folder like N4.s10/design_A.md or Day5/N4.s12/reuse/valve_flow.py
+        m_ag = re.search(r"(?:^|/)(?P<agent>N\d+\.s\d+)/(?P<rest>.+)$", norm)
+        if m_ag:
+            ag = m_ag.group("agent")
+            rest = m_ag.group("rest").lstrip("/")
+            node_id = ag.split(".", 1)[0]
+            return f"nodes/{node_id}/agents/{ag}/{rest}", f"agent_folder({ag})"
+        # 3) Any nested node folder like N2/agents/N2.s20/cmu.md or batch1/N4/stage2_report.md
+        m_nd = re.search(r"(?:^|/)(?P<node>N\d+)/(?P<rest>.+)$", norm)
+        if m_nd:
+            nd = m_nd.group("node")
+            rest = m_nd.group("rest").lstrip("/")
+            return f"nodes/{nd}/{rest}", f"node_folder({nd})"
         return None
 
     @staticmethod
@@ -4802,6 +4840,28 @@ class StudioService:
                 if att.get("filename"):
                     uploaded_name_set.add(Path(str(att["filename"])).name.lower())
 
+        # Pre-scan Bermuda/temp recursively across ALL directory levels so readiness-check accurately
+        # recognizes files already staged inside temp/ subfolders (status = "staged_temp")!
+        temp_files_list: list[Path] = []
+        temp_ignored_cache_count = 0
+        temp_dir_str = ""
+        temp_staged_ws_map: dict[str, str] = {}
+        temp_staged_unique_names: dict[str, str] = {}
+        if local_dir is not None:
+            tdir = (local_dir / "temp").resolve()
+            if tdir.is_relative_to(local_dir):
+                temp_dir_str = str(tdir)
+                if tdir.exists() and tdir.is_dir():
+                    temp_files_list, temp_ignored_cache_count = self._list_bermuda_temp_files_with_stats(tdir)
+                    for tf in temp_files_list:
+                        rel_t = tf.relative_to(tdir).as_posix()
+                        inferred = self._infer_temp_subpath_rel(rel_t)
+                        if inferred is not None:
+                            temp_staged_ws_map[inferred[0]] = rel_t
+                        cname_low = self._strip_browser_dup_suffix(tf.name).lower()
+                        if cname_low not in temp_staged_unique_names:
+                            temp_staged_unique_names[cname_low] = rel_t
+
         ambiguous_names = {"results.md", "results.json", "summary.md", "notes.md", "output.txt", "run.log"}
         manifest_files: list[dict[str, Any]] = []
         local_workspace_docs: list[dict[str, Any]] = []
@@ -4811,6 +4871,7 @@ class StudioService:
             status = "missing"
             local_match: Path | None = None
             local_size = 0
+            staged_temp_rel = ""
 
             if local_dir is not None:
                 cands = [
@@ -4840,6 +4901,22 @@ class StudioService:
             if status == "missing" and not fentry["is_dir"] and fname_low not in ambiguous_names and fname_low in uploaded_name_set:
                 status = "ready_uploaded"
 
+            # Check if file/dir is already staged inside Bermuda/temp/ at ANY directory depth!
+            if status == "missing" and temp_files_list:
+                if fentry["is_dir"]:
+                    dir_prefix = rel_p.rstrip("/") + "/"
+                    hit_ws = next((k for k in temp_staged_ws_map if k.startswith(dir_prefix)), "")
+                    if hit_ws:
+                        status = "staged_temp"
+                        staged_temp_rel = temp_staged_ws_map[hit_ws]
+                else:
+                    if rel_p in temp_staged_ws_map:
+                        status = "staged_temp"
+                        staged_temp_rel = temp_staged_ws_map[rel_p]
+                    elif fname_low not in ambiguous_names and fname_low in temp_staged_unique_names:
+                        status = "staged_temp"
+                        staged_temp_rel = temp_staged_unique_names[fname_low]
+
             # Auto-load required local text/json files into model context if enabled
             if (
                 include_local_workspace_files
@@ -4861,6 +4938,7 @@ class StudioService:
                 **fentry,
                 "status": status,
                 "local_path": str(local_match) if local_match is not None else "",
+                "staged_temp_path": staged_temp_rel,
                 "local_size_bytes": local_size,
             })
 
@@ -4981,10 +5059,14 @@ class StudioService:
         )
 
         # ── 6) Synthesize 5-Check Pre-Flight Traffic Light ──
+        ready_statuses = {"ready_local", "ready_uploaded"}
         req_files = [f for f in manifest_files if f["priority"] == "required"]
-        req_missing = [f for f in req_files if f["status"] == "missing"]
+        req_missing = [f for f in req_files if f["status"] not in ready_statuses]
+        req_staged = [f for f in req_files if f["status"] == "staged_temp"]
         opt_files = [f for f in manifest_files if f["priority"] != "required"]
-        opt_ready = [f for f in opt_files if f["status"] != "missing"]
+        opt_ready = [f for f in opt_files if f["status"] in ready_statuses]
+        opt_staged = [f for f in opt_files if f["status"] == "staged_temp"]
+        staged_in_temp_count = len(req_staged) + len(opt_staged)
 
         checks: list[dict[str, Any]] = []
         # Check A: Duplicate SHA-256
@@ -5024,18 +5106,20 @@ class StudioService:
         # Green-radar contract: ALL required files must be ready; optional files are NEVER mandatory for green.
         if req_missing:
             miss_names = ", ".join(f["rel_path"] for f in req_missing[:3])
+            staged_hint = f"（其中 {len(req_staged)} 份已在 temp/ 子目录待移出）" if req_staged else ""
             checks.append({
                 "id": "workspace_files",
                 "severity": "warning",
-                "title": f"必下文件缺 {len(req_missing)}/{len(req_files)} 份（补齐即可变绿）",
-                "detail": f"下载放进 temp/ 后点「归档 temp」即可自动归位：{miss_names}",
+                "title": f"必下文件缺 {len(req_missing)}/{len(req_files)} 份{staged_hint}",
+                "detail": f"请确认放进 temp/ 后点「扫描 temp」→「确认分发归位」移出：{miss_names}",
             })
         elif manifest_files:
+            staged_note = f" · temp 待移出 {len(opt_staged)}" if opt_staged else ""
             checks.append({
                 "id": "workspace_files",
                 "severity": "ok",
-                "title": f"必下文件已齐（{len(req_files)}/{len(req_files)} · 可选 {len(opt_ready)}/{len(opt_files)} 不强制）",
-                "detail": f"本地镜像：{str(local_dir) if local_dir else '按上传匹配'}；可选文件按需补充，不影响绿灯开审。",
+                "title": f"必下文件已齐（{len(req_files)}/{len(req_files)} · 可选 {len(opt_ready)}/{len(opt_files)}{staged_note}）",
+                "detail": f"本地镜像：{str(local_dir) if local_dir else '按上传匹配'}；提交 AI 前会自动将 temp/ 归位清空。",
             })
         else:
             checks.append({
@@ -5085,16 +5169,6 @@ class StudioService:
                 "detail": pb_note,
             })
 
-        # Inspect Bermuda/temp drop folder so the UI can show pending archive count
-        temp_files_list: list[Path] = []
-        temp_dir_str = ""
-        if local_dir is not None:
-            tdir = (local_dir / "temp").resolve()
-            if tdir.is_relative_to(local_dir):
-                temp_dir_str = str(tdir)
-                if tdir.exists() and tdir.is_dir():
-                    temp_files_list = self._list_bermuda_temp_files(tdir)
-
         has_blocker = any(c["severity"] == "blocker" for c in checks)
         has_warning = any(c["severity"] == "warning" for c in checks)
         if has_blocker:
@@ -5125,11 +5199,15 @@ class StudioService:
             "local_bermuda_dir": str(local_dir) if local_dir else "",
             "temp_dir": temp_dir_str,
             "temp_file_count": len(temp_files_list),
+            "temp_ignored_cache_count": temp_ignored_cache_count,
+            "staged_in_temp_count": staged_in_temp_count,
             "temp_filenames": [p.name for p in temp_files_list[:20]],
             "required_ready_count": len(req_files) - len(req_missing),
             "required_total_count": len(req_files),
             "optional_ready_count": len(opt_ready),
             "optional_total_count": len(opt_files),
+            "optional_staged_count": len(opt_staged),
+            "required_staged_count": len(req_staged),
             "manifest_found": extracted["manifest_found"],
             "manifest_meta": extracted["manifest_meta"],
             "checks": checks,
@@ -5434,30 +5512,13 @@ class StudioService:
                     _execute_move(src, resolved[0], resolved[1], "manual_assignment")
                     continue
 
-            # 2b) Preserved relative workspace path inside temp/ (e.g. temp/nodes/N4/agents/N4.s3/results.md)
-            if rel_from_temp.startswith(("workspace/nodes/", "workspace/shared/", "workspace/reports/", "nodes/", "shared/", "reports/")):
-                resolved = _safe_target_from_rel(rel_from_temp)
+            # 2b) Recursive ANY-DEPTH workspace/agent/node subpath inside temp/
+            # Handles 1..N nested folders like temp/N4.s10/design_A.md, temp/Day5下载/N4.s12/results.md, temp/batch/N2/agents/N2.s20/cmu.md
+            inferred_sub = self._infer_temp_subpath_rel(rel_from_temp)
+            if inferred_sub is not None:
+                resolved = _safe_target_from_rel(inferred_sub[0])
                 if resolved:
-                    _execute_move(src, resolved[0], resolved[1], "nested_workspace_path")
-                    continue
-
-            # 2b+) Direct Bermuda agent or node folder dropped/unzipped into temp/ (e.g. N4.s10/design_A.md, N4.s12/stage2_report.md, N2/agents/N2.s20/cmu.md)
-            m_ag_dir = re.match(r"^(?P<agent>N\d+\.s\d+)/(?P<rest>.+)$", rel_from_temp)
-            if m_ag_dir:
-                ag = m_ag_dir.group("agent")
-                rest = m_ag_dir.group("rest").lstrip("/")
-                node_id = ag.split(".", 1)[0]
-                resolved = _safe_target_from_rel(f"nodes/{node_id}/agents/{ag}/{rest}")
-                if resolved:
-                    _execute_move(src, resolved[0], resolved[1], f"agent_folder({ag})")
-                    continue
-            m_nd_dir = re.match(r"^(?P<node>N\d+)/(?P<rest>.+)$", rel_from_temp)
-            if m_nd_dir:
-                nd = m_nd_dir.group("node")
-                rest = m_nd_dir.group("rest").lstrip("/")
-                resolved = _safe_target_from_rel(f"nodes/{nd}/{rest}")
-                if resolved:
-                    _execute_move(src, resolved[0], resolved[1], f"node_folder({nd})")
+                    _execute_move(src, resolved[0], resolved[1], inferred_sub[1])
                     continue
 
             # 2c) Explicit agent/node filename prefix: N4.s3__results.md or N4__stage2_report.md
@@ -5536,24 +5597,26 @@ class StudioService:
                 "hint": "未在当前清单匹配到同名路径，请点选目标路径归位，或先放进当日共识/#N 与 HANDOFF_MANIFEST 后重试。",
             })
 
-        # Clean up sandbox cache folders (__pycache__, .jobs) & empty subdirectories inside temp/ on real distribute
+        # Clean up sandbox cache folders (__pycache__, .jobs), loose cache files, and ALL empty subdirectories inside temp/ on real distribute
         if not dry_run and temp_dir.exists():
-            # Remove ignored cache dirs/files when no unresolved real files depend on them
-            for sub in sorted([p for p in temp_dir.rglob("*") if p.is_dir()], key=lambda p: len(p.parts), reverse=True):
+            # Remove ignored cache files (e.g. .pyc, .nbc, .nbi, .DS_Store, desktop.ini) anywhere inside temp/
+            for item in sorted([p for p in temp_dir.rglob("*") if p.is_file() and not p.is_symlink()], key=lambda p: len(p.parts), reverse=True):
                 try:
-                    if self._is_ignored_temp_dir(sub.name):
-                        shutil.rmtree(sub, ignore_errors=True)
-                    elif not any(sub.iterdir()):
-                        sub.rmdir()
+                    rel_parts = item.relative_to(temp_dir).parts
+                    if any(self._is_ignored_temp_dir(part) for part in rel_parts[:-1]) or self._is_ignored_temp_file(item):
+                        item.unlink(missing_ok=True)
                 except OSError:
                     pass
-            # Second pass to prune parent folders that became empty after cache removal
-            for sub in sorted([p for p in temp_dir.rglob("*") if p.is_dir()], key=lambda p: len(p.parts), reverse=True):
-                try:
-                    if not any(sub.iterdir()):
-                        sub.rmdir()
-                except OSError:
-                    pass
+            # Remove ignored cache dirs and recursively prune all empty subdirectories bottom-up
+            for _pass in range(3):
+                for sub in sorted([p for p in temp_dir.rglob("*") if p.is_dir()], key=lambda p: len(p.parts), reverse=True):
+                    try:
+                        if self._is_ignored_temp_dir(sub.name):
+                            shutil.rmtree(sub, ignore_errors=True)
+                        elif not any(sub.iterdir()):
+                            sub.rmdir()
+                    except OSError:
+                        pass
 
         # Immediately refresh Pre-Flight completeness radar after organizing!
         fresh_readiness = self.inspect_research_exchange_readiness(
@@ -5620,7 +5683,7 @@ class StudioService:
         for mf in fresh_readiness.get("manifest_files") or []:
             rel_p = str(mf.get("rel_path") or "")
             is_req = mf.get("priority") == "required"
-            already_ok = mf.get("status") != "missing"
+            already_ok = mf.get("status") in {"ready_local", "ready_uploaded"}
             will_ok = already_ok
             if not will_ok:
                 if mf.get("is_dir"):
@@ -5780,6 +5843,44 @@ class StudioService:
         """Use any configured Studio model route (GPT/DeepSeek/Qwen/manual Gemini) to red-team review
         imported Bermuda logs & consensus points and auto-draft right-column STOP/TARGET feedback."""
         route = self._find_route(route_id)
+
+        # Guarantee temp/ is automatically distributed and emptied BEFORE every AI model submission!
+        auto_temp_organize: dict[str, Any] | None = None
+        try:
+            with self.store._connection() as conn:
+                _ensure_schema(conn)
+                q_pre = self._read_quest(conn, quest_id)
+            local_dir_pre = self._resolve_local_bermuda_dir(q_pre, local_bermuda_dir)
+            if local_dir_pre is not None:
+                tdir_pre = (local_dir_pre / "temp").resolve()
+                if tdir_pre.is_relative_to(local_dir_pre) and tdir_pre.exists() and tdir_pre.is_dir() and any(tdir_pre.iterdir()):
+                    org_res = self.organize_bermuda_temp_files(
+                        quest_id,
+                        day_number=day_number,
+                        scope=scope,
+                        checkpoint_ids=checkpoint_ids,
+                        candidate_id=candidate_id,
+                        raw_text=raw_text,
+                        consensus_items=consensus_items,
+                        files=files,
+                        extra_instruction=extra_instruction,
+                        local_bermuda_dir=str(local_dir_pre),
+                        include_pending_branches=include_pending_branches,
+                        include_local_workspace_files=include_local_workspace_files,
+                        dry_run=False,
+                    )
+                    auto_temp_organize = {
+                        "processed_count": org_res.get("processed_count", 0),
+                        "unresolved_count": len(org_res.get("unresolved") or []),
+                        "ignored_cache_count": org_res.get("ignored_cache_count", 0),
+                        "temp_file_count_after": (org_res.get("readiness") or {}).get("temp_file_count", 0),
+                        "summary": org_res.get("summary") or "",
+                    }
+        except CollaborationError:
+            raise
+        except Exception:
+            auto_temp_organize = None
+
         bundle = self._prepare_exchange_review_bundle(
             quest_id,
             day_number=day_number,
@@ -5814,6 +5915,7 @@ class StudioService:
                 },
                 "context_stats": context_stats,
                 "readiness": readiness_summary,
+                "auto_temp_organize": auto_temp_organize,
                 "manual_prompt": prompt,
                 "review": None,
             }
@@ -5844,6 +5946,7 @@ class StudioService:
             },
             "context_stats": context_stats,
             "readiness": readiness_summary,
+            "auto_temp_organize": auto_temp_organize,
             "review": review_obj,
         }
 
