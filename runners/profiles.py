@@ -220,6 +220,8 @@ def resolve_credential(profile: dict, source_root: Path) -> str | None:
         model = next((item for item in models if isinstance(item, dict) and item.get("id") == ref.get("model")), {})
         value = model.get("apiKey")
         return value if isinstance(value, str) and value else None
+    if kind == "agy_oauth":
+        return "agy-oauth-session"
     if kind == "ollama_local":
         return "ollama-local"
     if kind == "bailian_token_plan":
@@ -511,6 +513,8 @@ def _finish(profile: dict, source_root: Path) -> dict:
         policy = CODEX_CONFIG
     elif runner == "dsh_headless":
         policy = DSH_DISABLED_PLUGINS
+    elif runner == "agy_cli":
+        policy = ("--mode=plan", "--sandbox", "--output-format=json")
     else:
         policy = QWEN_EXCLUDED_TOOLS
     profile["runtime_identity"]["policy"] = _digest(list(policy))
@@ -545,7 +549,7 @@ def _finish(profile: dict, source_root: Path) -> dict:
         reasons.append("未发现 Qwen Code 入口")
     if runner == "dsh_headless" and not profile["runtime_identity"]["entry"]:
         reasons.append("未发现 DeepSeek Harness CLI 入口")
-    if runner not in {"codex_exec", "dsh_headless"} and not safe_endpoint(profile.get("base_url")):
+    if runner not in {"codex_exec", "dsh_headless", "agy_cli"} and not safe_endpoint(profile.get("base_url")):
         reasons.append("服务地址未配置或包含不允许的凭据/查询参数")
     if not verified:
         reasons.append("讨论权限尚未通过当前模型与程序版本的本机离线核验")

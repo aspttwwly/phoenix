@@ -31,6 +31,7 @@ from typing import Any, Callable
 
 from phoenix_cost import calculate_usage_cost
 
+from .committee_debate import CommitteeDebateMixin, ensure_debate_schema
 from .domain import CollaborationError, canonical_json, text as normalize_text
 from .quant_tasks import QuantTaskService
 from .redaction import redact
@@ -240,7 +241,7 @@ def _normalize_str_list(items: Any, *, max_items: int = 20, max_len: int = 500) 
     return out
 
 
-class StudioService:
+class StudioService(CommitteeDebateMixin):
     """Core service for Phoenix Research Studio."""
 
     def __init__(
@@ -258,6 +259,7 @@ class StudioService:
         self._quant_service = QuantTaskService(store, self.source_root)
         with self.store._connection() as conn:
             _ensure_schema(conn)
+            ensure_debate_schema(conn)
             conn.commit()
 
     # ── Catalogs & Routing ───────────────────────────────────────────

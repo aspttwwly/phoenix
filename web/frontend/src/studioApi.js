@@ -109,6 +109,11 @@ export function createStudioApi(options = {}) {
     diary: (questId, reqOptions) => read(`/quests/${id(questId)}/diary`, reqOptions),
     saveDiary: (questId, data, reqOptions) => send('PUT', `/quests/${id(questId)}/diary`, data, reqOptions),
     appendDiary: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/diary/append`, data, reqOptions),
+    listDebates: (questId, reqOptions) => read(`/quests/${id(questId)}/debates`, reqOptions),
+    startDebate: (questId, data, reqOptions) => send('POST', `/quests/${id(questId)}/debates`, data, reqOptions),
+    getDebate: (debateId, reqOptions) => read(`/debates/${id(debateId)}`, reqOptions),
+    pauseDebate: (debateId, data = {}, reqOptions) => send('POST', `/debates/${id(debateId)}/pause`, data, reqOptions),
+    resumeDebate: (debateId, data = {}, reqOptions) => send('POST', `/debates/${id(debateId)}/resume`, data, reqOptions),
   }
 }
 

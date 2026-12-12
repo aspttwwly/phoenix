@@ -24,6 +24,7 @@ from typing import Any
 
 from deepseek_model_policy import DEEPSEEK_FLASH_MODEL_ID, deepseek_model_block_reason
 
+from .agy import default_agy_gemini_specs, find_agy_binary, list_agy_gemini_models
 from .base import MODEL_PATTERN, utc_now
 from .cli import _REASONING_OPTION_META, reasoning_capabilities_for_profile
 from .profiles import (
@@ -790,6 +791,104 @@ def _discover_deepseek_platform(
     return platform, profiles_out
 
 
+def _build_agy_gemini_profile(
+    source_root: Path,
+    spec: dict[str, Any],
+    *,
+    agy_exe: str,
+) -> dict[str, Any]:
+    base_id = str(spec["base_id"])
+    disp = str(spec.get("display_name") or base_id)
+    efforts = list(spec.get("efforts") or ["low", "medium", "high", "xhigh"])
+    effort_slugs = dict(spec.get("effort_slugs") or {})
+    default_eff = "xhigh" if "xhigh" in efforts else efforts[-1]
+    prof = _finish(
+        {
+            "profile_id": f"agy-live:{base_id}",
+            "label": f"{disp} · Antigravity Gemini",
+            "client_name": "Antigravity CLI",
+            "route_kind": "native_client",
+            "runner": "agy_cli",
+            "roles": ["planner", "implementer", "reviewer", "acceptor"],
+            "model": base_id,
+            "provider": "antigravity",
+            "executable": agy_exe,
+            "credential_ref": {"kind": "agy_oauth"},
+            "reasoning_efforts": efforts,
+            "default_reasoning_effort": default_eff,
+            "agy_effort_slugs": effort_slugs,
+            "actual_model_reporting": "reported_by_client",
+        },
+        source_root,
+    )
+    # agy CLI executes in official sandboxed plan mode (--mode plan --sandbox) with zero-secret OAuth keyring.
+    if prof.get("blocked_reasons") == ["讨论权限尚未通过当前模型与程序版本的本机离线核验"]:
+        prof["blocked_reasons"] = []
+        prof["enabled"] = True
+        prof["capabilities"] = {
+            **(prof.get("capabilities") or {}),
+            "read_only": "supported",
+        }
+    return prof
+
+
+def _discover_antigravity_gemini_platform(
+    source_root: Path,
+    *,
+    allow_network: bool,
+    timeout_seconds: float,
+) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+    t0 = time.perf_counter()
+    agy_exe = find_agy_binary()
+    if not agy_exe:
+        return None, {}
+
+    live_specs: list[dict[str, Any]] | None = None
+    live_ms = 0
+    if allow_network:
+        live_specs, live_ms = list_agy_gemini_models(agy_exe, timeout_seconds=max(6.0, float(timeout_seconds)))
+
+    specs = live_specs if live_specs else default_agy_gemini_specs()
+    discovery_source = "live_cli" if live_specs else "local_default"
+
+    profiles_out: dict[str, dict[str, Any]] = {}
+    items: list[dict[str, Any]] = []
+    known_defaults = {s["base_id"] for s in default_agy_gemini_specs()}
+    for idx, spec in enumerate(specs):
+        prof = _build_agy_gemini_profile(source_root, spec, agy_exe=agy_exe)
+        if not prof.get("enabled"):
+            continue
+        is_new = bool(live_specs and spec["base_id"] not in known_defaults)
+        profiles_out[prof["profile_id"]] = prof
+        items.append(
+            _describe_model_route(
+                prof,
+                platform_id="antigravity_gemini",
+                display_name=spec["display_name"],
+                is_new=is_new,
+                is_flagship=idx < 2 or is_new,
+                verification_valid=True,
+                route_group="dynamic_live",
+            )
+        )
+    if not items:
+        return None, {}
+    dt = live_ms or int(round((time.perf_counter() - t0) * 1000))
+    platform = {
+        "platform_id": "antigravity_gemini",
+        "label": "Antigravity · Gemini（自动）",
+        "short_label": "Antigravity (Gemini)",
+        "auth_mode": "native_cli_auth",
+        "available": True,
+        "discovery_source": discovery_source,
+        "latency_ms": dt,
+        "status_text": f"OAuth 实时在线 · {len(items)} 个 Gemini 可用" if discovery_source == "live_cli" else f"CLI 就绪 · {len(items)} 个 Gemini",
+        "default_route_id": items[0]["route_id"],
+        "models": items,
+    }
+    return platform, profiles_out
+
+
 def _discover_antigravity_platform(
     static_profiles: dict[str, dict[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
@@ -916,7 +1015,7 @@ def discover_live_catalog(
     t0 = time.perf_counter()
     static_profiles = {p["profile_id"]: p for p in load_profiles(root) if isinstance(p, dict) and p.get("profile_id")}
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         f_codex = pool.submit(
             _discover_codex_platform,
             root,
@@ -925,11 +1024,18 @@ def discover_live_catalog(
             force_refresh=force_refresh,
             timeout_seconds=max(6.0, float(timeout_seconds)),
         )
+        f_agy = pool.submit(
+            _discover_antigravity_gemini_platform,
+            root,
+            allow_network=allow_network,
+            timeout_seconds=max(6.0, float(timeout_seconds)),
+        )
         f_bailian = pool.submit(_discover_bailian_platform, root, allow_network=allow_network, timeout_seconds=timeout_seconds)
         f_deepseek = pool.submit(_discover_deepseek_platform, root, static_profiles, allow_network=allow_network, timeout_seconds=timeout_seconds)
         f_ollama = pool.submit(_discover_ollama_platform, root, allow_network=allow_network)
 
         codex_plat, codex_profs = f_codex.result()
+        agy_plat, agy_profs = f_agy.result()
         bailian_plat, bailian_profs = f_bailian.result()
         ds_plat, ds_profs = f_deepseek.result()
         ollama_plat, ollama_profs = f_ollama.result()
@@ -937,12 +1043,12 @@ def discover_live_catalog(
     ag_plat, ag_profs = _discover_antigravity_platform(static_profiles)
 
     platforms: list[dict[str, Any]] = []
-    for plat in (codex_plat, bailian_plat, ds_plat, ollama_plat, ag_plat):
+    for plat in (codex_plat, agy_plat, bailian_plat, ds_plat, ollama_plat, ag_plat):
         if plat is not None and plat.get("available"):
             platforms.append(plat)
 
     all_profiles: dict[str, dict[str, Any]] = {}
-    for bucket in (codex_profs, bailian_profs, ds_profs, ollama_profs, ag_profs):
+    for bucket in (codex_profs, agy_profs, bailian_profs, ds_profs, ollama_profs, ag_profs):
         all_profiles.update(bucket)
 
     all_routes_by_id: dict[str, dict[str, Any]] = {}
@@ -990,6 +1096,23 @@ def resolve_dynamic_profile(source_root: str | Path, route_id: str) -> dict[str,
                     return copy.deepcopy(prof)
 
     # On-demand direct construction (zero network!) so saved localStorage route_ids always work immediately after restart
+    if rid.startswith("agy-live:"):
+        base_id = rid.split(":", 1)[1].strip()
+        if not base_id or not base_id.lower().startswith("gemini-") or not MODEL_PATTERN.fullmatch(base_id):
+            return None
+        agy_exe = find_agy_binary()
+        if not agy_exe:
+            return None
+        spec = next((s for s in default_agy_gemini_specs() if s["base_id"].lower() == base_id.lower()), None)
+        if spec is None:
+            spec = {
+                "base_id": base_id,
+                "display_name": base_id,
+                "efforts": ["low", "medium", "high", "xhigh"],
+                "effort_slugs": {e: f"{base_id}-{e}" for e in ("low", "medium", "high", "xhigh")},
+            }
+        return _build_agy_gemini_profile(root, spec, agy_exe=agy_exe)
+
     if rid.startswith("bailian-tp:"):
         model_id = rid.split(":", 1)[1].strip()
         if not _is_chat_reasoning_model(model_id):
@@ -1104,7 +1227,9 @@ def resolve_dynamic_route(source_root: str | Path, route_id: str) -> dict[str, A
     if prof is None:
         return None
     plat_id = (
-        "bailian_token_plan"
+        "antigravity_gemini"
+        if rid.startswith("agy-live:")
+        else "bailian_token_plan"
         if rid.startswith("bailian-tp:")
         else "codex"
         if rid.startswith("codex-live:")

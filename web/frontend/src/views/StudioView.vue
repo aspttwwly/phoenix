@@ -119,6 +119,19 @@
           </button>
 
           <button
+            type="button"
+            role="tab"
+            class="st-nav-item"
+            :class="{ 'is-active': activeTab === 'debate' }"
+            :aria-selected="activeTab === 'debate'"
+            @click="activeTab = 'debate'"
+          >
+            <span class="st-nav-ico" aria-hidden="true">🏛</span>
+            <span class="st-nav-txt">内部委员会</span>
+            <span v-if="debatesCount !== null" class="st-nav-cnt">{{ debatesCount }}</span>
+          </button>
+
+          <button
             v-if="quest.domain === 'strategy'"
             type="button"
             role="tab"
@@ -351,6 +364,19 @@
           @updated="refreshAll"
           @locate-candidate="jumpToCandidate"
           @promote-memory="handlePromoteExchangeMemory"
+        />
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <!-- WORKSPACE 2A: INTERNAL MULTI-MODEL COMMITTEE DEBATE COCKPIT     -->
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <StudioDebatePanel
+          v-else-if="quest && activeTab === 'debate'"
+          :quest="quest"
+          :routes="routes"
+          @updated="refreshAll"
+          @locate-candidate="jumpToCandidate"
+          @promote-memory="handlePromoteExchangeMemory"
+          @debates-loaded="debatesCount = $event"
         />
 
         <!-- ═══════════════════════════════════════════════════════════════ -->
@@ -1434,6 +1460,7 @@ import StudioDeepSeekPanel from '../components/StudioDeepSeekPanel.vue'
 import StudioProjectHub from '../components/StudioProjectHub.vue'
 import StudioInverseCanvas from '../components/StudioInverseCanvas.vue'
 import StudioExchangePanel from '../components/StudioExchangePanel.vue'
+import StudioDebatePanel from '../components/StudioDebatePanel.vue'
 import StudioDiaryPanel from '../components/StudioDiaryPanel.vue'
 
 const loading = ref(false)
@@ -1453,6 +1480,7 @@ const inverseDbAvailable = ref(false)
 const viewMode = ref('workbench')
 const activeTab = ref('canvas')
 const diaryDaysCount = ref(null)
+const debatesCount = ref(null)
 const canvasScope = ref('project')
 const infraModalOpen = ref(false)
 const exchangeFocusCandidateId = ref('')

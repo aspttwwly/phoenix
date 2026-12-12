@@ -406,6 +406,34 @@ class StudioExchangeVerdictRequest(CollaborationRequest):
     note: str = Field(default="", max_length=500)
 
 
+class StudioDebateSeatRequest(CollaborationRequest):
+    route_id: str = Field(min_length=1, max_length=120)
+    platform_id: str = Field(default="", max_length=60)
+    label: str = Field(default="", max_length=80)
+    reasoning_effort: str | None = Field(default=None, max_length=24)
+
+
+class StudioStartDebateRequest(CollaborationRequest):
+    topic: str = Field(min_length=1, max_length=2000)
+    proposers: list[StudioDebateSeatRequest] = Field(min_length=1, max_length=3)
+    examiner: StudioDebateSeatRequest | None = None
+    arbiter: StudioDebateSeatRequest | None = None
+    max_rounds: int = Field(default=3, ge=1, le=10)
+    pause_every_rounds: int = Field(default=1, ge=0, le=10)
+    auto_verify_specs: bool = True
+    stop_on_go: bool = False
+
+
+class StudioDebatePauseRequest(CollaborationRequest):
+    cancel: bool = False
+
+
+class StudioDebateResumeRequest(CollaborationRequest):
+    owner_note: str = Field(default="", max_length=6000)
+    additional_rounds: int = Field(default=0, ge=0, le=10)
+    resume: bool = True
+
+
 class StudioSaveDiaryRequest(CollaborationRequest):
     markdown: str = Field(min_length=1, max_length=400000)
 
@@ -1437,3 +1465,72 @@ async def append_studio_research_diary(
         persist=request.persist,
         actor=context.actor,
     )
+
+
+@router.get("/quests/{quest_id}/debates")
+async def list_studio_debates(
+    quest_id: str,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"debates": collaboration_call(service.list_debates, quest_id)}
+
+
+@router.post("/quests/{quest_id}/debates")
+async def start_studio_debate(
+    quest_id: str,
+    request: StudioStartDebateRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    debate = collaboration_call(
+        service.start_debate,
+        quest_id,
+        topic=request.topic,
+        proposers=[s.model_dump() for s in request.proposers],
+        examiner=request.examiner.model_dump() if request.examiner else None,
+        arbiter=request.arbiter.model_dump() if request.arbiter else None,
+        max_rounds=request.max_rounds,
+        pause_every_rounds=request.pause_every_rounds,
+        auto_verify_specs=request.auto_verify_specs,
+        stop_on_go=request.stop_on_go,
+        actor=context.actor,
+    )
+    return {"debate": debate}
+
+
+@router.get("/debates/{debate_id}")
+async def get_studio_debate(
+    debate_id: str,
+    _principal: CollaborationPrincipal = Depends(get_collaboration_owner),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"debate": collaboration_call(service.get_debate, debate_id)}
+
+
+@router.post("/debates/{debate_id}/pause")
+async def pause_studio_debate(
+    debate_id: str,
+    request: StudioDebatePauseRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return {"debate": collaboration_call(service.pause_or_cancel_debate, debate_id, cancel=request.cancel)}
+
+
+@router.post("/debates/{debate_id}/resume")
+async def resume_studio_debate(
+    debate_id: str,
+    request: StudioDebateResumeRequest,
+    context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    debate = collaboration_call(
+        service.interject_and_resume_debate,
+        debate_id,
+        owner_note=request.owner_note,
+        additional_rounds=request.additional_rounds,
+        resume=request.resume,
+        actor=context.actor,
+    )
+    return {"debate": debate}
