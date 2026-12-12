@@ -127,7 +127,7 @@
             @click="activeTab = 'debate'"
           >
             <span class="st-nav-ico" aria-hidden="true">🏛</span>
-            <span class="st-nav-txt">内部委员会</span>
+            <span class="st-nav-txt">内部科研委员会</span>
             <span v-if="debatesCount !== null" class="st-nav-cnt">{{ debatesCount }}</span>
           </button>
 

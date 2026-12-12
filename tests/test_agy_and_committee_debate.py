@@ -317,6 +317,66 @@ class AgyGeminiAndCommitteeDebateTests(unittest.TestCase):
         # Reconciled cleanly from stale 'running' to 'paused'!
         self.assertEqual(listed[0]["status"], "paused")
 
+        # Verify 7-format + named ZIP export endpoint ({项目名}_{YYYYMMDD}_{6位小写字母数字}.zip)
+        import base64
+        import io
+        import re
+        import subprocess
+        import sys
+        import zipfile
+        from PIL import Image
+
+        csrf = client.get("/api/collaboration/session").json()["csrf_token"]
+        r_zip = client.post(
+            f"/api/collaboration/studio/debates/{deb2['debate_id']}/export",
+            json={"format": "zip", "save_to_local": True, "include_preview_media": True},
+            headers={"X-Phoenix-CSRF": csrf, "Idempotency-Key": "deb-export-zip-1"},
+        )
+        self.assertEqual(r_zip.status_code, 200, r_zip.text)
+        body = r_zip.json()
+        zip_name = body["zip_filename"]
+        self.assertRegex(zip_name, r"^内部委员会辩论测试课题_\d{8}_[a-z0-9]{6}\.zip$")
+        self.assertTrue(body.get("saved_zip_path") and Path(body["saved_zip_path"]).is_file())
+        self.assertTrue(body.get("preview_png_base64"))
+        self.assertTrue(body.get("preview_gif_base64"))
+
+        zip_bytes = base64.b64decode(body["content_base64"])
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+            names = zf.namelist()
+            self.assertEqual(len(names), 8)
+            self.assertTrue(any(n.endswith("_report.md") for n in names))
+            self.assertTrue(any(n.endswith("_evidence.json") for n in names))
+            self.assertTrue(any(n.endswith("_turns.csv") for n in names))
+            self.assertTrue(any(n.endswith("_consensus_disputes.csv") for n in names))
+            self.assertTrue(any(n.endswith("_report.docx") for n in names))
+            self.assertTrue(any(n.endswith("_dashboard.png") for n in names))
+            self.assertTrue(any(n.endswith("_evolution.gif") for n in names))
+            self.assertTrue(any(n.endswith("_verify.py") for n in names))
+
+            # Validate real PNG & multi-frame animated GIF
+            png_raw = zf.read(next(n for n in names if n.endswith("_dashboard.png")))
+            self.assertTrue(png_raw.startswith(b"\x89PNG"))
+            gif_raw = zf.read(next(n for n in names if n.endswith("_evolution.gif")))
+            self.assertTrue(gif_raw.startswith((b"GIF87a", b"GIF89a")))
+            gif_img = Image.open(io.BytesIO(gif_raw))
+            self.assertGreaterEqual(getattr(gif_img, "n_frames", 1), 2)
+
+            # Validate native OMML math inside Word .docx
+            docx_raw = zf.read(next(n for n in names if n.endswith("_report.docx")))
+            with zipfile.ZipFile(io.BytesIO(docx_raw), "r") as dz:
+                doc_xml = dz.read("word/document.xml").decode("utf-8", errors="ignore")
+                self.assertIn("oMath", doc_xml)
+
+            # Execute exported .py verification script end-to-end!
+            py_raw = zf.read(next(n for n in names if n.endswith("_verify.py")))
+            py_file = self.root / "verify_run.py"
+            py_file.write_bytes(py_raw)
+            proc = subprocess.run([sys.executable, str(py_file)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            py_out = json.loads(proc.stdout)
+            self.assertEqual(py_out["debate_id"], deb2["debate_id"])
+            self.assertGreaterEqual(py_out["equation_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

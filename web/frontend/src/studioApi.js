@@ -114,6 +114,7 @@ export function createStudioApi(options = {}) {
     getDebate: (debateId, reqOptions) => read(`/debates/${id(debateId)}`, reqOptions),
     pauseDebate: (debateId, data = {}, reqOptions) => send('POST', `/debates/${id(debateId)}/pause`, data, reqOptions),
     resumeDebate: (debateId, data = {}, reqOptions) => send('POST', `/debates/${id(debateId)}/resume`, data, reqOptions),
+    exportDebate: (debateId, data = {}, reqOptions) => send('POST', `/debates/${id(debateId)}/export`, data, { timeoutMs: 60000, ...(reqOptions || {}) }),
   }
 }
 

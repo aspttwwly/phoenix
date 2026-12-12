@@ -434,6 +434,12 @@ class StudioDebateResumeRequest(CollaborationRequest):
     resume: bool = True
 
 
+class StudioDebateExportRequest(CollaborationRequest):
+    format: Literal["md", "json", "csv", "docx", "png", "gif", "py", "zip"] = "zip"
+    save_to_local: bool = True
+    include_preview_media: bool = False
+
+
 class StudioSaveDiaryRequest(CollaborationRequest):
     markdown: str = Field(min_length=1, max_length=400000)
 
@@ -1534,3 +1540,19 @@ async def resume_studio_debate(
         actor=context.actor,
     )
     return {"debate": debate}
+
+
+@router.post("/debates/{debate_id}/export")
+async def export_studio_debate(
+    debate_id: str,
+    request: StudioDebateExportRequest,
+    _context: CollaborationWriteContext = Depends(collaboration_write_context),
+    service: Any = Depends(get_studio_service),
+) -> dict[str, Any]:
+    return collaboration_call(
+        service.export_debate_artifact,
+        debate_id,
+        export_format=request.format,
+        save_to_local=request.save_to_local,
+        include_preview_media=request.include_preview_media,
+    )

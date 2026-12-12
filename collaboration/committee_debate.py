@@ -15,6 +15,7 @@ multi-round, self-directed research debates without relying on external platform
 
 from __future__ import annotations
 
+import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import re
@@ -23,6 +24,7 @@ import threading
 import time
 from typing import Any
 
+from .debate_exporter import DEBATE_EXPORT_MIME, SUPPORTED_DEBATE_EXPORT_FORMATS, build_committee_export_pack
 from .math_engine import audit_equations_against_contract, extract_latex_equations
 from .research_exchange import CIVIL_AERO_ACADEMIC_FRAMING, sanitize_civil_aero_terminology
 from .store import _id, _now
@@ -516,6 +518,56 @@ class CommitteeDebateMixin:
             self._execute_debate(debate_id, cancel_ev)
         else:
             _DEBATE_EXECUTOR.submit(self._execute_debate, debate_id, cancel_ev)
+
+    def export_debate_artifact(
+        self,
+        debate_id: str,
+        *,
+        export_format: str = "zip",
+        save_to_local: bool = True,
+        include_preview_media: bool = False,
+    ) -> dict[str, Any]:
+        from .studio_service import _err
+
+        fmt = str(export_format or "zip").strip().lower()
+        if fmt not in SUPPORTED_DEBATE_EXPORT_FORMATS:
+            raise _err(
+                "unsupported_debate_export_format",
+                f"不支持的导出格式：{fmt}（支持 {', '.join(SUPPORTED_DEBATE_EXPORT_FORMATS)}）",
+                422,
+            )
+        debate = self.get_debate(debate_id)
+        detail = self.get_quest_detail(debate["quest_id"])
+        quest = detail["quest"]
+        pack = build_committee_export_pack(
+            quest,
+            debate,
+            source_root=self.source_root,
+            save_to_local=save_to_local,
+        )
+        fname, raw_bytes = pack["_blobs"][fmt]
+        resp: dict[str, Any] = {
+            "debate_id": debate_id,
+            "format": fmt,
+            "filename": fname,
+            "mime_type": DEBATE_EXPORT_MIME[fmt],
+            "size_bytes": len(raw_bytes),
+            "content_base64": base64.b64encode(raw_bytes).decode("ascii"),
+            "stem": pack["stem"],
+            "project_stem": pack["project_stem"],
+            "date_yyyymmdd": pack["date_yyyymmdd"],
+            "code6": pack["code6"],
+            "zip_filename": pack["zip_filename"],
+            "zip_size_bytes": pack["zip_size_bytes"],
+            "zip_sha256": pack["zip_sha256"],
+            "saved_dir": pack["saved_dir"],
+            "saved_zip_path": pack["saved_zip_path"],
+            "files": pack["files"],
+        }
+        if include_preview_media:
+            resp["preview_png_base64"] = base64.b64encode(pack["_blobs"]["png"][1]).decode("ascii")
+            resp["preview_gif_base64"] = base64.b64encode(pack["_blobs"]["gif"][1]).decode("ascii")
+        return resp
 
     def pause_or_cancel_debate(self, debate_id: str, *, cancel: bool = False) -> dict[str, Any]:
         debate = self.get_debate(debate_id)
